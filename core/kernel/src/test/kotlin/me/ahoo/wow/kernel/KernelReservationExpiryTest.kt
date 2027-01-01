@@ -119,9 +119,9 @@ class KernelReservationExpiryTest {
             return AppendOutcome.Unknown(IOException("The reply was lost."))
         }
 
-        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup {
             beforeVoid?.also { beforeVoid = null }?.invoke()
-            return delegate.voidRequest(ref, requestId)
+            return delegate.voidRequest(ref, requestId, sourceAppendId)
         }
 
         override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
@@ -160,8 +160,11 @@ class KernelReservationExpiryTest {
         name: String,
         request: String = "r-${++sequence}",
         assigned: Boolean = false,
-    ): CommandOutcome =
-        kernel.execute(model, Command("c-$request", request, user(id), Register(name), assigned = assigned))
+        source: String? = null,
+    ): CommandOutcome = kernel.execute(
+        model,
+        Command("c-$request", request, user(id), Register(name), assigned = assigned, sourceAppendId = source),
+    )
 
     private suspend fun row(name: String = "ahoo"): ReservationRow? = keys.row(SCOPE, name)
 
@@ -239,7 +242,7 @@ class KernelReservationExpiryTest {
     fun `a key whose holder's request was voided is another owner's once it expired`() = runTest {
         keys.reserve(SCOPE, "ahoo", user("u-1"), "r-voided")
         // A void means the request never commits, so never with the key: the hold keeps nothing.
-        log.voidRequest(user("u-1"), "r-voided")
+        log.voidRequest(user("u-1"), "r-voided", null)
         expire()
 
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
@@ -302,8 +305,24 @@ class KernelReservationExpiryTest {
                 row()!!.holds.map { it.owner }.assert().describedAs(attempt).containsExactly(user("u-2"))
             }
             keptBy("u-2")
-            log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided)
+            log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided.of(null))
         }
+
+    /** The void is of the command that lost its key: under the taker's source, its retry would meet a conflict. */
+    @Test
+    fun `a holder's request a takeover voided is voided for its own source, whatever the taker's is`() = runTest {
+        log.beforeAppend = {
+            expire()
+            register("u-2", "ahoo", source = "append-taker").assert()
+                .isInstanceOf(CommandOutcome.Committed::class.java)
+        }
+        listOf("the held append", "a retry of its request").forEach { attempt ->
+            val voided = register("u-1", "ahoo", request = "r-held", source = "append-held") as CommandOutcome.Rejected
+            voided.rejection.code.assert().describedAs(attempt).isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        }
+        log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided.of("append-held"))
+        keptBy("u-2")
+    }
 
     @Test
     fun `a holder's append that lands between the takeover's lookup and its void keeps the key`() = runTest {
@@ -341,7 +360,10 @@ class KernelReservationExpiryTest {
 
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         listOf("r-a", "r-b").forEach { request ->
-            log.findByRequestId(user("u-1"), request).assert().describedAs(request).isEqualTo(RequestLookup.Voided)
+            log.findByRequestId(
+                user("u-1"),
+                request
+            ).assert().describedAs(request).isEqualTo(RequestLookup.Voided.of(null))
         }
     }
 
@@ -369,7 +391,7 @@ class KernelReservationExpiryTest {
 
         register("u-2", "ahoo", request = "r-shared", assigned = true)
             .assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        log.findByRequestId(holder, "r-shared").assert().isEqualTo(RequestLookup.Voided)
+        log.findByRequestId(holder, "r-shared").assert().isEqualTo(RequestLookup.Voided.of(null))
     }
 
     @Test

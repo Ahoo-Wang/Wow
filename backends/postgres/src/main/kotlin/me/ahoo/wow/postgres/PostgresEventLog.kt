@@ -298,16 +298,20 @@ class PostgresEventLog(
         aggregateReads.findByRequestId(type, tenantId, requestId)
 
     /**
-     * A void is a row of [ref]'s type table holding the request key alone ([AggregateLogTable.void]): in no partition
+     * A void is a row of [ref]'s type table holding the request key and its source ([AggregateLogTable.void]): in no partition
      * of the log, of no aggregate and version, so no tail, head, frontier or read by aggregate meets it; its position
      * is the one after the table's last void's. One insert, which a row of the key another transaction is writing makes
      * wait; on a conflict, a read of its own says what holds the key.
      */
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = dispatcher.jdbc {
+    override suspend fun voidRequest(
+        ref: AggregateRef,
+        requestId: String,
+        sourceAppendId: String?,
+    ): RequestLookup = dispatcher.jdbc {
         dataSource.autoCommitted { connection ->
             catalog.withTable(connection, ref.type) { table ->
                 catalog.requireKeys(connection, table)
-                lookups.voidIn(connection, table, ref.tenantId, requestId)
+                lookups.voidIn(connection, table, ref.tenantId, requestId, sourceAppendId)
             }
         }
     }

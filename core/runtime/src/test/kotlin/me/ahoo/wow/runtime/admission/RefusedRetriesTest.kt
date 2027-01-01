@@ -131,7 +131,7 @@ class RefusedRetriesTest : CommandGatewayFixtures() {
     @Test
     fun `a refused command whose request was voided is refused for good, as every attempt of it is`(): Unit =
         runBlocking {
-            log.voidRequest(model.type.ref(TENANT, "cart-1"), "r-void")
+            log.voidRequest(model.type.ref(TENANT, "cart-1"), "r-void", null)
             val gateway = gateway(validators = listOf(REFUSING), committed = CommittedRequests.of(reads))
             listOf(
                 request(requestId = "r-void"),

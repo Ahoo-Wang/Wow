@@ -195,7 +195,7 @@ class ManualRunDueSlotTickTest {
             eventually { n.received("first-item") == 1 && n.received("second-item") == 1 }
 
             // Simulate a lost timer settle where the store still holds slot 1 and the regular fire replays it under the
-            // same timer#slot request id: the job aggregate deduplicates TickJob, so neither handler runs again.
+            // same request id: the job aggregate deduplicates TickJob, so neither handler runs again.
             val current = n.tick(PAIR_REF)
             n.timers().settle(listOf(TimerChange(current, slot1))).single().assert().isTrue()
             val replayed = n.schedules.fireTimer(FireTimerRequest(PAIR_REF, ScheduleJobs.TICK_KEY))
@@ -279,7 +279,13 @@ class ManualRunDueSlotTickTest {
         // A handler leaves the instance's lock after its command has committed: a run before that is in progress.
         eventually { n.handledTheLastTick(handlers) }
 
-        val staleSlot = loaded.copyWith(id = "$PAIR_REF#${ScheduleJobs.TICK_KEY}@1", version = 101, slot = 1L)
+        // Set by another request: its TickJob is no repeat of the one above, and meets a later timer's tick.
+        val staleSlot = loaded.copyWith(
+            id = "$PAIR_REF#${ScheduleJobs.TICK_KEY}@1",
+            version = 101,
+            slot = 1L,
+            sourceRequestId = "another-request",
+        )
         n.timers().put(staleSlot)
         val unchanged = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name))
         unchanged.status.assert().describedAs(unchanged.reason).isEqualTo(TriggerStatus.NO_WORK)

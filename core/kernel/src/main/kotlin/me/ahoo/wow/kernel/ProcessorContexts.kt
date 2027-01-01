@@ -175,6 +175,13 @@ class ExecutionSagaContext @InternalWowApi constructor(
     /** [call] from the call of a handler of each event for the [event]-th event of the stream ([eachEvent]). */
     internal suspend fun call(request: CommandRequest<*>, event: Int): CommandResult = derivation.call(request, event)
 
+    /** [schedule] from the call of a handler of each event for the [event]-th event of the stream ([eachEvent]). */
+    internal fun schedule(key: String, rule: ScheduleRule, request: CommandRequest<*>, event: Int) =
+        derivation.schedule(key, rule, request, event)
+
+    /** [cancelSchedule] from the call of a handler of each event for the [event]-th event of the stream ([eachEvent]). */
+    internal fun cancelSchedule(key: String, target: AggregateRef, event: Int) = derivation.cancel(key, target, event)
+
     /** Records that the call of a handler of each event for the [event]-th event returned [requests] ([eachEvent]). */
     internal fun returned(requests: Iterable<*>, event: Int) = derivation.returned(requests, event)
 
@@ -209,24 +216,28 @@ class ExecutionSagaContext @InternalWowApi constructor(
          * The id, and request id, of the [occurrence]-th schedule command (from 0) of [commandType], `wow.schedule.SetSchedule`
          * ([me.ahoo.wow.api.schedule.SetSchedule]) or `wow.schedule.CancelSchedule`, to [ref] for the schedule [key] derived by
          * [execution]: keyed by the schedule's key, whatever other schedules the execution sets or cancels and in
-         * whatever order.
+         * whatever order. [eventIndex] is as [derivedId]'s: the stored position of the event a handler of each event was
+         * called for, whose occurrences are counted apart, or `null` for a handler of the whole stream, a receipt's or a
+         * job's. It has no default, so no caller leaves it out unseen, and Java has no overload without [occurrence],
+         * whose last argument, meant as one, would be read as the other.
          */
         @JvmStatic
-        @JvmOverloads
         fun scheduleId(
             execution: ExecutionId,
             ref: AggregateRef,
             commandType: Class<*>,
             key: String,
             occurrence: Int = 0,
+            eventIndex: Int?,
         ): String {
             require(occurrence >= 0) { "An occurrence is never negative." }
+            require(eventIndex == null || eventIndex >= 0) { "An event's index is never negative." }
             val name = resolveDerivedName(ref.type, commandType, CommandTypes.NONE)
             return derivedIdOf(
                 execution,
                 ref,
                 name,
-                DerivedRequests.scheduled(key, DerivedRequests.occurrence(occurrence)),
+                DerivedRequests.scheduled(key, DerivedRequests.occurrence(occurrence), eventIndex),
             )
         }
 
@@ -254,8 +265,8 @@ class ExecutionSagaContext @InternalWowApi constructor(
  *
  * Its schedules are commands too: [schedule] and [cancel] record the system commands `wow.schedule.SetSchedule` and
  * `wow.schedule.CancelSchedule` to their target, keyed by the schedule's key rather than their order
- * ([DerivedRequests.nextScheduled]), the command they schedule named by [commandTypes] and written by [codec];
- * [commandsOf] puts them after the returned ones. Its synchronous [call]s go through [calls]. With [sends], the
+ * ([DerivedRequests.nextScheduled]), and by the event of the call in a handler of each event, the command they
+ * schedule named by [commandTypes] and written by [codec]; [commandsOf] puts them after the returned ones. Its synchronous [call]s go through [calls]. With [sends], the
  * handler's declarations ([SagaSends]), each command it returns, schedules or calls is one of them, or the handling
  * fails ([UndeclaredSendException]); a context built outside a handler's binding, as a domain module's test builds
  * one, has none.
@@ -356,7 +367,7 @@ internal class SagaDerivation(
         )
     }
 
-    fun schedule(key: String, rule: ScheduleRule, request: CommandRequest<*>) {
+    fun schedule(key: String, rule: ScheduleRule, request: CommandRequest<*>, event: Int? = null) {
         ScheduleSlots.problemOf(key, rule)?.let { throw Misuse.Argument("$it ${ScheduleSlots.FROM_INPUT}") }
         val command = request.command
         sends?.checkSchedules(executionId.subscription, command.javaClass)
@@ -377,7 +388,7 @@ internal class SagaDerivation(
             target,
             body,
             derivedType,
-            derived.nextScheduled(target, derivedType, key, request.requestId),
+            derived.nextScheduled(target, derivedType, key, event, request.requestId),
             targetScope = request.targetScope?.scope,
         )
     }
@@ -390,10 +401,10 @@ internal class SagaDerivation(
             "creation without an id and send the commands that follow it from the @OnCommitted handler of its receipt, " +
             "which names the aggregate it created."
 
-    fun cancel(key: String, target: AggregateRef) {
+    fun cancel(key: String, target: AggregateRef, event: Int? = null) {
         val body = CancelSchedule(key)
         val derivedType = resolveDerivedName(target.type, body.javaClass, commandTypes)
-        recorded += derive(target, body, derivedType, derived.nextScheduled(target, derivedType, key))
+        recorded += derive(target, body, derivedType, derived.nextScheduled(target, derivedType, key, event))
     }
 
     /**

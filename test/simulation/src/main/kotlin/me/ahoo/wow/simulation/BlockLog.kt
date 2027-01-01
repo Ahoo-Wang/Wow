@@ -206,11 +206,11 @@ class BlockStore(private val rules: Rules, private val now: () -> Long = { 0L })
     }
 
     /**
-     * The voids of requests ([EventLog.voidRequest]), by their key, each with the partitions it lies in (a request
+     * The voids of requests ([EventLog.voidRequest]), by their key, each by the partition it lies in (a request
      * keyed within a partition, [Rules.NODE_CLAIMS], may be voided in several): held by the store's request keys beside
-     * the streams, and seen by nothing else.
+     * the streams, and seen by nothing else. Each keeps the source it was first written with.
      */
-    private val voids = HashMap<Triple<AggregateType, String, String>, MutableSet<Int>>()
+    private val voids = HashMap<Triple<AggregateType, String, String>, MutableMap<Int, RequestLookup.Voided>>()
 
     /**
      * What holds the request key of [requestId] for an append of [ref] to [index]: the stream committed for it, a void,
@@ -219,19 +219,22 @@ class BlockStore(private val rules: Rules, private val now: () -> Long = { 0L })
      */
     @Synchronized
     fun requestHeld(ref: AggregateRef, requestId: String, index: Int): RequestLookup? {
-        voids[Triple(ref.type, ref.tenantId, requestId)]?.takeIf { !claimsInNode || index in it }
-            ?.let { return RequestLookup.Voided }
+        voids[Triple(ref.type, ref.tenantId, requestId)]?.let { if (claimsInNode) it[index] else it.values.first() }
+            ?.let { return it }
         return partitions.values.flatMap { it.committed.values }.firstOrNull {
             it.stream.ref.type == ref.type && it.stream.ref.tenantId == ref.tenantId &&
                 it.stream.requestId == requestId && (!claimsInNode || it.position.partition == index)
         }?.stream
     }
 
-    /** Voids [requestId] where an append of [ref] to [index] meets its key, unless something holds it: what does. */
+    /**
+     * Voids [requestId], of a command of [sourceAppendId], where an append of [ref] to [index] meets its key, unless
+     * something holds it: what does.
+     */
     @Synchronized
-    fun void(ref: AggregateRef, requestId: String, index: Int): RequestLookup =
-        requestHeld(ref, requestId, index) ?: RequestLookup.Voided.also {
-            voids.getOrPut(Triple(ref.type, ref.tenantId, requestId)) { HashSet() } += index
+    fun void(ref: AggregateRef, requestId: String, sourceAppendId: String?, index: Int): RequestLookup =
+        requestHeld(ref, requestId, index) ?: RequestLookup.Voided.of(sourceAppendId).also {
+            voids.getOrPut(Triple(ref.type, ref.tenantId, requestId)) { HashMap() }[index] = it
         }
 
     /** What holds [requestId]'s key in [type] and [tenantId], in any partition: a stream, a void, or null. */
@@ -239,14 +242,14 @@ class BlockStore(private val rules: Rules, private val now: () -> Long = { 0L })
     fun requestHeldAnywhere(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         entries().firstOrNull {
             it.stream.ref.type == type && it.stream.ref.tenantId == tenantId && it.stream.requestId == requestId
-        }?.stream ?: RequestLookup.Voided.takeIf { Triple(type, tenantId, requestId) in voids }
+        }?.stream ?: voids[Triple(type, tenantId, requestId)]?.values?.first()
 
     /** What the store's keys answer [stream]: a duplicate of its request, a void, a conflict of its version, or null. */
     @Synchronized
     fun refusal(stream: EventStreamRecord, index: Int): AppendOutcome? {
         when (val held = requestHeld(stream.ref, stream.requestId, index)) {
             is EventStreamRecord -> return AppendOutcome.AlreadyCommitted.of(held)
-            RequestLookup.Voided -> return AppendOutcome.Voided
+            is RequestLookup.Voided -> return AppendOutcome.Voided.of(held.sourceAppendId)
             null -> Unit
         }
         val entries = partitions.values.flatMap { it.committed.values }
@@ -383,8 +386,8 @@ internal class BlockLog(
         entriesOf(ref, version, version).singleOrNull()?.position
 
     /** A void of the model lies where [ref]'s append goes, held by the store's request keys ([BlockStore.void]). */
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
-        store.void(ref, requestId, Partitioner.partitionOf(ref, partitions))
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup =
+        store.void(ref, requestId, sourceAppendId, Partitioner.partitionOf(ref, partitions))
 
     /** Within a partition where a node keeps its claims, else across the type, as [BlockStore.requestHeld] keys it. */
     override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =

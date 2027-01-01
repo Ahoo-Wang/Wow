@@ -76,7 +76,7 @@ import kotlin.time.Duration.Companion.seconds
  * A manual run of an `@OnSchedule` job ([me.ahoo.wow.runtime.node.ScheduleOps.runJob]) does what
  * `guide/scheduling.md` promises: an in-process run keeps the regular tick off the slot through the claim of the job
  * instance's tick timer for as long as it runs, on whichever node it runs, or answers failed once it finds the claim
- * lost (#8948). A full run of a due slot commits the slot's own `TickJob` under the slot's request id (`timer#slot`)
+ * lost (#8948). A full run of a due slot commits the slot's own `TickJob` under the slot's own request id
  * and answers [TriggerStatus.DISPATCHED], so every bound handler runs through its own subscription with retry, park,
  * and deduplication against regular ticks (#8995, #9026).
  */

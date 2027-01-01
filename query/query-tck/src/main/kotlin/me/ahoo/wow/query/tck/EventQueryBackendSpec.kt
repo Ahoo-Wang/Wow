@@ -668,7 +668,17 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
 
         /** The stored names and the members of a stream's changed keys and of its transport: no record shows any. */
         private val UNSERVED_FIELDS =
-            setOf("keyChanges", "key_changes", "reserved", "released", "transport", "wait", "trace")
+            setOf(
+                "keyChanges",
+                "key_changes",
+                "reserved",
+                "released",
+                "sourceAppendId",
+                "source_append_id",
+                "transport",
+                "wait",
+                "trace",
+            )
 
         /** A record's `aggregateId@version`. */
         fun ObjectNode.key(): String = "${path("aggregateId").stringValue()}@${path("version").intValue()}"

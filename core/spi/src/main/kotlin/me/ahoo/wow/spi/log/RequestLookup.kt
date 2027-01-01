@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.spi.log
 
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 
 /**
@@ -27,6 +29,22 @@ sealed interface RequestLookup {
     /**
      * The request was voided ([EventLog.voidRequest]) before any stream of it committed: none ever will. Its key is
      * held by the void, which is not a stream, and an append of the request answers [AppendOutcome.Voided].
+     *
+     * [sourceAppendId] is the source of the command the void that holds the key was written for
+     * ([EventStreamRecord.sourceAppendId]), the first one's when the request was voided again; null when it had none.
+     *
+     * Construct one with [of]; the constructor is internal to Wow.
      */
-    data object Voided : RequestLookup
+    @Poko
+    class Voided @InternalWowApi constructor(val sourceAppendId: String?) : RequestLookup {
+        init {
+            require(sourceAppendId == null || sourceAppendId.isNotBlank()) { "A void's sourceAppendId is never blank." }
+        }
+
+        companion object {
+            /** A Voided of [sourceAppendId], null when the command had none. */
+            @JvmStatic
+            fun of(sourceAppendId: String?): Voided = Voided(sourceAppendId)
+        }
+    }
 }

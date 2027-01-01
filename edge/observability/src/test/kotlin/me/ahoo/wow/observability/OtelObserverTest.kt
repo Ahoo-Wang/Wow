@@ -342,7 +342,7 @@ class OtelObserverTest {
             observer.appending(stream).observe { }
             observer.handling(testGroup(SALES), "Board.onOrder", SALES, stream, emptyMap(), null).observe { }
             observer.firing(
-                Timer("t", ref, "expire", 2, 0, ScheduleRule.At(9_000), 9_000, ref, "$ORDER.CancelOrder", "{}"),
+                Timer("t", ref, "expire", 2, 0, ScheduleRule.At(9_000), 9_000, ref, "$ORDER.CancelOrder", "{}", sourceRequestId = "req-t", sourceAppendId = "append-1"),
             ).observe { }
             dashboardObservedEvents().forEach(observer::observed)
             telemetry.meters.find(WowMetrics.OFFSET_GAPS.name).tags(WowMetrics.OFFSET_GAPS.tagsOf("orders")).counter()!!
@@ -574,6 +574,8 @@ class OtelObserverTest {
             target = ref,
             commandType = "$ORDER.CancelOrder",
             body = "{}",
+            sourceRequestId = "req-1",
+            sourceAppendId = "append-1",
         )
         observer.firing(timer(9_750)).observe { }
         // A timer fired before its due time, by this node's clock, is not late.
@@ -602,6 +604,8 @@ class OtelObserverTest {
                 target = ref,
                 commandType = "$ORDER.CancelOrder",
                 body = "{}",
+                sourceRequestId = "req-1",
+                sourceAppendId = "append-1",
                 status = TimerStatus.FIRING,
                 slotDueAt = due,
             )

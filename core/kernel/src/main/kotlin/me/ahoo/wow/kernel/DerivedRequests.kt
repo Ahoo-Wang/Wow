@@ -96,17 +96,24 @@ internal class DerivedRequests(private val handler: String) {
      * What tells the next schedule request ([commandType] `wow.schedule.SetSchedule` or `wow.schedule.CancelSchedule`) to [ref] of
      * the schedule [key] from the others: the key, then the request's business [requestId] when it gives one, else its
      * occurrence among the requests of that key, type and target. Requests of two keys never take each other's id,
-     * whatever order the handler makes them in.
+     * whatever order the handler makes them in. In the call of a handler of each event for the [event]-th event of the
+     * stream, the occurrence is counted and the id told apart within that event ([inEvent]), as [next] does: null for a
+     * handler of the whole stream, a receipt's or a job's.
      */
-    fun nextScheduled(ref: AggregateRef, commandType: String, key: String, requestId: String? = null): String =
-        scheduled(
-            key,
-            requestId?.let(::keyed) ?: occurrence(
-                occurrences.computeIfAbsent(DerivedIds.encoded(SCHEDULE, keyOf(ref, commandType), key)) {
-                    AtomicInteger()
-                }.getAndIncrement(),
-            ),
+    fun nextScheduled(
+        ref: AggregateRef,
+        commandType: String,
+        key: String,
+        event: Int?,
+        requestId: String? = null,
+    ): String {
+        val within = requestId?.let(::keyed) ?: occurrence(
+            occurrences.computeIfAbsent(
+                inCall(event, DerivedIds.encoded(SCHEDULE, keyOf(ref, commandType), key)),
+            ) { AtomicInteger() }.getAndIncrement(),
         )
+        return scheduled(key, within, event)
+    }
 
     companion object {
         private const val KEY = "key"
@@ -124,15 +131,21 @@ internal class DerivedRequests(private val handler: String) {
          * [ExecutionSagaContext.derivedId] both follow.
          */
         fun discriminatorOf(requestId: String?, event: Int?): String {
-            val discriminator = requestId?.let(::keyed) ?: ONLY
-            return event?.let { inEvent(it, discriminator) } ?: discriminator
+            return inCall(event, requestId?.let(::keyed) ?: ONLY)
         }
+
+        /** [text] within the [event] the call was for ([inEvent]); as it is for a handler of no one event. */
+        private fun inCall(event: Int?, text: String): String = event?.let { inEvent(it, text) } ?: text
 
         /** The discriminator of a request with the business key [requestId], never an occurrence's. */
         fun keyed(requestId: String): String = DerivedIds.encoded(KEY, requestId)
 
-        /** The discriminator of a schedule request of the schedule [key], told from that key's others by [within]. */
-        fun scheduled(key: String, within: String): String = DerivedIds.encoded(SCHEDULE, key, within)
+        /**
+         * The discriminator of a schedule request of the schedule [key], told from that key's others by [within], and by
+         * its [event] for the call of a handler of each event.
+         */
+        fun scheduled(key: String, within: String, event: Int?): String =
+            inCall(event, DerivedIds.encoded(SCHEDULE, key, within))
 
         /**
          * The discriminator [within] ([keyed] or [ONLY]) of a request derived by the call of a handler of each event for

@@ -35,8 +35,11 @@ import me.ahoo.wow.spi.log.Partitioner
  * [target] each time [rule] says, the next time [dueAt] (epoch milliseconds), for its [slot], due at [slotDueAt].
  *
  * - [id] is `ref#key@version`, its names escaped, the schedule as the owner's stream at [version] set it
- *   ([Timers.idOf]); the command of each slot is sent with the request id `id#slot` ([requestId]), so sending it again
- *   is deduplicated by its target.
+ *   ([Timers.idOf]).
+ * - [sourceRequestId] and [sourceAppendId] name the commit that set the schedule: the request it answered, and the one
+ *   append that wrote it. The command of each firing is sent with a request id derived from the first ([requestId]), so
+ *   sending it again is deduplicated by its target, and carries the second, so a target that holds the request of
+ *   another history refuses it instead of answering it as a retry.
  * - [owner] and [key] name the schedule: the aggregate that set it, compared field by field, never
  *   by its joined name, so two aggregates whose tenant and id join alike keep their timers apart;
  *   [version] orders the owner's changes ([TimerStore]).
@@ -81,6 +84,8 @@ class Timer @InternalWowApi constructor(
     val target: AggregateRef,
     val commandType: String,
     val body: String,
+    val sourceRequestId: String,
+    val sourceAppendId: String,
     val slot: Long = 1,
     val causation: Causation? = null,
     val headers: Map<String, String> = emptyMap(),
@@ -98,16 +103,18 @@ class Timer @InternalWowApi constructor(
         require(key.isNotBlank()) { "A timer needs a key." }
         require(partition >= 0) { "A partition is never negative." }
         require(commandType.isNotBlank()) { "A timer names the type of its command." }
+        require(sourceRequestId.isNotBlank()) { "A timer's sourceRequestId is not blank." }
+        require(sourceAppendId.isNotBlank()) { "A timer's sourceAppendId is not blank." }
         require(slot >= 1) { "A timer's slots count from 1." }
         require(attempts >= 0) { "A timer's attempts are never negative." }
         require(skipped in 0 until slot) { "A slot skips only the slots before it." }
     }
 
     /**
-     * The request id the command of the current [slot] is sent with: `wow:id#slot`, its prefix one no caller's request
-     * id may take ([DerivedIds.PREFIX]).
+     * The request id the command of the current firing is sent with ([Timers.requestIdOf]): `wow:<uuid>`, its prefix one
+     * no caller's request id may take ([DerivedIds.PREFIX]). Derived once for each timer as it was loaded or claimed.
      */
-    val requestId: String get() = "${DerivedIds.PREFIX}$id#$slot"
+    val requestId: String by lazy(LazyThreadSafetyMode.PUBLICATION) { Timers.requestIdOf(this) }
 
     /**
      * Which time of the schedule the command of the current [slot] is sent for, as its target reads it: due at
@@ -128,6 +135,8 @@ class Timer @InternalWowApi constructor(
         target: AggregateRef = this.target,
         commandType: String = this.commandType,
         body: String = this.body,
+        sourceRequestId: String = this.sourceRequestId,
+        sourceAppendId: String = this.sourceAppendId,
         slot: Long = this.slot,
         causation: Causation? = this.causation,
         headers: Map<String, String> = this.headers,
@@ -151,6 +160,8 @@ class Timer @InternalWowApi constructor(
             target,
             commandType,
             body,
+            sourceRequestId,
+            sourceAppendId,
             slot,
             causation,
             headers,
@@ -172,7 +183,10 @@ class Timer @InternalWowApi constructor(
             "scope=$scope, slotDueAt=$slotDueAt, skipped=$skipped, expireFrom=$expireFrom)"
 
     companion object {
-        /** A Timer of the given fields; parameters added later come last, with a default. */
+        /**
+         * A Timer of the given fields; parameters added later come last, with a default. [sourceRequestId] and
+         * [sourceAppendId] have none: a timer made of stored facts is given back with what they hold.
+         */
         @JvmStatic
         @JvmOverloads
         fun of(
@@ -186,6 +200,8 @@ class Timer @InternalWowApi constructor(
             target: AggregateRef,
             commandType: String,
             body: String,
+            sourceRequestId: String,
+            sourceAppendId: String,
             slot: Long = 1,
             causation: Causation? = null,
             headers: Map<String, String> = emptyMap(),
@@ -209,6 +225,8 @@ class Timer @InternalWowApi constructor(
                 target,
                 commandType,
                 body,
+                sourceRequestId,
+                sourceAppendId,
                 slot,
                 causation,
                 headers,
@@ -280,8 +298,7 @@ object Timers {
     /**
      * The id of the schedule [ref] set under [key] in its stream at [version]: `context.aggregate/tenant/id#key@version`,
      * each of its names with `%`, `/`, `#` and `@` (and the context's `.`) percent-escaped, so two schedules never
-     * share an id (and their slots a request id at one target) however their names join: `a#b` under `c` and `a` under
-     * `b#c` stay apart.
+     * share an id however their names join: `a#b` under `c` and `a` under `b#c` stay apart.
      */
     @JvmStatic
     fun idOf(ref: AggregateRef, key: String, version: Int): String =
@@ -289,6 +306,46 @@ object Timers {
             "${escaped(key, RESERVED)}@$version"
 
     private const val RESERVED = "%/#@"
+
+    /** What stands for the time of the only firing of a rule due once, whose due time a rebuild may not tell again. */
+    private const val ONCE = "once"
+
+    /**
+     * The request id of [timer]'s current firing: a name-based id of what the firing is, always of one length. It names
+     * the schedule (its owner, its key and the request that set it), the command and its target, and which firing it
+     * is: when a recurring rule's time is due, a fixed word for a rule due once. The slot's number is not part of it,
+     * as live stepping and a rebuild may count the same due time differently; nor is the append that set the schedule,
+     * which the command carries beside it ([Timer.sourceAppendId]).
+     */
+    @JvmStatic
+    fun requestIdOf(timer: Timer): String = DerivedIds.idOf(
+        DerivedIds.encoded(
+            "timer",
+            timer.owner.type.context,
+            timer.owner.type.name,
+            timer.owner.tenantId,
+            timer.owner.id,
+            timer.key,
+            timer.sourceRequestId,
+            timer.target.type.context,
+            timer.target.type.name,
+            timer.target.tenantId,
+            timer.target.id,
+            timer.commandType,
+            if (timer.rule is ScheduleRule.Cron) timer.slotDueAt.toString() else ONCE,
+        ),
+    )
+
+    /**
+     * The text [value] a store holds in its [field] of what [timer] names. A timer without it is refused, never sent
+     * under another identity: its target could not tell a repeat of the firing from a new command.
+     */
+    inline fun stored(value: Any?, field: String, timer: () -> String): String {
+        require(value is String && value.isNotBlank()) {
+            "${timer()} cannot be read: its $field is missing, blank or not a text."
+        }
+        return value
+    }
 
     /**
      * The timer [set] makes, an event of [stream], in [partitions] log partitions: its first slot due as its rule says
@@ -309,6 +366,8 @@ object Timers {
         target = set.target,
         commandType = set.commandType,
         body = WowJson.mapper.writeValueAsString(set.command),
+        sourceRequestId = stream.requestId,
+        sourceAppendId = stream.appendId,
         causation = Causation(stream.causation?.correlationId ?: stream.commandId, "${stream.ref}@${stream.version}"),
         headers = stream.headers - ScheduleContext.HEADERS,
         operator = stream.operator,

@@ -28,7 +28,14 @@ class ReservationRowTest {
     private val bob = type.ref("acme", "u-2")
 
     private fun hold(id: String, version: Int = 1, owner: String = "u-1", request: String = "r-1") =
-        ReservationHold(id, type.ref("acme", owner), request, version, expiresAt = 100L * version)
+        ReservationHold(
+            id,
+            type.ref("acme", owner),
+            request,
+            version,
+            sourceAppendId = null,
+            expiresAt = 100L * version
+        )
 
     private fun row(text: String?) = ReservationRow.of(scope, text!!)
 
@@ -59,7 +66,7 @@ class ReservationRowTest {
     @Test
     fun `a row of a system scope holds aggregates of any tenant`() {
         val system = ReservationScope.of(type, "acme", "login", ReservationTenancy.SYSTEM)
-        val other = ReservationHold("h-1", type.ref("other", "u-9"), "r-1", version = 1)
+        val other = ReservationHold("h-1", type.ref("other", "u-9"), "r-1", version = 1, sourceAppendId = null)
         ReservationRow.of(system, ReservationRow.first(other)).holds.single().owner.assert()
             .isEqualTo(type.ref("other", "u-9"))
     }
@@ -197,5 +204,28 @@ class ReservationRowTest {
             refused.stackTraceToString().assert().describedAs(text).contains("user.email")
                 .doesNotContain("alice").doesNotContain(digest)
         }
+    }
+
+    /** A hold written before the field, or of a command no timer sent, has none: it says so by its absence alone. */
+    @Test
+    fun `a hold's source is written only when it has one, read back, and refused by its name when it is no id`() {
+        val sourced = ReservationHold("h-1", type.ref("acme", "u-1"), "r-1", 1, "append-1", expiresAt = 9L)
+        val without = ReservationHold("h-1", type.ref("acme", "u-1"), "r-1", 1, sourceAppendId = null, expiresAt = 9L)
+        val text = ReservationRow.first(sourced)
+        text.assert().endsWith(""""expiresAt":9,"sourceAppendId":"append-1"}]}""")
+        ReservationRow.first(without).assert().doesNotContain("sourceAppendId")
+        ReservationRow.of(scope, text).holds.assert().containsExactly(sourced)
+        ReservationRow.of(scope, ReservationRow.first(without)).holds.assert().containsExactly(without)
+        ReservationRow.of(scope, text.replace(""""append-1"""", "null")).holds.assert().containsExactly(without)
+        sourced.until(11L).sourceAppendId.assert().isEqualTo("append-1")
+
+        listOf("\"\"", "\" \"", "5", "{}").forEach { stored ->
+            assertThrows<IllegalArgumentException> {
+                ReservationRow.of(scope, text.replace(""""append-1"""", stored))
+            }.message.assert().describedAs(stored).contains("sourceAppendId", "holds[0]")
+        }
+        assertThrows<IllegalArgumentException> {
+            ReservationHold("h-1", type.ref("acme", "u-1"), "r-1", 1, sourceAppendId = " ")
+        }.message.assert().contains("sourceAppendId")
     }
 }

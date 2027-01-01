@@ -241,6 +241,8 @@ class ManualClaimRenewalTest : TimerRunnerFixtures() {
                 target = first.target,
                 commandType = first.commandType,
                 body = first.body,
+                sourceRequestId = "req-1",
+                sourceAppendId = "append-1",
             )
             store.put(replaced).assert().isTrue()
             step()

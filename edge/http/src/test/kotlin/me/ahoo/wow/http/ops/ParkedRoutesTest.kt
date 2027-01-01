@@ -443,6 +443,8 @@ class ParkedRoutesTest : ParkedRoutesFixtures() {
             target = type.ref(TENANT, target),
             commandType = "shop.cart.Remind",
             body = "{}",
+            sourceRequestId = "req-1",
+            sourceAppendId = "append-1",
         )
         timers.put(timer).assert().isTrue()
         val parked = timer.copyWith(status = TimerStatus.PARKED, attempts = 10, outcome = "down")

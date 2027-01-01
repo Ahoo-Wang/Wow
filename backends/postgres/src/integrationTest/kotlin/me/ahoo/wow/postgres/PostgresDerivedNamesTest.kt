@@ -415,8 +415,8 @@ class PostgresDerivedNamesTest {
                     log.append(stream(firstRef, "req-1")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
                     log.append(stream(secondRef, "req-2")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
                     if (voidFirst) {
-                        log.voidRequest(firstRef, "void-1")
-                        log.voidRequest(secondRef, "void-2")
+                        log.voidRequest(firstRef, "void-1", null)
+                        log.voidRequest(secondRef, "void-2", null)
                     }
                     log.read(firstRef).toList().single().ref.assert().isEqualTo(firstRef)
                     log.read(secondRef).toList().single().ref.assert().isEqualTo(secondRef)
@@ -631,6 +631,8 @@ class PostgresDerivedNamesTest {
         target = owner,
         commandType = "${owner.type}.Fire",
         body = "{}",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     private fun snapshot(ref: AggregateRef) = SnapshotRecord(

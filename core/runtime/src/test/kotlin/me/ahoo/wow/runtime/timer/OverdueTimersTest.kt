@@ -45,6 +45,8 @@ class OverdueTimersTest : TimerRunnerFixtures() {
         target = order("o-1"),
         commandType = "shop.order.CancelOrder",
         body = """{"reason":"unpaid"}""",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     private fun moveTo(time: Long) {
@@ -187,6 +189,8 @@ class OverdueTimersTest : TimerRunnerFixtures() {
             target = order("o-1"),
             commandType = "shop.order.CancelOrder",
             body = """{"reason":"unpaid"}""",
+            sourceRequestId = "req-1",
+            sourceAppendId = "append-1",
         )
         store.put(rescheduled)
         runner.offer(rescheduled)

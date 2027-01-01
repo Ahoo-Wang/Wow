@@ -150,7 +150,7 @@ internal class CallRetries(
         }
         return when (held) {
             null -> null
-            RequestLookup.Voided -> if (authorizer === CommandAuthorizer.ALLOW_ALL) {
+            is RequestLookup.Voided -> if (authorizer === CommandAuthorizer.ALLOW_ALL) {
                 CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
             } else {
                 null

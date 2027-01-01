@@ -96,6 +96,8 @@ class MongoTimerRegistryGrantTest {
         target = ref,
         commandType = "c.order.Cancel",
         body = "{}",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     private companion object {

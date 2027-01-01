@@ -58,11 +58,13 @@ import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.REMOVED_TYPE
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.SCHEMA_FILE
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.SERVICE
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.SNAPSHOT_SCHEMA_DECLARATION
+import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.SOURCED_VOID_REQUEST_ID
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.STREAM_TRANSPORT
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.SUBSCRIPTION_ID
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.SYSTEM_LOCK_DIGEST
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.SYSTEM_LOCK_SCOPE
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.VOID_REQUEST_ID
+import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.VOID_SOURCE
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.expectedOf
 import me.ahoo.wow.postgres.PostgresFrozenSamplesIo.DdlRecordingDataSource
 import me.ahoo.wow.postgres.PostgresFrozenSamplesIo.dumpSchemaTables
@@ -204,7 +206,9 @@ class PostgresFrozenSamplesTest {
         }
         (log.append(expected.minimalStream) is AppendOutcome.Committed).assert().isTrue()
         (log.append(expected.rejectionStream) is AppendOutcome.Committed).assert().isTrue()
-        log.voidRequest(ORDER_REF, VOID_REQUEST_ID).assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(ORDER_REF, VOID_REQUEST_ID, null).assert().isEqualTo(RequestLookup.Voided.of(null))
+        log.voidRequest(ORDER_REF, SOURCED_VOID_REQUEST_ID, VOID_SOURCE).assert()
+            .isEqualTo(RequestLookup.Voided.of(VOID_SOURCE))
         log.accessWalks.replace(ORDER_TYPE, null, expected.accessWalk).assert().isTrue()
 
         val snapshots = PostgresSnapshotStore(dataSource, CONTEXT).also {
@@ -340,7 +344,9 @@ class PostgresFrozenSamplesTest {
 
         val found = log.findByRequestId(ORDER_TYPE, "t1", "req-1") as EventStreamRecord
         assertStreamEquals("$release findByRequestId", found, expected.orderStreams.first())
-        log.findByRequestId(ORDER_TYPE, "t1", VOID_REQUEST_ID).assert().isEqualTo(RequestLookup.Voided)
+        log.findByRequestId(ORDER_TYPE, "t1", VOID_REQUEST_ID).assert().isEqualTo(RequestLookup.Voided.of(null))
+        log.findByRequestId(ORDER_TYPE, "t1", SOURCED_VOID_REQUEST_ID).assert()
+            .isEqualTo(RequestLookup.Voided.of(VOID_SOURCE))
         log.head(ORDER_PARTITION).assert().isEqualTo(2L)
         log.frontier(ORDER_PARTITION).assert().isEqualTo(2L)
 
@@ -542,7 +548,7 @@ class PostgresFrozenSamplesTest {
             commandId = "cmd-void-retry",
             requestId = VOID_REQUEST_ID,
         )
-        log.append(voidedAttempt).assert().describedAs("$release void refusal").isEqualTo(AppendOutcome.Voided)
+        log.append(voidedAttempt).assert().describedAs("$release void refusal").isEqualTo(AppendOutcome.Voided.of(null))
 
         // Appending v3 continues the frozen partition counter at sequence 3 and is readable via tail and read.
         val v3 = expected.orderStreams.last().copyWith(

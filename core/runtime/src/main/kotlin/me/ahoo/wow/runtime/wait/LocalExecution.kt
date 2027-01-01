@@ -31,6 +31,7 @@ import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.kernel.ScheduleNotDueException
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.UndeclaredEventException
 import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.kernel.schedule.UnknownScheduleJobException
@@ -96,7 +97,8 @@ internal class LocalExecution(
      * failure of its handling (a decide function or an after hook that throws, a missing
      * dependency), which the kernel compensated, is [ResultCodes.FAILED], logged with its cause and answered without
      * it: the owner of a forwarded command answers it so, not with an error the sender could not tell from a lost
-     * reply.
+     * reply. One failure is thrown as it is, as a cancellation is: the request is held from another source commit
+     * ([SourceCommitConflictException]), which is for whoever sent the command to park, and no result of it.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever else the handling throws, the command committed nothing.
     suspend fun execute(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): Settlement {
@@ -142,6 +144,8 @@ internal class LocalExecution(
             return undeclared(command, function, hop, undeclared)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (conflict: SourceCommitConflictException) {
+            throw conflict
         } catch (failure: Exception) {
             return failed(command, function, hop, failure)
         }

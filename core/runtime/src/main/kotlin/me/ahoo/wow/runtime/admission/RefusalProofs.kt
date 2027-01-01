@@ -30,6 +30,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.RefusedCommand
+import me.ahoo.wow.kernel.SourceCommits
 import me.ahoo.wow.kernel.isDerived
 import me.ahoo.wow.kernel.reachesWholeTenant
 import me.ahoo.wow.runtime.wait.KnownAnswer
@@ -91,6 +92,9 @@ internal sealed interface RefusalProof {
  * - Any other unlocatable command (a non-creation naming no aggregate, an id inside an unread body, an unknown command
  *   type naming no aggregate) checks whether a prior commit or void already exists; if found, routes to that
  *   aggregate's lane (or answers voided), otherwise throws [UnprovenRefusalException] so the caller retries and parks.
+ *
+ * A commit or a void is an answer only to a command of its own source: another's is thrown ([SourceCommits]) as soon as
+ * it is found, before any lane is entered, and outside the lookup whose failures are read as unknown ([findOrUnknown]).
  */
 internal class RefusalProofs(private val creations: CreationIds) {
     suspend fun prove(
@@ -111,33 +115,46 @@ internal class RefusalProofs(private val creations: CreationIds) {
             return RefusalProof.Routed(command.asRefused(ref, body))
         }
         if (creation != Creation.NONE && !idFromBody && model.idSource != AggregateIdSource.OWNER) {
-            if (AggregateIds.oversized(command.requestId, null, ref.tenantId, Scope.NONE) != null) {
-                return when (val held = findOrUnknown { creations.find(ref, command.requestId) }) {
-                    is EventStreamRecord -> RefusalProof.Routed(command.asRefused(held.ref, body))
-                    RequestLookup.Voided, null -> knownRefusal(command, ref, body, function)
-                }
-            }
-            val id = findOrUnknown {
-                creations.idOf(
-                    ref.type,
-                    ref.tenantId,
-                    command.requestId,
-                    command.scope,
-                    model.ownership,
-                    command.reachesWholeTenant,
-                )
-            }
-            if (id == null) {
-                return knownRefusal(command, ref, body, function)
-            }
-            val target = ref.type.ref(ref.tenantId, id)
-            return RefusalProof.Routed(command.asRefused(target, body, assigned = true))
+            return proveCreation(model, command, ref, body, function)
         }
         // Unlocatable without a prior commit: check if an earlier attempt already committed or voided.
-        return when (val held = findOrUnknown { creations.find(ref, command.requestId) }) {
+        return when (val held = heldOf(command, ref)) {
             is EventStreamRecord -> RefusalProof.Routed(command.asRefused(held.ref, body))
-            RequestLookup.Voided -> knownRefusal(command, ref, body, function)
+            is RequestLookup.Voided -> knownRefusal(command, ref, body, function)
             null -> throw UnprovenRefusalException(refusal.code)
+        }
+    }
+
+    private suspend fun proveCreation(
+        model: AggregateModel<*>,
+        command: Command<*>,
+        ref: AggregateRef,
+        body: RefusedCommand,
+        function: FunctionInfo,
+    ): RefusalProof {
+        if (AggregateIds.oversized(command.requestId, null, ref.tenantId, Scope.NONE) != null) {
+            return when (val held = heldOf(command, ref)) {
+                is EventStreamRecord -> RefusalProof.Routed(command.asRefused(held.ref, body))
+                is RequestLookup.Voided, null -> knownRefusal(command, ref, body, function)
+            }
+        }
+        val located = findOrUnknown {
+            creations.locate(
+                ref.type,
+                ref.tenantId,
+                command.requestId,
+                command.scope,
+                model.ownership,
+                command.reachesWholeTenant,
+            )
+        }
+        located.held?.let { SourceCommits.check(command, it) }
+        return when (located) {
+            is CreationIds.Located.Voided -> knownRefusal(command, ref, body, function)
+            is CreationIds.Located.At -> {
+                val target = ref.type.ref(ref.tenantId, located.id)
+                RefusalProof.Routed(command.asRefused(target, body, assigned = true))
+            }
         }
     }
 
@@ -208,6 +225,13 @@ internal class RefusalProofs(private val creations: CreationIds) {
             ?.let { (code, message) -> facts.refuse(code, message) }
     }
 
+    /** What holds the request key of [command] where [ref] meets it, once the two are known to be of one source. */
+    private suspend fun heldOf(command: Command<*>, ref: AggregateRef): RequestLookup? {
+        val held = findOrUnknown { creations.find(ref, command.requestId) }
+        held?.let { SourceCommits.check(command, it) }
+        return held
+    }
+
     private fun knownRefusal(
         command: Command<*>,
         ref: AggregateRef,
@@ -247,4 +271,5 @@ internal fun Command<*>.asRefused(
     caller = caller,
     assigned = assigned,
     decidedAt = decidedAt,
+    sourceAppendId = sourceAppendId,
 )

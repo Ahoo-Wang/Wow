@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.FailureReasons
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.access.PartialStateAccessException
 import me.ahoo.wow.runtime.access.TargetCatchUpPendingException
@@ -86,6 +87,10 @@ internal enum class RuntimePhrase {
     BUT_NO_AGGREGATE_HOLDS_IT,
     RELEASE_IT_FROM_THE_FORMER_THEN_RETRY,
     OR_FREE_IT_AND_RESERVE_IT_FOR_THE_FORMER_AGAIN_THEN_SKIP,
+    SENT_FROM_SOURCE_COMMIT,
+    BUT_ITS_TARGET_HOLDS_THE_REQUEST_ID_FROM_SOURCE_COMMIT,
+    BUT_ITS_TARGET_HOLDS_THE_REQUEST_ID_WITH_NO_SOURCE_COMMIT_ID_STORED,
+    WHOSE_ID_IS_NO_NAME,
 }
 
 /**
@@ -104,6 +109,8 @@ internal enum class RuntimePhrase {
  * itself ([ReservationLostException.describe], #10328), and so does what keeps a history from being stamped with its
  * access attributes: a state this node computes only a part of ([PartialStateAccessException.describe]), by how many
  * fields, and a Sink that is behind ([TargetCatchUpPendingException.describe]), by its subscription and the position.
+ * A timer's command whose request its target holds from another source commit ([SourceCommitConflictException]) is
+ * described by the two commits' ids, or by that none is stored, and by nothing the command holds.
  */
 internal object RuntimeDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
@@ -148,8 +155,29 @@ internal object RuntimeDescriptions : FailureDescriber {
             FailureDescription.of(*parts.toTypedArray())
         }
 
+        is SourceCommitConflictException -> describe(failure)
+
         else -> null
     }
+
+    private fun describe(failure: SourceCommitConflictException): FailureDescription {
+        val sent = listOf(FailureDescription.phrase(RuntimePhrase.SENT_FROM_SOURCE_COMMIT), commitOf(failure.sent))
+        val held = failure.stored?.let {
+            listOf(
+                FailureDescription.phrase(RuntimePhrase.BUT_ITS_TARGET_HOLDS_THE_REQUEST_ID_FROM_SOURCE_COMMIT),
+                commitOf(it),
+            )
+        } ?: listOf(
+            FailureDescription.phrase(
+                RuntimePhrase.BUT_ITS_TARGET_HOLDS_THE_REQUEST_ID_WITH_NO_SOURCE_COMMIT_ID_STORED,
+            ),
+        )
+        return FailureDescription.of(*(sent + held).toTypedArray())
+    }
+
+    /** The id of a source commit; a fixed phrase for a text that is no name, which a producer of a topic may write. */
+    private fun commitOf(id: String): FailureDescription.Part = runCatching { FailureDescription.name(id) }
+        .getOrElse { FailureDescription.phrase(RuntimePhrase.WHOSE_ID_IS_NO_NAME) }
 
     /** Why the receipts topic of [failure] did not take the receipt, and what an operator does. */
     private fun undelivered(failure: UndeliverableReceiptException): List<FailureDescription.Part> {
@@ -215,7 +243,9 @@ internal object RuntimeDescriptions : FailureDescriber {
  * - [UnreadReceiptsException]: a saga's command to another context from a context that reads no receipts is the code's
  *   mistake, [FailureClass.UNRECOVERABLE];
  * - [ReservationLostException]: a key a committed fact lost is [FailureClass.UNRECOVERABLE]: no retry gets it back, so
- *   it parks its aggregate at once, for an operator.
+ *   it parks its aggregate at once, for an operator;
+ * - [SourceCommitConflictException]: a command whose request its target holds from another source commit is
+ *   [FailureClass.UNRECOVERABLE]: what the target holds never changes, so it parks at once, for an operator.
  *
  * Classified before a handler's `@Retry` lists and application classifiers (#10765), as [me.ahoo.wow.kernel.KernelFailures]
  * is. [UndecodableEntryException], [VersionGapException], [PeerRevisionException], [UndeliverableReceiptException],
@@ -228,6 +258,7 @@ internal object OwnFailures : FailureClassifier {
         is CommandBusyException -> FailureClass.BACKPRESSURE
         is UnreadReceiptsException -> FailureClass.UNRECOVERABLE
         is ReservationLostException -> FailureClass.UNRECOVERABLE
+        is SourceCommitConflictException -> FailureClass.UNRECOVERABLE
         else -> null
     }
 }

@@ -189,6 +189,8 @@ class NewerSenderTopicTest {
                 body = WowJson.mapper.writeValueAsString(
                     EventCodec().commandBody(target.type, "shop.cart.AddItems", body) { _, _ -> null }
                 ),
+                sourceRequestId = "req-t-1",
+                sourceAppendId = "append-1",
             ),
         )
         runTopic(intake)

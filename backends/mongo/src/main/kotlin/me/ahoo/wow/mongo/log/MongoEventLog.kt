@@ -448,13 +448,13 @@ class MongoEventLog(
         aggregateReads.findByRequestId(type, tenantId, requestId)
 
     /**
-     * A void is a document of [ref]'s type collection in [ref]'s partition, the request key alone and [VOID]
-     * ([MongoLogLookups.voidIn]): it takes no sequence, so no tail, frontier or block sees it, and an append of the
-     * request in that partition meets it.
+     * A void is a document of [ref]'s type collection in its partition, of the request key, its source and [VOID] alone
+     * ([MongoLogLookups.voidIn]): no tail, frontier or block sees it, and the request's append in that partition does.
      */
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = dispatcher.mongo {
-        lookups.voidIn(collections.writable(ref.type), ref, requestId, AppendDeadline(appendMillis))
-    }
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup =
+        dispatcher.mongo {
+            lookups.voidIn(collections.writable(ref.type), ref, requestId, sourceAppendId, AppendDeadline(appendMillis))
+        }
 
     /** The request key leads with the partition ([MongoLogLookups.sharesRequestKey]). */
     override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =

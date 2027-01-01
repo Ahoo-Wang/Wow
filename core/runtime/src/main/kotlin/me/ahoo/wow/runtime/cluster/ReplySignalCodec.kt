@@ -98,6 +98,15 @@ private class ReplySignalWriter(private val mapper: JsonMapper) {
         gen.writeEndArray()
         gen.writeName(FIELD_REFUSED)
         writeNullableString(gen, reply.refused)
+        reply.sourceConflict?.let { conflict ->
+            gen.writeName(FIELD_SOURCE_CONFLICT)
+            gen.writeStartObject()
+            conflict.storedSourceAppendId?.let {
+                gen.writeName(FIELD_STORED_SOURCE_APPEND_ID)
+                gen.writeString(it)
+            }
+            gen.writeEndObject()
+        }
         gen.writeEndObject()
     }
 
@@ -283,6 +292,8 @@ private class ReplySignalWriter(private val mapper: JsonMapper) {
         val FIELD_RESULT = SerializedString("result")
         val FIELD_REACHED = SerializedString("reached")
         val FIELD_REFUSED = SerializedString("refused")
+        val FIELD_SOURCE_CONFLICT = SerializedString("sourceConflict")
+        val FIELD_STORED_SOURCE_APPEND_ID = SerializedString("storedSourceAppendId")
         val FIELD_WAIT_ID = SerializedString("waitId")
         val FIELD_COMMAND_ID = SerializedString("commandId")
         val FIELD_REQUEST_ID = SerializedString("requestId")
@@ -382,6 +393,7 @@ private class ReplySignalReader(private val factory: tools.jackson.core.TokenStr
         var result: CommandResult? = null
         var reached: List<CommandResult> = emptyList()
         var refused: String? = null
+        var sourceConflict: SourceConflict? = null
         while (parser.nextToken() != JsonToken.END_OBJECT) {
             val field = parser.currentName()
             parser.nextToken()
@@ -391,13 +403,44 @@ private class ReplySignalReader(private val factory: tools.jackson.core.TokenStr
                     result = if (parser.currentToken() == JsonToken.VALUE_NULL) null else readCommandResult(parser)
                 "reached" -> reached = readCommandResultList(parser)
                 "refused" -> refused = readNullableString(parser, ForwardReply::class.java, "refused")
+                "sourceConflict" ->
+                    sourceConflict =
+                        if (parser.currentToken() == JsonToken.VALUE_NULL) null else readSourceConflict(parser)
                 else -> parser.skipChildren()
             }
         }
         return try {
-            ForwardReply(format = format, result = result, reached = reached, refused = refused)
+            ForwardReply(
+                format = format,
+                result = result,
+                reached = reached,
+                refused = refused,
+                sourceConflict = sourceConflict,
+            )
         } catch (invalid: IllegalArgumentException) {
             throw MismatchedInputException.from(parser, ForwardReply::class.java, invalid.message)
+        }
+    }
+
+    private fun readSourceConflict(parser: JsonParser): SourceConflict {
+        if (parser.currentToken() != JsonToken.START_OBJECT) {
+            throw mismatch(parser, ForwardReply::class.java, "sourceConflict", SourceConflict::class.java)
+        }
+        var stored: String? = null
+        while (parser.nextToken() != JsonToken.END_OBJECT) {
+            val field = parser.currentName()
+            parser.nextToken()
+            when (field) {
+                "storedSourceAppendId" ->
+                    stored = readNullableString(parser, SourceConflict::class.java, "storedSourceAppendId")
+
+                else -> parser.skipChildren()
+            }
+        }
+        return try {
+            SourceConflict(stored)
+        } catch (invalid: IllegalArgumentException) {
+            throw MismatchedInputException.from(parser, SourceConflict::class.java, invalid.message)
         }
     }
 
@@ -844,69 +887,4 @@ private class ReplySignalReader(private val factory: tools.jackson.core.TokenStr
         MismatchedInputException.from(parser, target, "Cannot read $field as ${target.simpleName}.").apply {
             prependPath(owner, field)
         }
-
-    private class CommandResultBuilder {
-        var format: Int = CommandResult.FORMAT
-        var commandId: String? = null
-        var requestId: String? = null
-        var correlationId: String? = null
-        var ref: AggregateRef? = null
-        var hop: Hop? = null
-        var function: FunctionInfo? = null
-        var status: CommandResult.Status? = null
-        var version: Int? = null
-        var duplicate: Boolean = false
-        var error: ErrorInfo? = null
-        var results: Map<String, Any> = emptyMap()
-        var derived: List<String> = emptyList()
-        var signalTime: Long = 0L
-        var hasSignalTime: Boolean = false
-        var transformedFrom: TransformedFrom? = null
-        var chainEnded: Boolean = false
-        var pending: List<Hop> = emptyList()
-
-        fun build(parser: JsonParser): CommandResult {
-            val requiredCommandId = requireValue(parser, "commandId", commandId)
-            val requiredRequestId = requireValue(parser, "requestId", requestId)
-            val requiredCorrelationId = requireValue(parser, "correlationId", correlationId)
-            val requiredRef = requireValue(parser, "ref", ref)
-            val requiredHop = requireValue(parser, "hop", hop)
-            val requiredFunction = requireValue(parser, "function", function)
-            val requiredStatus = requireValue(parser, "status", status)
-            if (!hasSignalTime) {
-                throw missingField(parser, "signalTime")
-            }
-            return try {
-                CommandResult(
-                    format = format,
-                    commandId = requiredCommandId,
-                    requestId = requiredRequestId,
-                    correlationId = requiredCorrelationId,
-                    ref = requiredRef,
-                    hop = requiredHop,
-                    function = requiredFunction,
-                    status = requiredStatus,
-                    version = version,
-                    duplicate = duplicate,
-                    error = error,
-                    results = results,
-                    derived = derived,
-                    signalTime = signalTime,
-                    transformedFrom = transformedFrom,
-                    chainEnded = chainEnded,
-                    pending = pending,
-                )
-            } catch (invalid: IllegalArgumentException) {
-                throw MismatchedInputException.from(parser, CommandResult::class.java, invalid.message)
-            }
-        }
-
-        private fun <T : Any> requireValue(parser: JsonParser, field: String, value: T?): T =
-            value ?: throw missingField(parser, field)
-
-        private fun missingField(parser: JsonParser, field: String): MismatchedInputException =
-            MismatchedInputException.from(parser, CommandResult::class.java, "Missing required field $field.").apply {
-                prependPath(CommandResult::class.java, field)
-            }
-    }
 }

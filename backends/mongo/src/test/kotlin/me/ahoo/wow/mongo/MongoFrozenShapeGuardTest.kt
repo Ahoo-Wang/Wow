@@ -170,6 +170,10 @@ class MongoFrozenShapeGuardTest {
             "log_counter" to MongoFrozenCounterShape.capture(CONTEXT, AGGREGATE),
             "log_stream" to captureLogStreamDocument(),
             "log_void" to captureVoidDocument(),
+            "log_sourced" to linkedMapOf(
+                "stream" to captureLogStreamDocument(SOURCE).get("source_append_id"),
+                "void" to captureVoidDocument(SOURCE),
+            ),
             "creation_claim" to captureCreationClaimWrite(),
             "access_walk" to extendedJson(
                 MongoLogAccess.documentOf(
@@ -259,7 +263,7 @@ class MongoFrozenShapeGuardTest {
         return recorded[MongoFailureLedger.DEFAULT_COLLECTION].orEmpty()
     }
 
-    private fun captureLogStreamDocument(): JsonNode {
+    private fun captureLogStreamDocument(sourceAppendId: String? = null): JsonNode {
         val stream = EventStreamRecord(
             ref = ORDER_TYPE.ref("t1", "ord-1"),
             version = 2,
@@ -292,6 +296,7 @@ class MongoFrozenShapeGuardTest {
                 hold = "hold-1",
             ),
             appendId = "append-2",
+            sourceAppendId = sourceAppendId,
         )
         val doc = MongoLogDocuments(CONTEXT).documentOf(
             partition = 3,
@@ -301,7 +306,7 @@ class MongoFrozenShapeGuardTest {
         return extendedJson(doc)
     }
 
-    private fun captureVoidDocument(): JsonNode {
+    private fun captureVoidDocument(sourceAppendId: String? = null): JsonNode {
         var inserted: Document? = null
         val appends = mockk<MongoCollection<Document>>(relaxed = true)
         every { appends.withTimeout(any(), any()) } returns appends
@@ -313,7 +318,13 @@ class MongoFrozenShapeGuardTest {
             every { this@mockk.appends } returns appends
         }
         val lookups = MongoLogLookups(4, MongoLogDocuments(CONTEXT))
-        lookups.voidIn(collection, ORDER_TYPE.ref("t1", "ord-1"), "req-void-1", AppendDeadline(5_000L))
+        lookups.voidIn(
+            collection,
+            ORDER_TYPE.ref("t1", "ord-1"),
+            "req-void-1",
+            sourceAppendId,
+            AppendDeadline(5_000L),
+        )
         return extendedJson(checkNotNull(inserted))
     }
 
@@ -474,6 +485,8 @@ class MongoFrozenShapeGuardTest {
             target = AggregateType("shop", "payment").ref("t1", "pay-1"),
             commandType = "shop.payment.Expire",
             body = """{"reason":"timeout","fee":2.50}""",
+            sourceRequestId = "req-tm-1",
+            sourceAppendId = "append-1",
             causation = Causation("corr-1", "shop.order/t1/ord-1@3"),
             headers = linkedMapOf("app_id" to "scheduler"),
             status = TimerStatus.PENDING,
@@ -512,9 +525,10 @@ class MongoFrozenShapeGuardTest {
         )
         val digest = ORDER_NO.digestOf("ORD-1")
         val owner = ORDER_TYPE.ref("t1", "ord-1")
-        val held = ReservationRow.first(
-            ReservationHold("hold-1", owner, "req-1", version = 1, expiresAt = 1_760_950_830_000L),
+        fun heldBy(sourceAppendId: String?) = ReservationRow.first(
+            ReservationHold("hold-1", owner, "req-1", version = 1, sourceAppendId, expiresAt = 1_760_950_830_000L),
         )
+        val held = heldBy(sourceAppendId = null)
         runBlocking {
             store.replace(ORDER_NO, digest, null, held)
             store.replace(ORDER_NO, digest, held, ReservationRow.of(ORDER_NO, held).confirmed(owner, 1))
@@ -524,6 +538,7 @@ class MongoFrozenShapeGuardTest {
             "inserted" to extendedJson(checkNotNull(inserted)),
             "filter" to extendedJson(filter),
             "update" to extendedJson(update),
+            "sourced" to heldBy(SOURCE),
         )
     }
 
@@ -713,6 +728,7 @@ class MongoFrozenShapeGuardTest {
     private companion object {
         const val CONTEXT = "shop"
         const val AGGREGATE = "order"
+        const val SOURCE = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
         val ORDER_TYPE = AggregateType(CONTEXT, AGGREGATE)
         val ORDER_NO = ReservationScope(ORDER_TYPE, "t1", "order-no")
         val SYSTEM_LOCK = ReservationScope(ORDER_TYPE, ReservationScope.SYSTEM_TENANT, "sys-lock")

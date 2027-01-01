@@ -38,6 +38,8 @@ class ForkableTimerStoreTest {
         target = owner,
         commandType = "bank.account.Close",
         body = "{}",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     @Test

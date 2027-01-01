@@ -206,6 +206,8 @@ abstract class TimerRunnerFixtures {
             target = order("o-1"),
             commandType = "shop.order.CancelOrder",
             body = """{"reason":"unpaid"}""",
+            sourceRequestId = "req-$key",
+            sourceAppendId = "append-1",
         )
     }
 

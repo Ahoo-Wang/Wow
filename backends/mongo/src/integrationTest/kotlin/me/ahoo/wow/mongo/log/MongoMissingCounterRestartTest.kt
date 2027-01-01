@@ -87,8 +87,10 @@ class MongoMissingCounterRestartTest : MongoLogFixtures() {
         val order = AggregateType(ctx, "order")
         // Voiding a request writes no sequence; appending that request allocates sequence 1, collides on the request
         // key, and leaves a failed placeholder at sequence 1 with no committed streams in the partition.
-        log.voidRequest(order.ref("tenant", "a"), "req-void")
-        log.append(stream("a", 1, requestId = "req-void", aggregate = order)).assert().isEqualTo(AppendOutcome.Voided)
+        log.voidRequest(order.ref("tenant", "a"), "req-void", null)
+        log.append(
+            stream("a", 1, requestId = "req-void", aggregate = order)
+        ).assert().isEqualTo(AppendOutcome.Voided.of(null))
 
         val counters = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             .getCollection(countersCollection(ctx))
@@ -353,7 +355,7 @@ class MongoMissingCounterRestartTest : MongoLogFixtures() {
     fun `start writes the lost counters over collections that hold no entry, voids aside`(): Unit = runBlocking {
         val type = AggregateType(MongoLogFixture.newContext("lost-empty"), ORDER)
         MongoLogFixture.log(2, type.context, listOf(ORDER, "cart"))
-            .voidRequest(type.ref("tenant", "void"), "req-void")
+            .voidRequest(type.ref("tenant", "void"), "req-void", null)
         loseRegistry(type.context)
         loseCounters(type.context)
 

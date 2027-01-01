@@ -35,7 +35,7 @@ internal fun ReservationScope.key(name: String): ReservationKey = ReservationKey
 
 /** An attempt of [owner] that no kernel under test made. */
 internal fun holdOf(owner: AggregateRef, request: String = "r-${owner.id}", version: Int = 1): ReservationHold =
-    ReservationHold(UUID.randomUUID().toString(), owner, request, version)
+    ReservationHold(UUID.randomUUID().toString(), owner, request, version, sourceAppendId = null)
 
 /**
  * A node's view of [delegate] when it crashes after each append: it reserves its keys, and of what it gives up after a

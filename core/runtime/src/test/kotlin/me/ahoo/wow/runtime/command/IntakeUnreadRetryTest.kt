@@ -223,7 +223,7 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
             val unused = refusal()
             unused.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
 
-            log.voidRequest(ITEM.ref(TENANT, "i-1"), "r-void")
+            log.voidRequest(ITEM.ref(TENANT, "i-1"), "r-void", null)
             intake.execute(derived("r-void").unreadable(), null)
             // A void proves the original refusal code so @OnRejected(codes) stays consistent.
             refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)

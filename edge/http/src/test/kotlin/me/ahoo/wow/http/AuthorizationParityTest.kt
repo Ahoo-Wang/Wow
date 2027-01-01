@@ -297,6 +297,8 @@ class AuthorizationParityTest {
                     target = cartRef,
                     commandType = "$CONTEXT.cart.AddItem",
                     body = """{"sku":"s-1","quantity":1}""",
+                    sourceRequestId = "req-1",
+                    sourceAppendId = "append-1",
                 ),
             ).assert().isTrue()
         }

@@ -90,11 +90,21 @@ class Command<C : Any> @InternalWowApi constructor(
      */
     @property:InternalWowApi
     val decidedAt: Long? = null,
+    /**
+     * The append id of the commit that set the schedule this command is sent for, on a command a timer sends; null on
+     * every other. The stream it commits, or the void that holds its request key, records it, so a repeat of the same
+     * firing is told from a command of another history that came to the same request id: the second is refused, never
+     * answered as the first's retry. Only a timer sets it: a command with a [caller] carries none.
+     */
+    @property:InternalWowApi
+    val sourceAppendId: String? = null,
 ) {
     init {
         require(id.isNotBlank()) { "A command needs an id." }
         require(requestId.isNotBlank()) { "A command needs a request id." }
         require(expectedVersion == null || expectedVersion >= 0) { "An expected version is never negative." }
+        require(sourceAppendId == null || sourceAppendId.isNotBlank()) { "A command's sourceAppendId is never blank." }
+        require(sourceAppendId == null || caller == null) { "A command a caller sent has no sourceAppendId." }
     }
 
     /**
@@ -159,6 +169,7 @@ class Command<C : Any> @InternalWowApi constructor(
         caller: Caller? = this.caller,
         assigned: Boolean = this.assigned,
         decidedAt: Long? = this.decidedAt,
+        sourceAppendId: String? = this.sourceAppendId,
     ): Command<C> = Command(
         id,
         requestId,
@@ -173,6 +184,7 @@ class Command<C : Any> @InternalWowApi constructor(
         caller,
         assigned,
         decidedAt,
+        sourceAppendId,
     )
 
     // A command is logged, so its text leaves out what a log must not hold: the caller, its claims with it, and the

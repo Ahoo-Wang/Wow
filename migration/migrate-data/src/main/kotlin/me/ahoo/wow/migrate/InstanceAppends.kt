@@ -264,7 +264,7 @@ internal class InstanceAppends(
                 }
 
                 is AppendOutcome.Unknown -> unknowns = retry(unknowns, stream, outcome.cause)
-                is AppendOutcome.Rejected, AppendOutcome.Voided -> throw refusal(outcome, attempt, stream)
+                is AppendOutcome.Rejected, is AppendOutcome.Voided -> throw refusal(outcome, attempt, stream)
 
                 // Surely not appended, and not for its value: the import fails with the cause, and may be run again.
                 is AppendOutcome.Unwritable -> throw outcome.cause

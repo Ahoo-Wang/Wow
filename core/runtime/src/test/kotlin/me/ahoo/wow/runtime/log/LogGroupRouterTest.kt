@@ -114,10 +114,10 @@ class LogGroupRouterTest {
     @Test
     fun `a request is voided in its group's log, where its appends and lookups meet the void`(): Unit = runBlocking {
         val invoice = invoices.ref("t", "i-9")
-        router.voidRequest(invoice, "i-9-1").assert().isEqualTo(RequestLookup.Voided)
-        grouped.findByRequestId(invoice, "i-9-1").assert().isEqualTo(RequestLookup.Voided)
+        router.voidRequest(invoice, "i-9-1", "append-1").assert().isEqualTo(RequestLookup.Voided.of("append-1"))
+        grouped.findByRequestId(invoice, "i-9-1").assert().isEqualTo(RequestLookup.Voided.of("append-1"))
         default.findByRequestId(invoice, "i-9-1").assert().isNull()
-        router.append(stream(invoice, version = 1), null).assert().isEqualTo(AppendOutcome.Voided)
+        router.append(stream(invoice, version = 1), null).assert().isEqualTo(AppendOutcome.Voided.of("append-1"))
     }
 
     @Test

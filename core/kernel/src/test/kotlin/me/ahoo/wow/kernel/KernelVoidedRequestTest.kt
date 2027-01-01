@@ -76,7 +76,7 @@ class KernelVoidedRequestTest {
     /** A log on which the request is voided as its append is sent: a takeover meeting the append in flight. */
     private class VoidingLog(private val delegate: EventLog) : EventLog by delegate {
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-            delegate.voidRequest(stream.ref, stream.requestId)
+            delegate.voidRequest(stream.ref, stream.requestId, null)
             return delegate.append(stream, transport)
         }
     }
@@ -95,7 +95,7 @@ class KernelVoidedRequestTest {
 
     @Test
     fun `every later attempt of a voided request is answered COMMAND_REQUEST_VOIDED, before it decides`() = runTest {
-        memory.voidRequest(ref, "r-1")
+        memory.voidRequest(ref, "r-1", null)
         val kernel = Kernel(memory, reservations = reservations, options = KernelOptions(recentRequests = 0))
 
         kernel.execute(model, register("r-1")).code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
@@ -119,7 +119,7 @@ class KernelVoidedRequestTest {
                 if (stream.requestId != "voided") return memory.append(stream, transport)
                 appends++
                 memory.append(stream.copyWith(commandId = "other-$appends", requestId = "other-$appends"))
-                memory.voidRequest(stream.ref, stream.requestId)
+                memory.voidRequest(stream.ref, stream.requestId, null)
                 return AppendOutcome.Conflict.of(stream.version)
             }
         }
@@ -130,7 +130,7 @@ class KernelVoidedRequestTest {
             .code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
 
         appends.assert().isEqualTo(1)
-        memory.findByRequestId(cart, "voided").assert().isEqualTo(RequestLookup.Voided)
+        memory.findByRequestId(cart, "voided").assert().isEqualTo(RequestLookup.Voided.of(null))
     }
 
     @Test
@@ -139,7 +139,7 @@ class KernelVoidedRequestTest {
             val cart = cartModel.type.ref("tenant", "cart-1")
             val kernel = Kernel(memory, options = KernelOptions(recentRequests = 256))
             kernel.execute(cartModel, Command("create", "create", cart, CreateCart("alice")))
-            memory.voidRequest(cart, "voided")
+            memory.voidRequest(cart, "voided", null)
 
             val outcomes = kernel.executeBatch(
                 cartModel,
@@ -163,19 +163,19 @@ class KernelVoidedRequestTest {
             val kernel = Kernel(memory, options = KernelOptions(recentRequests = 256))
             kernel.execute(cartModel, Command("create", "create", cart, CreateCart("alice")))
             // Nothing to clear: unchanged, which never meets the request key, so the request is looked up.
-            memory.voidRequest(cart, "unchanged")
+            memory.voidRequest(cart, "unchanged", null)
             kernel.execute(cartModel, Command("clear", "unchanged", cart, ClearCart("again")))
                 .code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
             listOf("a", "b").forEach { kernel.execute(cartModel, Command("add-$it", "add-$it", cart, AddItem(it, 1))) }
             // A full cart refuses a third product, writing nothing.
-            memory.voidRequest(cart, "refused")
+            memory.voidRequest(cart, "refused", null)
             kernel.execute(cartModel, Command("add-c", "refused", cart, AddItem("c", 1)))
                 .code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
 
             // An append that wrote nothing is answered as the request's lookup answers it.
             val unreachable = object : EventLog by memory {
                 override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-                    memory.voidRequest(stream.ref, stream.requestId)
+                    memory.voidRequest(stream.ref, stream.requestId, null)
                     return AppendOutcome.Unwritable.of(IllegalStateException("The store was not reached."))
                 }
             }

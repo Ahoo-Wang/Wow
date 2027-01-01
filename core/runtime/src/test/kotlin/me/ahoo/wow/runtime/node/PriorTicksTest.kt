@@ -41,6 +41,8 @@ class PriorTicksTest {
             target = ref,
             commandType = ScheduleJobs.TICK_JOB,
             body = "{}",
+            sourceRequestId = "req-shop.schedule/(0)/overlap#tick@1",
+            sourceAppendId = "append-1",
             slot = 2,
             attempts = attempts,
             outcome = outcome,

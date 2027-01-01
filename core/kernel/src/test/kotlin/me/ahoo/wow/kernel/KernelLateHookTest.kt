@@ -127,7 +127,7 @@ class KernelLateHookTest {
                 ),
                 SingleEnding("rejected", append = { _, _, _, _ -> AppendOutcome.Rejected(IOException("refused")) }),
                 SingleEnding("unwritable", append = { _, _, _, _ -> AppendOutcome.Unwritable(IOException("down")) }),
-                SingleEnding("voided", append = { _, _, _, _ -> AppendOutcome.Voided }),
+                SingleEnding("voided", append = { _, _, _, _ -> AppendOutcome.Voided.of(null) }),
                 SingleEnding("unknown", append = { _, _, _, _ -> AppendOutcome.Unknown(IOException("lost")) }),
                 SingleEnding(
                     "fatal unwritable",

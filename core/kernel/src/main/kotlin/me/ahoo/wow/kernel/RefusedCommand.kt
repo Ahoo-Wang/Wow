@@ -59,14 +59,16 @@ class UnleasedRefusalException(val ref: AggregateRef, val commandId: String) :
  * Proves [refused] for [command] inside [model]'s aggregate lane:
  *
  * - For an id-less creation whose aggregate id admission chose (`command.assigned`), attempts may sit in different
- *   lanes, so `log.voidRequest(ref, requestId)` atomically voids the request (or returns an earlier winning commit).
+ *   lanes, so `log.voidRequest(ref, requestId, sourceAppendId)` atomically voids the request under the command's own
+ *   source (or returns an earlier winning commit).
  * - For any addressed command, looks up the request id inside the lane via [RequestCheck.lookUp]:
  *   - earlier commit of this command -> duplicate or committed rejection;
  *   - earlier commit of another command, or a void -> original [refused] rejection (preserving code/violations);
  *   - nothing found under [ExecutionLease.NOT_HELD] -> [CommandOutcome.Unknown];
  *   - nothing found with lease held (or `null` under `Routing.LOCAL`) -> [refused] rejection at `COMMITTED`;
  *   - undecidable command name or non-fatal store failure -> [CommandOutcome.Unknown] (rethrows cancellation,
- *     `StorageUnavailableException`, and fatal errors).
+ *     `StorageUnavailableException`, and fatal errors);
+ *   - earlier commit or void of another source commit -> [SourceCommitConflictException], thrown.
  */
 internal suspend fun RequestChecks.proveRefusal(
     model: AggregateModel<*>,

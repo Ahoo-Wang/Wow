@@ -58,8 +58,10 @@ import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ClusterMembers
 import me.ahoo.wow.runtime.cluster.CommandRouter
+import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.ParkedNotification
+import me.ahoo.wow.runtime.cluster.SourceConflict
 import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.SignalSender
@@ -543,6 +545,35 @@ class InternalWireCompatibilityTest {
                 eventually { sender.dropped == 1L }
                 hits.get().assert().isEqualTo(1)
                 dropped.single().reason.assert().isEqualTo(ObservedEvent.SignalDropped.Reason.REFUSED)
+            }
+        }
+    }
+
+    /** The route and the channel write and read the cluster's codec alone: the source goes, and its conflict comes back. */
+    @Test
+    fun `a forward carries its command's source commit over HTTP, and answers a conflict with what the log holds`():
+        Unit = runBlocking {
+        val received = CopyOnWriteArrayList<ForwardCommand>()
+        val conflicts = mapOf("c-held" to SourceConflict("append-0"), "c-unnamed" to SourceConflict(null))
+        val owner = ClusterChannelHandler { request ->
+            received += request
+            conflicts[request.command.id]?.let { ForwardReply(sourceConflict = it) }
+                ?: ForwardReply(result = committed(request.command.id))
+        }
+        InternalServer(internalRoutes(owner, {})).use { server ->
+            HttpClusterChannel.pooled().use { channel ->
+                conflicts.forEach { (id, conflict) ->
+                    val request = forwardCommand(
+                        id
+                    ).let { it.copy(command = it.command.copyWith(sourceAppendId = "append-1")) }
+                    val reply = channel.forward(server.address, request)
+                    reply.sourceConflict.assert().isEqualTo(conflict)
+                    reply.result.assert().isNull()
+                    reply.refused.assert().isNull()
+                    received.last().command.sourceAppendId.assert().isEqualTo("append-1")
+                }
+                channel.forward(server.address, forwardCommand("c-plain")).sourceConflict.assert().isNull()
+                received.last().command.sourceAppendId.assert().isNull()
             }
         }
     }

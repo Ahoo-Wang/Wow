@@ -80,7 +80,7 @@ internal class AggregateTimers<S : Any>(
             }
             val body = codec.decodeTree(WowJson.mapper.readTree(timer.body), type.type)
             // As a node's firer sends it: in the scope and the name of the commit that scheduled it, with the request
-            // facts that commit propagates and the slot's own (ContextTimerFirer).
+            // facts that commit propagates, the slot's own, and the commit it is sent for (ContextTimerFirer).
             val command = Command(
                 timer.requestId,
                 timer.requestId,
@@ -90,6 +90,7 @@ internal class AggregateTimers<S : Any>(
                 headers = RequestFacts.propagatedOf(timer.headers) + timer.context.headers(),
                 causation = timer.causation,
                 operator = timer.operator,
+                sourceAppendId = timer.sourceAppendId,
             )
             val outcome = execute(command)
             val next = outcome.fold({ fired(timer, by, it.observedName.value) }, { failed(timer, it, by) })

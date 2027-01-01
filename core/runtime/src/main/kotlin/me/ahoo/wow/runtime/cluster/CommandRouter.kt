@@ -25,6 +25,7 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.runtime.wait.ExecutionDeadline
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.Settlement
@@ -115,6 +116,9 @@ fun interface CommandRouter {
  *   decide that does I/O twice. Its outcome is [ResultCodes.UNKNOWN]; a retry with the same request id is answered
  *   from the owner's commit, if any. So [route] answers a forward at most the grace after its deadline; a waited
  *   command's wait still ends at its own deadline.
+ * - A forward the owner answered with a [source conflict][ForwardReply.sourceConflict] ran nowhere and runs nowhere: the
+ *   request is held from another source commit, which this node's log says as well, so it is thrown here as this node's
+ *   own kernel throws it ([SourceCommitConflictException]), never an unknown outcome.
  *
  * A failed forward also refreshes the routes. Degrading is safe without fencing: the kernel deduplicates by request
  * id, and version-unique keys turn concurrent writers into conflicts that are decided again.
@@ -338,6 +342,15 @@ class PartitionedRouter(
         } catch (failure: Exception) {
             return unknown(ownership, model, command, peer, failure.toString())
         }
+        // Past the catches above, which would take it for a forward that failed.
+        reply?.sourceConflict?.let { conflict ->
+            throw SourceCommitConflictException(
+                command.ref,
+                command.requestId,
+                command.sourceAppendId.orEmpty(),
+                conflict.storedSourceAppendId,
+            )
+        }
         return when {
             reply == null -> unknown(ownership, model, command, peer, "no reply by the deadline and its grace")
             reply.result != null -> {
@@ -505,6 +518,9 @@ class PartitionedRouter(
  * So is a field the command or its caller refuses (#8089), but a blank id, which no result can name: that forward is
  * refused as one it could not read ([Refusal.MALFORMED]).
  *
+ * A command whose request the log holds from another source commit is answered so ([ForwardReply.sourceConflict]), for
+ * its sender to fail it: it is neither this node's failure nor a refusal, which the sender would answer by running it.
+ *
  * The command executes in the trace its forward's transport carries ([ForwardCommand.transport]), which [observer] resumes.
  */
 @InternalWowApi
@@ -550,12 +566,16 @@ class ForwardEndpoint(
         val wait = request.transport?.wait
         val execute: suspend () -> Settlement = { coordinator.executeHere(model, command, wait) }
         val ownership = groups[command.ref.type.context]
-        val settlement = if (ownership == null) {
-            execute()
-        } else {
-            val partition = Partitioner.partitionOf(command.ref, ownership.partitions)
-            ownership.runIfAccepting(partition) { withContext(ExecutionLease.HELD) { execute() } }
-                ?: if (ownership.pending(partition)) withContext(ExecutionLease.NOT_HELD) { execute() } else null
+        val settlement = try {
+            if (ownership == null) {
+                execute()
+            } else {
+                val partition = Partitioner.partitionOf(command.ref, ownership.partitions)
+                ownership.runIfAccepting(partition) { withContext(ExecutionLease.HELD) { execute() } }
+                    ?: if (ownership.pending(partition)) withContext(ExecutionLease.NOT_HELD) { execute() } else null
+            }
+        } catch (conflict: SourceCommitConflictException) {
+            return ForwardReply(sourceConflict = SourceConflict(conflict.stored))
         }
         return settlement?.let { ForwardReply(result = it.committed, reached = it.reached) }
             ?: ForwardReply.refused(Refusal.NOT_OWNER)

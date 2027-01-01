@@ -71,7 +71,7 @@ class MongoEventQueryBackendTest : EventQueryBackendSpec() {
     }
 
     override suspend fun void(ref: AggregateRef, requestId: String): Boolean {
-        MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name)).voidRequest(ref, requestId)
+        MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name)).voidRequest(ref, requestId, null)
         return true
     }
 

@@ -110,7 +110,7 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
             val ctx = PostgresFixture.newContext("empty-surviving")
             val log = PostgresFixture.log(2, ctx, listOf(ORDER, REFUND))
             val order = AggregateType(ctx, ORDER)
-            log.voidRequest(order.ref("t", "a"), "req-void")
+            log.voidRequest(order.ref("t", "a"), "req-void", null)
             val tables = PostgresEventLogTables(ctx)
             execute("DROP TABLE ${tables.aggregate(REFUND).log}")
             execute("DELETE FROM ${tables.partitions}")

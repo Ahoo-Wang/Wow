@@ -69,6 +69,8 @@ class MongoTimerMergeTest {
             target = ref,
             commandType = "c.order.Cancel",
             body = "{}",
+            sourceRequestId = "req-$id",
+            sourceAppendId = "append-1",
         )
         return MongoTimerMerge.DueRow(partition, dueAt, id, timer)
     }

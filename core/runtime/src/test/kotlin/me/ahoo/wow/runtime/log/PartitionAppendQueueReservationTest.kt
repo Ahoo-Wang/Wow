@@ -92,7 +92,7 @@ class PartitionAppendQueueReservationTest {
             expired.reserve(
                 scope,
                 ReservationKey(NAMES, scope.digestOf("ahoo")),
-                ReservationHold("h-other-ahoo", other, "r-other-ahoo", 1),
+                ReservationHold("h-other-ahoo", other, "r-other-ahoo", 1, sourceAppendId = null),
             ).assert().isFalse()
             reservations.row(scope, "ahoo")!!.conf!!.owner.assert().isEqualTo(model.type.ref("t", "u-1"))
             // An unknown stream whose version slot is empty compensates nothing: its key stays pending until it
@@ -101,7 +101,7 @@ class PartitionAppendQueueReservationTest {
             expired.reserve(
                 scope,
                 ReservationKey(NAMES, scope.digestOf("bob")),
-                ReservationHold("h-other-bob", other, "r-other-bob", 1),
+                ReservationHold("h-other-bob", other, "r-other-bob", 1, sourceAppendId = null),
             ).assert().isTrue()
             queue.close()
         }

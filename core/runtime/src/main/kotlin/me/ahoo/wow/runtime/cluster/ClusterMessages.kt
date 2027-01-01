@@ -76,6 +76,10 @@ import tools.jackson.databind.JsonNode
  * answered, for a request committed on another aggregate, with that commit, after the reach check, as by naming that
  * aggregate. Optional fields default to `null` or `false` when omitted by a caller or external producer; a `null` for
  * [assigned] or [relayed] makes the record undecodable.
+ *
+ * [sourceAppendId] is [Command.sourceAppendId], the commit that set the schedule a timer sends the command for, absent
+ * on any other. It is dropped from a record that carries a [caller] or is [relayed] ([admittedSource]), and a blank one
+ * makes the command malformed.
  */
 @InternalWowApi
 class CommandWire private constructor(
@@ -101,6 +105,8 @@ class CommandWire private constructor(
     val assigned: Boolean,
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val decidedAt: Long?,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val sourceAppendId: String?,
 ) {
     @JsonCreator
     constructor(
@@ -121,6 +127,7 @@ class CommandWire private constructor(
         @JsonProperty("relayed") relayed: Boolean = false,
         @JsonProperty("assigned") assigned: Boolean = false,
         @JsonProperty("decidedAt") decidedAt: Long? = null,
+        @JsonProperty("sourceAppendId") sourceAppendId: String? = null,
     ) : this(
         type = type,
         id = id,
@@ -141,6 +148,7 @@ class CommandWire private constructor(
         relayed = relayed,
         assigned = assigned,
         decidedAt = decidedAt,
+        sourceAppendId = sourceAppendId,
     )
 
     /** The command's body as a JSON tree, materialized lazily when the wire carries raw UTF-8 JSON. */
@@ -163,10 +171,11 @@ class CommandWire private constructor(
 
     // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String = "CommandWire(" +
-        "type=$type, id=$id, requestId=$requestId, ref=$ref, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, replyTo=$replyTo, actingTenant=$actingTenant, target=$target, relayed=$relayed, assigned=$assigned, decidedAt=$decidedAt)"
+        "type=$type, id=$id, requestId=$requestId, ref=$ref, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, " +
+        "replyTo=$replyTo, actingTenant=$actingTenant, target=$target, relayed=$relayed, assigned=$assigned, decidedAt=$decidedAt, sourceAppendId=$sourceAppendId)"
 
     private fun valueFields(): List<Any?> =
-        listOf(type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant, target, relayed, assigned, decidedAt)
+        listOf(type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant, target, relayed, assigned, decidedAt, sourceAppendId)
 
     /** This CommandWire with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
@@ -188,6 +197,7 @@ class CommandWire private constructor(
         relayed: Boolean = this.relayed,
         assigned: Boolean = this.assigned,
         decidedAt: Long? = this.decidedAt,
+        sourceAppendId: String? = this.sourceAppendId,
     ): CommandWire = CommandWire(
         type,
         id,
@@ -206,6 +216,7 @@ class CommandWire private constructor(
         relayed,
         assigned,
         decidedAt,
+        sourceAppendId,
     )
 
     /**
@@ -253,6 +264,7 @@ class CommandWire private constructor(
             relayed: Boolean = false,
             assigned: Boolean = false,
             decidedAt: Long? = null,
+            sourceAppendId: String? = null,
         ): CommandWire = CommandWire(
             type,
             id,
@@ -271,6 +283,7 @@ class CommandWire private constructor(
             relayed,
             assigned,
             decidedAt,
+            sourceAppendId,
         )
         internal fun fromRawBytes(
             type: String,
@@ -290,6 +303,7 @@ class CommandWire private constructor(
             relayed: Boolean = false,
             assigned: Boolean = false,
             decidedAt: Long? = null,
+            sourceAppendId: String? = null,
         ): CommandWire = CommandWire(
             type = type,
             id = id,
@@ -310,6 +324,7 @@ class CommandWire private constructor(
             relayed = relayed,
             assigned = assigned,
             decidedAt = decidedAt,
+            sourceAppendId = sourceAppendId,
         )
 
         internal fun fromRawText(
@@ -330,6 +345,7 @@ class CommandWire private constructor(
             relayed: Boolean = false,
             assigned: Boolean = false,
             decidedAt: Long? = null,
+            sourceAppendId: String? = null,
         ): CommandWire = CommandWire(
             type = type,
             id = id,
@@ -350,9 +366,17 @@ class CommandWire private constructor(
             relayed = relayed,
             assigned = assigned,
             decidedAt = decidedAt,
+            sourceAppendId = sourceAppendId,
         )
     }
 }
+
+/**
+ * The source commit this record's command is admitted with ([Command.sourceAppendId]), the one rule of the command topic
+ * and of a forward: only a timer sends one, so a record that carries a caller, or that a relaying node wrote for a
+ * caller's request, loses it, and no caller chooses what its command is compared with.
+ */
+internal fun CommandWire.admittedSource(): String? = sourceAppendId.takeIf { caller == null && !relayed }
 
 /**
  * Where the receipt of a cross-context command goes when the target rejects it: the receipts
@@ -463,7 +487,9 @@ data class ForwardCommand(
  * Hops reached later are signalled to the wait's origin.
  *
  * A node that does not take the command answers [refused] instead, with one of the [Refusal] codes; the sender then
- * executes the command itself. A reply of a format the sender does not read, or with a result of one, leaves the
+ * executes the command itself. A command whose request the log holds under another source commit is answered with a
+ * [sourceConflict]: it was not run and no node may run it, so it is no refusal, and the sender fails it as its own kernel
+ * would ([me.ahoo.wow.kernel.SourceCommitConflictException]). Exactly one of the three is set. A reply of a format the sender does not read, or with a result of one, leaves the
  * forward's outcome unknown to it ([ClusterCodec.decodeReply]): the owner may have run the command.
  */
 @InternalWowApi
@@ -472,9 +498,13 @@ data class ForwardReply(
     val result: CommandResult? = null,
     val reached: List<CommandResult> = emptyList(),
     val refused: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val sourceConflict: SourceConflict? = null,
 ) {
     init {
-        require((result == null) != (refused == null)) { "A forward reply has either a result or a refusal." }
+        require(listOfNotNull(result, refused, sourceConflict).size == 1) {
+            "A forward reply has exactly one of a result, a refusal and a source conflict."
+        }
     }
 
     @InternalWowApi
@@ -483,6 +513,22 @@ data class ForwardReply(
         const val FORMAT: Int = 1
 
         fun refused(code: String): ForwardReply = ForwardReply(refused = code)
+    }
+}
+
+/**
+ * What the owner of a forwarded command found under its request id: a commit or a void of [storedSourceAppendId], null
+ * when it records none. The sender knows the source it sent, so the reply does not repeat it.
+ */
+@InternalWowApi
+data class SourceConflict(
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val storedSourceAppendId: String?,
+) {
+    init {
+        require(storedSourceAppendId == null || storedSourceAppendId.isNotBlank()) {
+            "A source conflict's storedSourceAppendId is never blank."
+        }
     }
 }
 

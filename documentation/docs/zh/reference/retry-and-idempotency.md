@@ -72,8 +72,8 @@ TypeScript 客户端（`@ahoo-wang/wow-client`）中的 `mayHaveCommitted(error)
 | **HTTP 调用方** | 调用方（无命令主题且仅等待 `accepted` 时为节点） | 调用方等待超过 `accepted` 时，服务端永不代重试 HTTP 请求——遇到 `409 wow.command.contended`、`429`、`503`、`504` 及非 Wow 网关 5xx 时用同一个 `Wow-Request-Id` 重试。无 Kafka 命令主题且在 `accepted` 已答复 `202` 时，运行中的节点会在最多 60 s 内用同一个请求 ID 重试非不可恢复的失败（绝不重试拒绝；200 ms → 5 s 抖动退避，最多 1,024 个并发，退避期间不占用 lane），并把仍未恢复的以 `skipOnly` 停放在 `wow.commands.accepted` 下。 |
 | **Kotlin `CommandClient` / `WowClient`** | 客户端 | 自动重试 `409 wow.command.contended`、`429` 与 `503`（`504 wow.wait.timeout`、`504 wow.command.decide-timeout` 与非 Wow 5xx 交由调用方决定）：**5 次尝试**，200 ms 起翻倍，遵循 ≤ 5 s 的 `Retry-After`（`wow.peer.retry.*`）。连接失败或节点处于关闭/启动/待命状态时自动切换其他对端节点且不消耗重试次数。 |
 | **Saga 派生命令** | 订阅 | 请求 ID 由 `(subscription, source ref@version, eventIndex, target, commandType, businessKey)` 确定性算出。已证实拒绝（`COMMITTED`/`HANDLED` 或 `wow.command.request-voided`）路由至 `@OnRejected`（未处理则停放源聚合）；未证实的准入拒绝（`ACCEPTED`）按 `wow.command.unknown` 消耗处理器 `@Retry` 预算后停放；目标繁忙触发背压。 |
-| **定时命令** | 定时器循环 | 请求 ID 为 `wow:timer#slot`。已证实拒绝即结案（不重试、不触发 `@OnRejected`）。未证实准入拒绝与技术失败（及旧节点读不懂的 cron 规则）从 1 s 翻倍至 5 min 重试 **10 次**（`wow.timers.max-attempts`），耗尽后停放在 `wow.timers.sends`。目标繁忙每 1 s 重试一次，最多连续 20 次不消耗尝试次数。 |
-| **Kafka 命令入口** | 订阅 | 重复命令返回原提交；已证实拒绝返回回执（不重试、不停放）；带 `replyTo` 的未证实拒绝与技术失败消耗订阅重试预算后将该目标聚合停放在对应 offset，阻塞该聚合后续命令；目标繁忙触发背压。 |
+| **定时命令** | 定时器循环 | 请求 ID 为 `wow:` 加一个 UUID，同一次到期的每次发送都相同。目标持有的这个请求来自另一次设定提交时即为冲突，第一次尝试就停放（[定时命令如何投递](../guide/scheduling#how-a-scheduled-command-is-delivered)）。已证实拒绝即结案（不重试、不触发 `@OnRejected`）。未证实准入拒绝与技术失败（及旧节点读不懂的 cron 规则）从 1 s 翻倍至 5 min 重试 **10 次**（`wow.timers.max-attempts`），耗尽后停放在 `wow.timers.sends`。目标繁忙每 1 s 重试一次，最多连续 20 次不消耗尝试次数。 |
+| **Kafka 命令入口** | 订阅 | 重复命令返回原提交；已证实拒绝返回回执（不重试、不停放）；定时发来的命令，若目标持有的同一请求来自另一次设定提交，则立即停放；带 `replyTo` 的未证实拒绝与技术失败消耗订阅重试预算后将该目标聚合停放在对应 offset，阻塞该聚合后续命令；目标繁忙触发背压。 |
 
 ## Saga 确定性请求 ID 规则 {#deterministic-saga-request-ids}
 

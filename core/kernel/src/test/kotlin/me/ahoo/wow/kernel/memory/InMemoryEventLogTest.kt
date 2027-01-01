@@ -59,7 +59,7 @@ class InMemoryEventLogTest : EventLogSpec() {
     fun `a log of one context refuses to void a request of another's, which none of its appends could meet`() {
         val log = InMemoryEventLog(1, "shop")
         assertThrows<IllegalArgumentException> {
-            runBlocking { log.voidRequest(AggregateType("bank", "account").ref("t", "a"), "r-1") }
+            runBlocking { log.voidRequest(AggregateType("bank", "account").ref("t", "a"), "r-1", null) }
         }.message.assert().contains("is not in context shop")
     }
 }

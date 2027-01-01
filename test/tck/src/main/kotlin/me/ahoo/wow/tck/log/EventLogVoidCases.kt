@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /**
  * The voids of a log ([me.ahoo.wow.spi.log.EventLog.voidRequest]): a void holds its request's key, so that no append of
@@ -43,13 +44,13 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
         // One partition: a request key may be unique within a partition only, which another aggregate's append meets.
         val log = createLog(partitions = 1)
         val stream = stream("a", 1, requestId = "voided")
-        log.voidRequest(stream.ref, "voided").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(stream.ref, "voided", null).assert().isEqualTo(RequestLookup.Voided.of(null))
 
-        log.append(stream).assert().isEqualTo(AppendOutcome.Voided)
-        log.findByRequestId(stream.ref, "voided").assert().isEqualTo(RequestLookup.Voided)
-        log.findByRequestId(type, "tenant", "voided").assert().isEqualTo(RequestLookup.Voided)
+        log.append(stream).assert().isEqualTo(AppendOutcome.Voided.of(null))
+        log.findByRequestId(stream.ref, "voided").assert().isEqualTo(RequestLookup.Voided.of(null))
+        log.findByRequestId(type, "tenant", "voided").assert().isEqualTo(RequestLookup.Voided.of(null))
         // Another stream of the request, of another aggregate of the type, meets the void too.
-        log.append(stream("b", 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided)
+        log.append(stream("b", 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided.of(null))
         log.read(stream.ref).toList().assert().isEmpty()
         log.readEntries(stream.ref).toList().assert().isEmpty()
         log.positionOf(stream.ref, 1).assert().isNull()
@@ -60,7 +61,7 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
     @Test
     fun `a void takes no place in the log, which no head, frontier or tail sees`(): Unit = runBlocking {
         val log = createLog(partitions = 1)
-        log.voidRequest(type.ref("tenant", "a"), "voided").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(type.ref("tenant", "a"), "voided", null).assert().isEqualTo(RequestLookup.Voided.of(null))
         log.head(0).assert().isNull()
         log.frontier(0).assert().isEqualTo(0L)
         log.heads(listOf(0)).assert().isEqualTo(mapOf(0 to null))
@@ -80,7 +81,7 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
             val stream = stream("a", 1, requestId = "committed")
             log.append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
-            val found = log.voidRequest(stream.ref, "committed") as EventStreamRecord
+            val found = log.voidRequest(stream.ref, "committed", null) as EventStreamRecord
             found.ref.assert().isEqualTo(stream.ref)
             found.version.assert().isEqualTo(1)
             (log.findByRequestId(stream.ref, "committed") as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
@@ -91,9 +92,59 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
     fun `a second void answers the first`(): Unit = runBlocking {
         val log = createLog()
         val ref = type.ref("tenant", "a")
-        log.voidRequest(ref, "twice").assert().isEqualTo(RequestLookup.Voided)
-        log.voidRequest(ref, "twice").assert().isEqualTo(RequestLookup.Voided)
-        log.append(stream("a", 1, requestId = "twice")).assert().isEqualTo(AppendOutcome.Voided)
+        log.voidRequest(ref, "twice", null).assert().isEqualTo(RequestLookup.Voided.of(null))
+        log.voidRequest(ref, "twice", null).assert().isEqualTo(RequestLookup.Voided.of(null))
+        log.append(stream("a", 1, requestId = "twice")).assert().isEqualTo(AppendOutcome.Voided.of(null))
+    }
+
+    @Test
+    fun `a void gives back the source of the command it was written for, from every lookup and append`(): Unit =
+        runBlocking {
+            val log = createLog(partitions = 1)
+            listOf("source-1", null).forEachIndexed { n, source ->
+                val stream = stream("a-$n", 1, requestId = "voided-$n", sourceAppendId = source)
+                log.voidRequest(
+                    stream.ref,
+                    stream.requestId,
+                    source
+                ).assert().isEqualTo(RequestLookup.Voided.of(source))
+
+                log.findByRequestId(stream.ref, stream.requestId).assert().isEqualTo(RequestLookup.Voided.of(source))
+                log.findByRequestId(type, "tenant", stream.requestId).assert()
+                    .isEqualTo(RequestLookup.Voided.of(source))
+                log.append(stream).assert().isEqualTo(AppendOutcome.Voided.of(source))
+                // What the refused stream names is its own: the answer is the void's.
+                log.append(stream.copyWith(sourceAppendId = "another")).assert()
+                    .isEqualTo(AppendOutcome.Voided.of(source))
+                log.appendAll(listOf(stream("b-$n", 1), stream).map { Append.of(it) })[1].assert()
+                    .isEqualTo(AppendOutcome.Voided.of(source))
+            }
+        }
+
+    @Test
+    fun `a second void keeps and answers the first's source, whatever it names itself`(): Unit = runBlocking {
+        val log = createLog()
+        val ref = type.ref("tenant", "a")
+        listOf("source-1", null).forEachIndexed { n, first ->
+            log.voidRequest(ref, "twice-$n", first).assert().isEqualTo(RequestLookup.Voided.of(first))
+            listOf("source-2", null, "source-1").forEach { later ->
+                log.voidRequest(ref, "twice-$n", later).assert().describedAs("$first, then $later")
+                    .isEqualTo(RequestLookup.Voided.of(first))
+            }
+            log.findByRequestId(ref, "twice-$n").assert().isEqualTo(RequestLookup.Voided.of(first))
+        }
+    }
+
+    @Test
+    fun `a void of a blank source is refused before anything of it is written`(): Unit = runBlocking {
+        val log = createLog()
+        val stream = stream("a", 1, requestId = "blank")
+        listOf("", "   ").forEach { blank ->
+            assertThrows<IllegalArgumentException> { log.voidRequest(stream.ref, "blank", blank) }
+                .message.assert().contains("sourceAppendId")
+        }
+        log.findByRequestId(stream.ref, "blank").assert().isNull()
+        log.append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
     }
 
     @Test
@@ -103,14 +154,14 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
             val log = createLog(partitions = 1)
             val committed = stream("a", 1, requestId = "committed")
             log.append(committed).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            (log.voidRequest(type.ref("tenant", "b"), "committed") as EventStreamRecord).ref
+            (log.voidRequest(type.ref("tenant", "b"), "committed", null) as EventStreamRecord).ref
                 .assert().isEqualTo(committed.ref)
             (log.findByRequestId(committed.ref, "committed") as EventStreamRecord).ref.assert().isEqualTo(committed.ref)
 
-            log.voidRequest(type.ref("tenant", "c"), "voided").assert().isEqualTo(RequestLookup.Voided)
-            log.voidRequest(type.ref("tenant", "d"), "voided").assert().isEqualTo(RequestLookup.Voided)
-            log.append(stream("c", 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided)
-            log.append(stream("d", 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided)
+            log.voidRequest(type.ref("tenant", "c"), "voided", null).assert().isEqualTo(RequestLookup.Voided.of(null))
+            log.voidRequest(type.ref("tenant", "d"), "voided", null).assert().isEqualTo(RequestLookup.Voided.of(null))
+            log.append(stream("c", 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided.of(null))
+            log.append(stream("d", 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided.of(null))
             listOf(
                 "b",
                 "c",
@@ -122,7 +173,7 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
     @Test
     fun `a void holds its own tenant's and type's key only`(): Unit = runBlocking {
         val log = createLog()
-        log.voidRequest(type.ref("tenant", "a"), "request").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(type.ref("tenant", "a"), "request", null).assert().isEqualTo(RequestLookup.Voided.of(null))
 
         log.findByRequestId(type, "another", "request").assert().isNull()
         log.findByRequestId(other, "tenant", "request").assert().isNull()
@@ -132,9 +183,9 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
         log.append(stream("a", 1, requestId = "request", aggregate = other))
             .assert().isInstanceOf(AppendOutcome.Committed::class.java)
         // Another tenant's void of the request is its own key's, and leaves the committed stream's key as it is.
-        (log.voidRequest(type.ref("another", "a"), "request") as EventStreamRecord).ref.tenantId
+        (log.voidRequest(type.ref("another", "a"), "request", null) as EventStreamRecord).ref.tenantId
             .assert().isEqualTo("another")
-        log.voidRequest(type.ref("third", "a"), "request").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(type.ref("third", "a"), "request", null).assert().isEqualTo(RequestLookup.Voided.of(null))
         (
             log.findByRequestId(
                 type,
@@ -142,7 +193,7 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
                 "request"
             ) as EventStreamRecord
             ).ref.tenantId.assert().isEqualTo("another")
-        log.findByRequestId(type, "tenant", "request").assert().isEqualTo(RequestLookup.Voided)
+        log.findByRequestId(type, "tenant", "request").assert().isEqualTo(RequestLookup.Voided.of(null))
     }
 
     @Test
@@ -150,39 +201,45 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
         runBlocking {
             val log = createLog()
             repeat(RACES) { round ->
-                val stream = stream("racer-$round", 1, requestId = "race-$round")
+                val stream = stream("racer-$round", 1, requestId = "race-$round", sourceAppendId = "append-$round")
+                val void = RequestLookup.Voided.of("void-$round")
                 // The one started first runs until it first suspends, the other at once on another thread: in memory
                 // the first wins; on a store whose calls suspend, the two race.
                 val (appended, voided) = if (round % 2 == 0) {
                     val appending = async(start = CoroutineStart.UNDISPATCHED) { log.append(stream) }
-                    val voiding = async(Dispatchers.Default) { log.voidRequest(stream.ref, stream.requestId) }
+                    val voiding = async(Dispatchers.Default) {
+                        log.voidRequest(stream.ref, stream.requestId, void.sourceAppendId)
+                    }
                     appending.await() to voiding.await()
                 } else {
                     val voiding = async(
                         start = CoroutineStart.UNDISPATCHED
-                    ) { log.voidRequest(stream.ref, stream.requestId) }
+                    ) { log.voidRequest(stream.ref, stream.requestId, void.sourceAppendId) }
                     val appending = async(Dispatchers.Default) { log.append(stream) }
                     appending.await() to voiding.await()
                 }
-                // Every reader afterwards agrees on who won: the lookups, a second append and a second void.
+                // Every reader afterwards agrees on who won, and on its source: the lookups, a second append and a second
+                // void, which names another source still.
                 val held = log.findByRequestId(stream.ref, stream.requestId)
                 val heldInType = log.findByRequestId(type, "tenant", stream.requestId)
                 val again = log.append(stream)
-                val voidedAgain = log.voidRequest(stream.ref, stream.requestId)
+                val voidedAgain = log.voidRequest(stream.ref, stream.requestId, "again-$round")
                 if (appended is AppendOutcome.Committed) {
                     (voided as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
                     (held as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
                     (heldInType as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
                     (again as AppendOutcome.AlreadyCommitted).existing.ref.assert().isEqualTo(stream.ref)
                     (voidedAgain as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
+                    listOf(voided, held, heldInType, again.existing, voidedAgain)
+                        .map { it.sourceAppendId }.assert().containsOnly("append-$round")
                     log.read(stream.ref).toList().size.assert().isEqualTo(1)
                 } else {
-                    appended.assert().isEqualTo(AppendOutcome.Voided)
-                    voided.assert().isEqualTo(RequestLookup.Voided)
-                    held.assert().isEqualTo(RequestLookup.Voided)
-                    heldInType.assert().isEqualTo(RequestLookup.Voided)
-                    again.assert().isEqualTo(AppendOutcome.Voided)
-                    voidedAgain.assert().isEqualTo(RequestLookup.Voided)
+                    appended.assert().isEqualTo(AppendOutcome.Voided.of("void-$round"))
+                    voided.assert().isEqualTo(void)
+                    held.assert().isEqualTo(void)
+                    heldInType.assert().isEqualTo(void)
+                    again.assert().isEqualTo(AppendOutcome.Voided.of("void-$round"))
+                    voidedAgain.assert().isEqualTo(void)
                     log.read(stream.ref).toList().assert().isEmpty()
                 }
             }
@@ -193,13 +250,13 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
         runBlocking {
             val log = createLog(partitions = 1)
             val voided = stream("b", 1, requestId = "voided")
-            log.voidRequest(voided.ref, "voided").assert().isEqualTo(RequestLookup.Voided)
+            log.voidRequest(voided.ref, "voided", null).assert().isEqualTo(RequestLookup.Voided.of(null))
             val group = listOf(stream("a", 1), voided, stream("b", 2), stream("c", 1))
 
             val outcomes = log.appendAll(group.map { Append.of(it) })
 
             outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            outcomes[1].assert().isEqualTo(AppendOutcome.Voided)
+            outcomes[1].assert().isEqualTo(AppendOutcome.Voided.of(null))
             (outcomes[2] as AppendOutcome.Conflict).currentVersion.assert().isEqualTo(0)
             outcomes[3].assert().isInstanceOf(AppendOutcome.Committed::class.java)
             log.read(voided.ref).toList().assert().isEmpty()
@@ -210,9 +267,9 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
     fun `a voided request answers the void even where its version does not fit`(): Unit = runBlocking {
         val log = createLog(partitions = 1)
         val ref = type.ref("tenant", "a")
-        log.voidRequest(ref, "voided").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(ref, "voided", null).assert().isEqualTo(RequestLookup.Voided.of(null))
         // Version 2 of an aggregate with none: a conflict, unless the request key is held, which it is by the void.
-        log.append(stream("a", 2, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided)
+        log.append(stream("a", 2, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided.of(null))
         log.read(ref).toList().assert().isEmpty()
     }
 
@@ -223,12 +280,12 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
         val elsewhere = generateSequence(1) { it + 1 }.map { "b-$it" }
             .first { Partitioner.partitionOf(type.ref("tenant", it), 4) != Partitioner.partitionOf(first, 4) }
         val voided = stream(elsewhere, 1, requestId = "voided")
-        log.voidRequest(voided.ref, "voided").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(voided.ref, "voided", null).assert().isEqualTo(RequestLookup.Voided.of(null))
 
         val outcomes = log.appendAll(listOf(Append.of(stream("a", 1)), Append.of(voided)))
 
         outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        outcomes[1].assert().isEqualTo(AppendOutcome.Voided)
+        outcomes[1].assert().isEqualTo(AppendOutcome.Voided.of(null))
         log.read(voided.ref).toList().assert().isEmpty()
         log.read(first).toList().size.assert().isEqualTo(1)
     }
@@ -243,7 +300,7 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
             log.append(committed).assert().isInstanceOf(AppendOutcome.Committed::class.java)
             val elsewhere = generateSequence(1) { it + 1 }.map { type.ref("tenant", "b-$it") }
                 .first { Partitioner.partitionOf(it, 4) != Partitioner.partitionOf(committed.ref, 4) }
-            log.voidRequest(elsewhere, "both")
+            log.voidRequest(elsewhere, "both", null)
             (log.findByRequestId(type, "tenant", "both") as EventStreamRecord).ref.assert().isEqualTo(committed.ref)
         }
 
@@ -253,11 +310,11 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
         val first = type.ref("tenant", "a")
         val second = generateSequence(1) { it + 1 }.map { type.ref("tenant", "b-$it") }
             .first { Partitioner.partitionOf(it, 4) != Partitioner.partitionOf(first, 4) }
-        log.voidRequest(first, "voided").assert().isEqualTo(RequestLookup.Voided)
-        log.voidRequest(second, "voided").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(first, "voided", null).assert().isEqualTo(RequestLookup.Voided.of(null))
+        log.voidRequest(second, "voided", null).assert().isEqualTo(RequestLookup.Voided.of(null))
 
-        log.append(stream("a", 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided)
-        log.append(stream(second.id, 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided)
+        log.append(stream("a", 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided.of(null))
+        log.append(stream(second.id, 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided.of(null))
         log.read(first).toList().assert().isEmpty()
         log.read(second).toList().assert().isEmpty()
     }
@@ -268,12 +325,16 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
         val first = type.ref("tenant", "a")
         val elsewhere = generateSequence(1) { it + 1 }.map { "b-$it" }
             .first { Partitioner.partitionOf(type.ref("tenant", it), 4) != Partitioner.partitionOf(first, 4) }
-        log.voidRequest(type.ref("tenant", elsewhere), "request").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(
+            type.ref("tenant", elsewhere),
+            "request",
+            null
+        ).assert().isEqualTo(RequestLookup.Voided.of(null))
 
-        log.append(stream(elsewhere, 1, requestId = "request")).assert().isEqualTo(AppendOutcome.Voided)
-        log.findByRequestId(type.ref("tenant", elsewhere), "request").assert().isEqualTo(RequestLookup.Voided)
+        log.append(stream(elsewhere, 1, requestId = "request")).assert().isEqualTo(AppendOutcome.Voided.of(null))
+        log.findByRequestId(type.ref("tenant", elsewhere), "request").assert().isEqualTo(RequestLookup.Voided.of(null))
         // The type's lookup reads every partition, so it finds the void wherever it lies.
-        log.findByRequestId(type, "tenant", "request").assert().isEqualTo(RequestLookup.Voided)
+        log.findByRequestId(type, "tenant", "request").assert().isEqualTo(RequestLookup.Voided.of(null))
     }
 
     private companion object {

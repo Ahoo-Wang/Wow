@@ -44,6 +44,8 @@ class TimerTest {
         target = ref,
         commandType = "shop.order.Cancel",
         body = "{}",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
         slot = slot,
     )
 
@@ -68,8 +70,7 @@ class TimerTest {
     }
 
     @Test
-    fun `a slot is sent with its own request id and context`() {
-        timer(slot = 3).requestId.assert().isEqualTo("wow:$ref#pay@1#3")
+    fun `a slot is sent with its own context`() {
         timer(slot = 3).context.assert().isEqualTo(ScheduleContext("$ref#pay@1", "pay", 3, 5))
         // Claimed or retried, the slot is still sent as due when it was.
         timer(slot = 3).copyWith(dueAt = 9).context.due.assert().isEqualTo(5L)

@@ -49,6 +49,8 @@ class ScheduleSlotsTest {
         target = ref,
         commandType = "billing.account.Invoice",
         body = "{}",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
         slot = slot,
         status = TimerStatus.FIRING,
         attempts = 2,

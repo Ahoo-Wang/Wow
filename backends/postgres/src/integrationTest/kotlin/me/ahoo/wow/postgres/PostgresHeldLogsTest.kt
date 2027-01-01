@@ -96,8 +96,8 @@ class PostgresHeldLogsTest : PostgresLogFixtures() {
             store(pool).placeOf(order).assert().isNull()
             store(pool).placeOf(AggregateType(CONTEXT, "cart")).assert().isNull()
             // A void is no commit: its request was given up before it had one.
-            runBlocking { log.voidRequest(order.ref("tenant", "a-1"), "given-up") }
-                .assert().isEqualTo(RequestLookup.Voided)
+            runBlocking { log.voidRequest(order.ref("tenant", "a-1"), "given-up", null) }
+                .assert().isEqualTo(RequestLookup.Voided.of(null))
             store(pool).placeOf(order).assert().isNull()
 
             relations(pool).assert().isEqualTo(before)
@@ -237,7 +237,9 @@ class PostgresHeldLogsTest : PostgresLogFixtures() {
             val before = relations(pool)
             store(pool).outside(order, SHARED).assert().describedAs("no commit").isNull()
             store(pool).outside(AggregateType(CONTEXT, "cart"), SHARED).assert().describedAs("no table").isNull()
-            runBlocking { log.voidRequest(order.ref("A", "a-0"), "given-up") }.assert().isEqualTo(RequestLookup.Voided)
+            runBlocking {
+                log.voidRequest(order.ref("A", "a-0"), "given-up", null)
+            }.assert().isEqualTo(RequestLookup.Voided.of(null))
             store(pool).outside(order, SHARED).assert().describedAs("a void alone").isNull()
 
             log.commit(order, SHARED)

@@ -161,8 +161,8 @@ internal class LogGroupRouter(
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         logOf(type).findByRequestId(type, tenantId, requestId)
 
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
-        logOf(ref.type).voidRequest(ref, requestId)
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup =
+        logOf(ref.type).voidRequest(ref, requestId, sourceAppendId)
 
     /** As the log of their type's group says; two types share no request key, in one group or in two. */
     override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =

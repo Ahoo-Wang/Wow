@@ -24,16 +24,12 @@ import com.mongodb.client.model.Updates
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.decide.Causation
-import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoNames
-import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoTimeouts
@@ -88,7 +84,8 @@ import kotlin.time.Duration
  * such a timer is read on past it, from the last document read, so those documents never starve the timers behind
  * them. The body is kept
  * as the command's JSON text, the rule as a subdocument (`{type, ...}`, as Wow's JSON writes it). The layout is one
- * collection per aggregate type; the timers are a view rebuilt from the log.
+ * collection per aggregate type; the timers are a view rebuilt from the log. A timer without the commit that set it is
+ * refused by every read, naming the field it lacks ([MongoTimerDocuments]).
  *
  * Calls run on [dispatcher], virtual threads by default.
  */
@@ -113,6 +110,9 @@ class MongoTimerStore(
 
     /** The registry's record of the context's timer collections, and those this store has in hand of it. */
     private val registry = MongoTimerRegistry(database, context, ddl)
+
+    /** What a put writes of a timer, and the timer a document holds. */
+    private val documents = MongoTimerDocuments(context)
 
     /** The timer collections whose creation and registration this store has made sure of, each once. */
     private val ensured = EnsuredOnce<String, TimerCollection>()
@@ -191,33 +191,7 @@ class MongoTimerStore(
             Filters.ne(TIMER_ID, timer.id),
             Filters.lte(VERSION, timer.version),
         )
-        val write = Updates.combine(
-            Updates.set(TIMER_ID, timer.id),
-            Updates.set(VERSION, timer.version),
-            Updates.set(RULE, MongoRules.document(timer.rule)),
-            Updates.set(SLOT, timer.slot),
-            Updates.set(DUE_AT, timer.dueAt),
-            Updates.set(SLOT_DUE_AT, timer.slotDueAt),
-            Updates.set(SKIPPED, timer.skipped),
-            Updates.set(TARGET_CONTEXT, timer.target.type.context),
-            Updates.set(TARGET_AGGREGATE, timer.target.type.name),
-            Updates.set(TARGET_TENANT_ID, timer.target.tenantId),
-            Updates.set(TARGET_ID, timer.target.id),
-            Updates.set(COMMAND_TYPE, timer.commandType),
-            Updates.set(BODY, timer.body),
-            Updates.set(CORRELATION_ID, timer.causation?.correlationId),
-            Updates.set(CAUSATION_ID, timer.causation?.causationId),
-            Updates.set(HEADERS, Document(timer.headers)),
-            Updates.set(STATUS, WireNames.of(TimerStatus.PENDING)),
-            Updates.set(ATTEMPTS, 0),
-            Updates.set(OUTCOME, null),
-            // The operator, the owner and the space are left out when null; the causation's ids and the outcome
-            // above are stored as null.
-            setOrUnset(OPERATOR, MongoOperators.document(timer.operator)),
-            setOrUnset(OWNER_ID, timer.scope.ownerId),
-            setOrUnset(SPACE_ID, timer.scope.spaceId),
-            setOrUnset(EXPIRE_FROM, timer.expireFrom),
-        )
+        val write = documents.putOf(timer)
         // The command's body may be of any size: one beyond the document limit is refused for good, not tried again.
         MongoFailures.refusing("the timer ${timer.key} of ${timer.owner}") {
             keys.hinted(timers) {
@@ -539,7 +513,7 @@ class MongoTimerStore(
             unknown.warn(STATUS, statusText)
             return null
         }
-        return timerOf(document, aggregate, rule, status)
+        return documents.timerOf(document, aggregate, rule, status)
     }
 
     /** The timer of [document], read alone: one whose rule this version cannot read is refused, naming the value. */
@@ -558,46 +532,13 @@ class MongoTimerStore(
         val status = checkNotNull(WireNames.entryOf<TimerStatus>(statusText)) {
             "A timer's status $statusText is not one this version of Wow reads."
         }
-        return timerOf(document, aggregate, rule, status)
+        return documents.timerOf(document, aggregate, rule, status)
     }
-
-    private fun timerOf(document: Document, aggregate: String, rule: ScheduleRule, status: TimerStatus) = Timer(
-        id = document.getString(TIMER_ID),
-        owner = document.get(OWNER, Document::class.java).let { owner ->
-            AggregateType(context, aggregate).ref(owner.getString(TENANT_ID), owner.getString(ID))
-        },
-        key = document.getString(KEY),
-        version = document.getInteger(VERSION),
-        partition = document.getInteger(PARTITION),
-        rule = rule,
-        slot = document.getLong(SLOT),
-        dueAt = document.getLong(DUE_AT),
-        target = AggregateType(document.getString(TARGET_CONTEXT), document.getString(TARGET_AGGREGATE))
-            .ref(document.getString(TARGET_TENANT_ID), document.getString(TARGET_ID)),
-        commandType = document.getString(COMMAND_TYPE),
-        body = document.getString(BODY),
-        causation = document.getString(CORRELATION_ID)?.let { Causation(it, document.getString(CAUSATION_ID)) },
-        headers = document.get(HEADERS, Document::class.java).let { headers ->
-            headers.keys.associateWith { headers.getString(it) }
-        },
-        status = status,
-        attempts = document.getInteger(ATTEMPTS),
-        outcome = document.getString(OUTCOME),
-        operator = MongoOperators.of(document.get(OPERATOR, Document::class.java)),
-        scope = Scope(document.getString(OWNER_ID), document.getString(SPACE_ID)),
-        slotDueAt = document.getLong(SLOT_DUE_AT),
-        skipped = document.getLong(SKIPPED),
-        expireFrom = document.getLong(EXPIRE_FROM),
-    )
 
     /** The timer collection of one aggregate type. */
     internal class TimerCollection(val aggregate: String, val timers: MongoCollection<Document>) {
         val name: String get() = timers.namespace.collectionName
     }
-
-    /** Sets [field] to [value], or leaves it out of the document when it is null. */
-    private fun setOrUnset(field: String, value: Any?): Bson =
-        value?.let { Updates.set(field, it) } ?: Updates.unset(field)
 
     internal companion object {
         /** The version of this layout. */
@@ -651,6 +592,10 @@ class MongoTimerStore(
         const val TARGET_ID = "target_id"
         const val COMMAND_TYPE = "command_type"
         const val BODY = "body"
+
+        /** The request and the append of the commit that set the schedule ([Timer.sourceAppendId]): every timer has both. */
+        const val SOURCE_REQUEST_ID = "source_request_id"
+        const val SOURCE_APPEND_ID = "source_append_id"
         const val CORRELATION_ID = "correlation_id"
         const val CAUSATION_ID = "causation_id"
         const val HEADERS = "headers"

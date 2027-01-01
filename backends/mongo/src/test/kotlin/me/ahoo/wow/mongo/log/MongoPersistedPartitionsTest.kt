@@ -206,6 +206,8 @@ class MongoPersistedPartitionsTest {
             target = owner,
             commandType = "$CONTEXT.order.Cancel",
             body = "{}",
+            sourceRequestId = "req-tm-1",
+            sourceAppendId = "append-1",
         )
     }
 

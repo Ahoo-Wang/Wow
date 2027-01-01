@@ -20,6 +20,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.RetryCheckUnknownException
+import me.ahoo.wow.kernel.SourceCommits
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -50,7 +51,11 @@ internal class RefusedRetries(private val creations: CreationIds) {
         val sent = (if (owned) AdmissionIdentity.toItsOwners(command) else command) ?: return null
         return when (val held = findOrUnknown { creations.find(sent.ref, sent.requestId) }) {
             null -> null
-            RequestLookup.Voided -> RefusedRetry.Voided(CreationIds.voided(sent.requestId))
+            is RequestLookup.Voided -> {
+                SourceCommits.check(sent, held)
+                RefusedRetry.Voided(CreationIds.voided(sent.requestId))
+            }
+
             is EventStreamRecord -> {
                 val retry = if (sent.ref.isAssigned) sent else sent.copyWith(ref = held.ref, assigned = true)
                 if (coordinator.executor.retries(model, retry, held)) RefusedRetry.Admitted(retry) else null

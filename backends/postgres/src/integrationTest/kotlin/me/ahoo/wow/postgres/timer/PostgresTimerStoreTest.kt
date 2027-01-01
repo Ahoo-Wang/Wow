@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStore
 import me.ahoo.wow.tck.timer.TimerStoreSpec
 import org.junit.jupiter.api.Test
+import java.sql.SQLException
 
 class PostgresTimerStoreTest : TimerStoreSpec() {
     /** A context of each test's own: the due read takes every aggregate type of the context. */
@@ -158,6 +159,60 @@ class PostgresTimerStoreTest : TimerStoreSpec() {
     }
 
     @Test
+    fun `a stored timer without the commit that set it is refused by find and due, naming the column`(): Unit =
+        runBlocking {
+            listOf("source_request_id", "source_append_id").forEach { column ->
+                val own = PostgresFixture.newContext("timer-source")
+                val store = store(own)
+                val ref = AggregateType(own, "order").ref("t", "o-1")
+                store.put(timer(ref)).assert().isTrue()
+                val table = PostgresTimerTables(own).aggregate("order").table
+                fun write(value: String?) = PostgresFixture.dataSource.connection.use { connection ->
+                    connection.prepareStatement("UPDATE $table SET $column = ?").use {
+                        it.setString(1, value)
+                        it.executeUpdate()
+                    }
+                }
+                // The column takes no null, so a row lacks it only by a blank text.
+                assertThrownBy<SQLException> { write(null) }.hasMessageContaining(column)
+                listOf("", "  ").forEach { blank ->
+                    write(blank).assert().isEqualTo(1)
+                    assertThrownBy<IllegalArgumentException> { runBlocking { store.find(ref, "k") } }
+                        .hasMessageContaining(column)
+                    assertThrownBy<IllegalArgumentException> {
+                        runBlocking { store.due((0 until logPartitions).toSet(), until = 1_000, perPartition = PAGE) }
+                    }.hasMessageContaining(column)
+                }
+            }
+        }
+
+    /** As a table an operator made with a column of another type holds it ([me.ahoo.wow.spi.Ddl.NONE]). */
+    @Test
+    fun `a stored timer whose source column holds a number is refused by find and due, naming the column`(): Unit =
+        runBlocking {
+            for (column in listOf("source_request_id", "source_append_id")) {
+                for (type in listOf("integer", "numeric")) {
+                    val own = PostgresFixture.newContext("timer-number")
+                    val store = store(own)
+                    val ref = AggregateType(own, "order").ref("t", "o-1")
+                    store.put(timer(ref)).assert().isTrue()
+                    val table = PostgresTimerTables(own).aggregate("order").table
+                    PostgresFixture.dataSource.connection.use { connection ->
+                        connection.createStatement().use {
+                            it.execute("ALTER TABLE $table ALTER COLUMN $column TYPE $type USING 7")
+                        }
+                    }
+
+                    assertThrownBy<IllegalArgumentException> { runBlocking { store.find(ref, "k") } }
+                        .hasMessageContaining(column).hasMessageContaining("not a text")
+                    assertThrownBy<IllegalArgumentException> {
+                        runBlocking { store.due((0 until logPartitions).toSet(), until = 1_000, perPartition = PAGE) }
+                    }.hasMessageContaining(column).hasMessageContaining("not a text")
+                }
+            }
+        }
+
+    @Test
     fun `a parked timer whose rule a later version wrote should be skipped by the parked read`(): Unit = runBlocking {
         val store = store(context)
         val type = AggregateType(context, "invoice")
@@ -190,6 +245,8 @@ class PostgresTimerStoreTest : TimerStoreSpec() {
         target = target,
         commandType = "${ref.type.context}.order.Cancel",
         body = "{}",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     private companion object {

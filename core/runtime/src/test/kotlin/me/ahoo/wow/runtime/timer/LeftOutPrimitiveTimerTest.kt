@@ -101,6 +101,8 @@ class LeftOutPrimitiveTimerTest : TimerRunnerFixtures() {
         target = target,
         commandType = "$stock.JavaRestock",
         body = """{"sku":"s-1"}""",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     private suspend fun restocked(): Timer = checkNotNull(store.find(order("o-1"), "restock"))

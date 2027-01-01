@@ -45,12 +45,12 @@ class PostgresLogVoidTest : PostgresLogFixtures() {
         repeat(ROUNDS) { round ->
             // Each round's voids read the same last position: all but one are refused by the position key, and again.
             (1..AT_ONCE).map { n ->
-                async(Dispatchers.IO) { log.voidRequest(order.ref("t", "o-$round-$n"), "void-$round-$n") }
-            }.awaitAll().assert().containsOnly(RequestLookup.Voided)
+                async(Dispatchers.IO) { log.voidRequest(order.ref("t", "o-$round-$n"), "void-$round-$n", null) }
+            }.awaitAll().assert().containsOnly(RequestLookup.Voided.of(null))
         }
         positions(table).assert().isEqualTo((1L..ROUNDS * AT_ONCE).toList())
         log.append(stream("o-0-1", 1, tenant = "t", requestId = "void-0-1", aggregate = order))
-            .assert().isEqualTo(AppendOutcome.Voided)
+            .assert().isEqualTo(AppendOutcome.Voided.of(null))
     }
 
     @Test
@@ -59,8 +59,8 @@ class PostgresLogVoidTest : PostgresLogFixtures() {
             val source = PostgresFixture.newContext("void")
             val from = PostgresFixture.log(PARTITIONS, source, aggregates = listOf("order"))
             listOf("v-1", "v-2").forEach { id ->
-                val voided = from.voidRequest(AggregateType(source, "order").ref("t", id), id)
-                voided.assert().isEqualTo(RequestLookup.Voided)
+                val voided = from.voidRequest(AggregateType(source, "order").ref("t", id), id, null)
+                voided.assert().isEqualTo(RequestLookup.Voided.of(null))
             }
             val copy = PostgresFixture.newContext("void")
             val order = AggregateType(copy, "order")
@@ -69,8 +69,8 @@ class PostgresLogVoidTest : PostgresLogFixtures() {
             execute("INSERT INTO ${table.log} SELECT * FROM ${PostgresEventLogTables(source).aggregate("order").log}")
 
             to.append(stream("v-1", 1, tenant = "t", requestId = "v-1", aggregate = order))
-                .assert().isEqualTo(AppendOutcome.Voided)
-            to.voidRequest(order.ref("t", "v-3"), "v-3").assert().isEqualTo(RequestLookup.Voided)
+                .assert().isEqualTo(AppendOutcome.Voided.of(null))
+            to.voidRequest(order.ref("t", "v-3"), "v-3", null).assert().isEqualTo(RequestLookup.Voided.of(null))
             positions(table).assert().containsExactly(1L, 2L, 3L)
         }
 
@@ -94,8 +94,8 @@ class PostgresLogVoidTest : PostgresLogFixtures() {
         listOf(Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
             val log = PostgresEventLog(dataSource, ctx, PARTITIONS, options = PostgresEventLogOptions(ddl = ddl))
                 .also { it.createSchema() }
-            log.voidRequest(order.ref("t", "o-$ddl"), "void-$ddl").assert().describedAs("$ddl")
-                .isEqualTo(RequestLookup.Voided)
+            log.voidRequest(order.ref("t", "o-$ddl"), "void-$ddl", null).assert().describedAs("$ddl")
+                .isEqualTo(RequestLookup.Voided.of(null))
         }
     }
 
@@ -106,13 +106,13 @@ class PostgresLogVoidTest : PostgresLogFixtures() {
             val order = AggregateType(ctx, "order")
             val log = PostgresFixture.log(PARTITIONS, ctx, aggregates = listOf("order"))
             val table = PostgresEventLogTables(ctx).aggregate("order")
-            log.voidRequest(order.ref("t", "o-1"), "void-1").assert().isEqualTo(RequestLookup.Voided)
+            log.voidRequest(order.ref("t", "o-1"), "void-1", null).assert().isEqualTo(RequestLookup.Voided.of(null))
             // An index of the table's own that admits one void alone: every later void's position is refused.
             val oneVoid = PostgresIdentifiers.limited("${table.base}_one_void")
             execute("CREATE UNIQUE INDEX \"$oneVoid\" ON ${table.log} (partition) WHERE partition = -1")
 
             val busy = assertThrows<StorageBusyException> {
-                runBlocking { log.voidRequest(order.ref("t", "o-2"), "void-2") }
+                runBlocking { log.voidRequest(order.ref("t", "o-2"), "void-2", null) }
             }
             // The position key's refusal is in the chain (a coroutine's stack-trace recovery may copy the exception).
             generateSequence(busy as Throwable) { it.cause }.filterIsInstance<PSQLException>().first().sqlState
@@ -126,6 +126,31 @@ class PostgresLogVoidTest : PostgresLogFixtures() {
             statement.executeQuery(
                 "SELECT sequence FROM ${table.log} WHERE partition = ${AggregateLogTable.VOID_PARTITION} ORDER BY 1",
             ).use { rows -> generateSequence { if (rows.next()) rows.getLong(1) else null }.toList() }
+        }
+    }
+
+    /** The check of a row's shape says nothing of its source: a stream and a void each take one, and none. */
+    @Test
+    fun `streams and voids are written with a source and without one`(): Unit = runBlocking {
+        val context = PostgresFixture.newContext("log-source")
+        val order = AggregateType(context, "order")
+        val log = PostgresFixture.log(1, context, listOf(order.name))
+        val table = PostgresEventLogTables(context).aggregate(order.name).log
+        listOf("append-0", null).forEachIndexed { n, source ->
+            log.voidRequest(
+                order.ref("t", "o-$n"),
+                "void-$n",
+                source
+            ).assert().isEqualTo(RequestLookup.Voided.of(source))
+            PostgresFixture.dataSource.connection.use { connection ->
+                connection.prepareStatement("SELECT source_append_id FROM $table WHERE request_id = ?").use { query ->
+                    query.setString(1, "void-$n")
+                    query.executeQuery().use { rows ->
+                        rows.next().assert().isTrue()
+                        rows.getString(1).assert().isEqualTo(source)
+                    }
+                }
+            }
         }
     }
 

@@ -14,7 +14,11 @@
 package me.ahoo.wow.postgres.timer
 
 import me.ahoo.wow.postgres.PostgresIdentifiers
+import me.ahoo.wow.spi.timer.Timers
 import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.sql.Types
 
 /**
  * The timer tables of one context: one per aggregate type, `wow_timer__<context>__<aggregate>`,
@@ -24,8 +28,10 @@ import java.sql.Connection
  * due time (`slot_due_at`), kept apart from `due_at`, which a claim or a retry moves. The timers are a view rebuilt
  * from the log.
  *
- * One row per timer, keyed by its owner's tenant and id and `key`; `timer_id` is the timer's id, its command sent with
- * the request id `timer_id#slot`; the rule is JSON text (`{type, ...}`, as Wow's JSON writes it) and the slot a
+ * One row per timer, keyed by its owner's tenant and id and `key`; `timer_id` is the timer's id; `source_request_id` and
+ * `source_append_id` are the request and the append of the commit that set it, from which its command takes its request
+ * id and by which its target tells a repeat of it from a command of another history: no row is without them, and a row
+ * that is refuses its read, naming the column; the rule is JSON text (`{type, ...}`, as Wow's JSON writes it) and the slot a
  * counter from 1. The target takes four columns; the body is the command's JSON as text, given back as written; the
  * causation is two nullable columns, both null or both set; the operator is three nullable columns,
  * `operator_id`, `operator_tenant_id` and `operator_acted_elsewhere`; the scope the command is sent in is two nullable
@@ -178,8 +184,8 @@ internal class PostgresTimerTables(private val context: String) {
         const val OWNER = "aggregate_tenant_id = ? AND aggregate_id = ?"
 
         const val COLUMNS = "aggregate_tenant_id, aggregate_id, key, timer_id, version, partition, rule, slot, due_at, " +
-            "target_context, target_aggregate, target_tenant_id, target_id, command_type, body, correlation_id, " +
-            "causation_id, headers, status, attempts, outcome, operator_id, operator_tenant_id, " +
+            "target_context, target_aggregate, target_tenant_id, target_id, command_type, body, source_request_id, " +
+            "source_append_id, correlation_id, causation_id, headers, status, attempts, outcome, operator_id, operator_tenant_id, " +
             "operator_acted_elsewhere, owner_id, space_id, slot_due_at, skipped, expire_from"
     }
 }
@@ -216,6 +222,8 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
             target_id text COLLATE "C" NOT NULL,
             command_type text NOT NULL,
             body text NOT NULL,
+            source_request_id text NOT NULL,
+            source_append_id text NOT NULL,
             correlation_id text,
             causation_id text,
             headers text NOT NULL,
@@ -246,12 +254,13 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
      */
     val put = """
         INSERT INTO $table AS held (${PostgresTimerTables.COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, 'pending', 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+            ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (aggregate_tenant_id, aggregate_id, key) DO UPDATE
         SET timer_id = excluded.timer_id, version = excluded.version, partition = excluded.partition,
             rule = excluded.rule, slot = excluded.slot, due_at = excluded.due_at, target_context = excluded.target_context,
             target_aggregate = excluded.target_aggregate, target_tenant_id = excluded.target_tenant_id,
             target_id = excluded.target_id, command_type = excluded.command_type, body = excluded.body,
+            source_request_id = excluded.source_request_id, source_append_id = excluded.source_append_id,
             correlation_id = excluded.correlation_id, causation_id = excluded.causation_id,
             headers = excluded.headers, status = 'pending', attempts = 0, outcome = NULL,
             operator_id = excluded.operator_id, operator_tenant_id = excluded.operator_tenant_id,
@@ -280,4 +289,16 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
         "outcome = ?, expire_from = ? " +
         "WHERE ${PostgresTimerTables.OWNER} AND key = ? AND timer_id = ? AND status = ? AND slot = ? " +
         "AND slot_due_at = ? AND attempts = ? AND due_at = ?"
+}
+
+/**
+ * The text in the [column] of [row], a timer of [type]'s table, that names the commit that set its schedule
+ * ([Timers.stored]): a row without it is refused by the column's name. It is read as the column's own type: a
+ * number, in a table an operator made with a column of another type, is refused, never turned into a text.
+ */
+internal fun sourceOf(row: ResultSet, type: String, column: String): String =
+    Timers.stored(row.getObject(column), column) { "The timer ${row.getString("timer_id")} of $type" }
+
+internal fun PreparedStatement.setNullableLong(index: Int, value: Long?) {
+    if (value == null) setNull(index, Types.BIGINT) else setLong(index, value)
 }

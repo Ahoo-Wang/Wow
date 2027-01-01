@@ -495,6 +495,7 @@ class ScheduleJobsNodeTest {
             TickJob(),
             headers = systemSlot.headers(),
             wait = WaitPlan.COMMITTED,
+            sourceAppendId = systemTimer.sourceAppendId,
         )
         val failed = systemSender.context(SHOP).coordinator.execute(systemModel, systemTick)
         failed.status.assert().isEqualTo(CommandResult.Status.FAILED)
@@ -514,6 +515,7 @@ class ScheduleJobsNodeTest {
             TickJob(),
             headers = shardSlot.headers(),
             wait = WaitPlan.COMMITTED,
+            sourceAppendId = shardTimer.sourceAppendId,
         )
         shardSender.context(SHOP).coordinator.execute(shardModel, shardTick).status.assert()
             .isEqualTo(CommandResult.Status.SUCCEEDED)

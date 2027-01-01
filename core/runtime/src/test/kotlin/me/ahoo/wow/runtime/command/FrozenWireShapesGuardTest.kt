@@ -152,6 +152,26 @@ class FrozenWireShapesGuardTest {
             trace = linkedMapOf("traceparent" to "00-cmd-01"),
         )
 
+        /** The command of a timer to another context's aggregate: it names the commit that set its schedule. */
+        fun sampleScheduledCommandWire() = ClusterCodec.wire(
+            type = "bank.account.Close",
+            command = Command(
+                id = "wow:a399eccc-2057-35c7-8e94-062ee689cafc",
+                requestId = "wow:a399eccc-2057-35c7-8e94-062ee689cafc",
+                ref = REF,
+                body = linkedMapOf("reason" to "expired"),
+                causation = CAUSATION,
+                operator = OPERATOR,
+                scope = Scope("u-42", "sp-1"),
+                headers = linkedMapOf("app_id" to "teller-app"),
+                sourceAppendId = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07",
+            ),
+            actingTenant = "t1",
+        )
+
+        fun sampleScheduledCommandMessage(): TopicMessage =
+            CommandMessages.command(wire = sampleScheduledCommandWire(), partitions = 8, wait = null)
+
         fun sampleCommittedReceipt(): CommandReceipt.Committed<Any> = CommandReceipt.Committed(
             commandId = "c-3",
             commandType = "bank.account.Withdraw",
@@ -251,6 +271,7 @@ class FrozenWireShapesGuardTest {
             val payload = linkedMapOf<String, Any?>(
                 "topic_names" to sampleTopicNames(),
                 "command_message" to describeMessage(sampleCommandMessage()),
+                "scheduled_command_message" to describeMessage(sampleScheduledCommandMessage()),
                 "committed_receipt_message" to describeMessage(sampleCommittedReceiptMessage()),
                 "rejected_receipt_message" to describeMessage(sampleRejectedReceiptMessage()),
                 "state_event_with_access_message" to describeMessage(sampleStateEventMessage()),

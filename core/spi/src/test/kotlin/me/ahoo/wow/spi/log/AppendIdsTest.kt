@@ -17,6 +17,8 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.sink.CommitMark
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -120,6 +122,55 @@ class AppendIdsTest {
         DerivedIds.uuidOf("a").assert().isEqualTo("0cc175b9-c0f1-36a8-b1c3-99e269772661")
         DerivedIds.idOf("a").assert().isEqualTo("wow:0cc175b9-c0f1-36a8-b1c3-99e269772661")
         DerivedIds.uuidOf("b").assert().isNotEqualTo(DerivedIds.uuidOf("a"))
+    }
+
+    @Test
+    fun `a stored source is read as it is, none as null, and refused by its field when it is no id`() {
+        AppendIds.storedSource("append-1", "source_append_id") { "The stream of x" }.assert().isEqualTo("append-1")
+        AppendIds.storedSource(null, "source_append_id") { "The stream of x" }.assert().isNull()
+        listOf("", " ", 5, mapOf("id" to "append-1")).forEach { stored ->
+            assertThrows<IllegalArgumentException> {
+                AppendIds.storedSource(stored, "source_append_id") { "The stream of x" }
+            }.message.assert().describedAs("$stored").contains("source_append_id", "The stream of x")
+        }
+    }
+
+    @Test
+    fun `a blank source is refused on a stream, a command and a void, and a caller's command takes none`() {
+        val ref = AggregateType("shop", "order").ref("t", "o-1")
+        val stream = EventStreamRecord(
+            ref = ref,
+            version = 1,
+            commandId = "c-1",
+            requestId = "r-1",
+            commandType = "shop.order.Create",
+            commitTime = 1L,
+            events = listOf(EventRecord("shop.order.Created", 1, "{}")),
+            scope = Scope.NONE,
+        )
+        val command = Command("c-1", "r-1", ref, Unit)
+        listOf("", " ").forEach { blank ->
+            listOf<() -> Any>(
+                { stream.copyWith(sourceAppendId = blank) },
+                { command.copyWith(sourceAppendId = blank) },
+                { RequestLookup.Voided.of(blank) },
+                { AppendOutcome.Voided.of(blank) },
+            ).forEach { built ->
+                assertThrows<IllegalArgumentException> { built() }.message.assert().contains("sourceAppendId")
+            }
+        }
+        val caller = Caller.of(tenantId = "t", scope = Scope.NONE, subject = "alice")
+        command.copyWith(caller = caller).sourceAppendId.assert().isNull()
+        assertThrows<IllegalArgumentException> { command.copyWith(caller = caller, sourceAppendId = "append-1") }
+            .message.assert().contains("sourceAppendId")
+        command.copyWith(sourceAppendId = "append-1").run {
+            copyWith(id = "c-2").sourceAppendId.assert().isEqualTo("append-1")
+            toString().assert().doesNotContain("append-1")
+        }
+        stream.copyWith(sourceAppendId = "append-0").run {
+            copyWith(version = 2).sourceAppendId.assert().isEqualTo("append-0")
+            toString().assert().doesNotContain("append-0")
+        }
     }
 
     private companion object {

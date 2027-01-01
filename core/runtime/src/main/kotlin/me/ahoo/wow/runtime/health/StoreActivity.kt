@@ -353,8 +353,8 @@ private class TrackedEventLog(
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         activity.call(::unavailable) { log.findByRequestId(type, tenantId, requestId) }
 
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
-        activity.call(::unavailable) { log.voidRequest(ref, requestId) }
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup =
+        activity.call(::unavailable) { log.voidRequest(ref, requestId, sourceAppendId) }
 
     /** Reads nothing, so it is no call of the store and records none. */
     override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean = log.sharesRequestKey(one, other)

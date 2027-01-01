@@ -118,6 +118,7 @@ class PostgresFrozenShapeGuardTest {
     fun `write-side raw column values, JSON payloads, wire enums, and limited identifiers should match golden shapes`() {
         val payload = linkedMapOf<String, Any?>(
             "log_stream_write" to captureLogStreamWrite(),
+            "log_source_write" to captureLogStreamWrite(SOURCE)["source_append_id"],
             "access_walk_write" to sampleAccessWalkWrite(),
             "reservation_write" to captureReservationWrites(),
             "snapshot_json_write" to sampleSnapshotJsonWrite(),
@@ -241,7 +242,7 @@ class PostgresFrozenShapeGuardTest {
         return executed.single()
     }
 
-    private fun captureLogStreamWrite(): Map<String, Any?> {
+    private fun captureLogStreamWrite(sourceAppendId: String? = null): Map<String, Any?> {
         val columns = AggregateLogTable.COLUMNS.split(", ")
         val captured = linkedMapOf<String, Any?>()
         val statement = recordingPreparedStatement { index, value ->
@@ -284,6 +285,7 @@ class PostgresFrozenShapeGuardTest {
                 hold = "hold-1",
             ),
             appendId = "019a00d8-ce80-7c5e-9b3a-4f1d2e6a8c07",
+            sourceAppendId = sourceAppendId,
         )
         PostgresLogRows(
             CONTEXT
@@ -312,9 +314,10 @@ class PostgresFrozenShapeGuardTest {
         val store = PostgresReservationStore(dataSource, dispatcher = Dispatchers.Unconfined, ddl = Ddl.NONE)
         val digest = ORDER_NO.digestOf("ORD-2026-001")
         val owner = ORDER_TYPE.ref("t1", "ord-1")
-        val held = ReservationRow.first(
-            ReservationHold("hold-1", owner, "req-1", version = 1, expiresAt = 1_760_950_830_000L),
+        fun heldBy(sourceAppendId: String?) = ReservationRow.first(
+            ReservationHold("hold-1", owner, "req-1", version = 1, sourceAppendId, expiresAt = 1_760_950_830_000L),
         )
+        val held = heldBy(sourceAppendId = null)
         runBlocking {
             store.replace(ORDER_NO, digest, null, held)
             store.replace(ORDER_NO, digest, held, ReservationRow.of(ORDER_NO, held).confirmed(owner, 1))
@@ -325,6 +328,7 @@ class PostgresFrozenShapeGuardTest {
             "namespace" to insert[2],
             "key_digest" to insert[3],
             "held" to insert[4],
+            "held_sourced" to heldBy(SOURCE),
             "confirmed" to update[1],
         )
     }
@@ -389,6 +393,8 @@ class PostgresFrozenShapeGuardTest {
         target = AggregateType("shop", "payment").ref("t1", "pay-1"),
         commandType = "shop.payment.Expire",
         body = """{"reason":"timeout","fee":2.50}""",
+        sourceRequestId = "req-tm-1",
+        sourceAppendId = "append-1",
         causation = Causation("corr-1", "shop.order/t1/ord-1@3"),
         headers = linkedMapOf("app_id" to "scheduler"),
         status = TimerStatus.PENDING,
@@ -416,17 +422,19 @@ class PostgresFrozenShapeGuardTest {
         "target_id" to putBound[13],
         "command_type" to putBound[14],
         "body" to putBound[15],
-        "correlation_id" to putBound[16],
-        "causation_id" to putBound[17],
-        "headers" to WowJson.mapper.readTree(putBound[18] as String),
-        "operator_id" to putBound[19],
-        "operator_tenant_id" to putBound[20],
-        "operator_acted_elsewhere" to putBound[21],
-        "owner_id" to putBound[22],
-        "space_id" to putBound[23],
-        "slot_due_at" to putBound[24],
-        "skipped" to putBound[25],
-        "expire_from" to putBound[26],
+        "source_request_id" to putBound[16],
+        "source_append_id" to putBound[17],
+        "correlation_id" to putBound[18],
+        "causation_id" to putBound[19],
+        "headers" to WowJson.mapper.readTree(putBound[20] as String),
+        "operator_id" to putBound[21],
+        "operator_tenant_id" to putBound[22],
+        "operator_acted_elsewhere" to putBound[23],
+        "owner_id" to putBound[24],
+        "space_id" to putBound[25],
+        "slot_due_at" to putBound[26],
+        "skipped" to putBound[27],
+        "expire_from" to putBound[28],
     )
 
     private fun timerSettleValues(settleBound: Map<Int, Any?>): Map<String, Any?> = linkedMapOf(
@@ -484,6 +492,7 @@ class PostgresFrozenShapeGuardTest {
     private companion object {
         const val CONTEXT = "shop"
         const val AGGREGATE = "order"
+        const val SOURCE = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"
         val ORDER_TYPE = AggregateType(CONTEXT, AGGREGATE)
         val ORDER_NO = ReservationScope(ORDER_TYPE, "t1", "order-no")
         val SYSTEM_LOCK = ReservationScope(ORDER_TYPE, ReservationScope.SYSTEM_TENANT, "sys-lock")

@@ -163,7 +163,7 @@ class RefusedCommandTest {
         other.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
 
         // Already voided -> keeps original refusal code (so @OnRejected(codes) still matches)
-        log.voidRequest(ref, "r-voided")
+        log.voidRequest(ref, "r-voided", null)
         val voided = kernel.execute(model, refused("r-voided"))
         voided.assert().isInstanceOf(CommandOutcome.Rejected::class.java)
         voided as CommandOutcome.Rejected
@@ -263,14 +263,22 @@ class RefusedCommandTest {
 
         // Voiding failures: non-fatal -> Unknown; StorageUnavailableException -> rethrown
         val failingVoid = object : EventLog by log {
-            override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+            override suspend fun voidRequest(
+                ref: AggregateRef,
+                requestId: String,
+                sourceAppendId: String?
+            ): RequestLookup =
                 throw IOException("void-io")
         }
         Kernel(failingVoid).execute(model, refused("r-void-err", target = target, assigned = true))
             .assert().isInstanceOf(CommandOutcome.Unknown::class.java)
 
         val unavailableVoid = object : EventLog by log {
-            override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+            override suspend fun voidRequest(
+                ref: AggregateRef,
+                requestId: String,
+                sourceAppendId: String?
+            ): RequestLookup =
                 throw StorageUnavailableException("void-down")
         }
         assertThrows<StorageUnavailableException> {

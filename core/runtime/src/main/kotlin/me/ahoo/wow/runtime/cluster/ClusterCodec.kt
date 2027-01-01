@@ -185,6 +185,7 @@ object ClusterCodec {
             caller = command.caller?.let(CallerWire::of),
             assigned = command.assigned,
             decidedAt = command.decidedAt,
+            sourceAppendId = command.sourceAppendId,
         )
     }
 
@@ -221,6 +222,7 @@ object ClusterCodec {
             relayed = relayed,
             assigned = command.assigned,
             decidedAt = command.decidedAt,
+            sourceAppendId = command.sourceAppendId,
         )
 
     /** How a command's body is read: as admission reads a port's ([CommandBodies]), but for an unknown `null`. */
@@ -278,7 +280,7 @@ object ClusterCodec {
 
     /**
      * The command [wire] holds with [body], or [WireCommand.Malformed] when a type it is built into refuses one of its
-     * fields: the command's own (a blank id or request id, a negative expected version) or its caller's (#8089). The
+     * fields: the command's own (a blank id, request id or source, a negative expected version) or its caller's (#8089). The
      * sender's mistake, which no retry mends, refused with that type's own message: the rules stay the types', so one
      * they gain is refused here too. Only the building is caught.
      */
@@ -309,8 +311,10 @@ object ClusterCodec {
         return commandOf(wire, mapper.treeToValue(wire.body, type.type))
     }
 
-    private fun commandOf(wire: CommandWire, body: Any): Command<*> =
-        Command(
+    private fun commandOf(wire: CommandWire, body: Any): Command<*> {
+        // Blank is malformed on every record, those whose source is dropped included.
+        require(wire.sourceAppendId?.isBlank() != true) { "A command's sourceAppendId is never blank." }
+        return Command(
             id = wire.id,
             requestId = wire.requestId,
             ref = wire.ref,
@@ -323,7 +327,9 @@ object ClusterCodec {
             caller = wire.caller?.caller(),
             assigned = wire.assigned,
             decidedAt = wire.decidedAt,
+            sourceAppendId = wire.admittedSource(),
         )
+    }
 }
 
 /** What [ClusterCodec.command] reads from a [CommandWire]. */

@@ -137,7 +137,7 @@ class BlockLogRequestReuseTest {
                 val scope = ReservationScope(model.type, "t", KEYS)
                 val key = ReservationKey(KEYS, scope.digestOf(case))
                 // The node died before the append of the first was answered.
-                val left = ReservationHold("h-$case", first, "r-$case", version = 1)
+                val left = ReservationHold("h-$case", first, "r-$case", version = 1, sourceAppendId = null)
                 rule.reserve(scope, key, left).assert().isTrue()
                 val second = cart(first, samePartition, name = "second-$case")
                 suspend fun send(command: String) =
@@ -147,14 +147,17 @@ class BlockLogRequestReuseTest {
                 if (requestKeySpansType || samePartition) {
                     outcome.assert().describedAs(case).isInstanceOf(CommandOutcome.Committed::class.java)
                     // The first's append, still in flight, would find the second's commit.
-                    (log.voidRequest(first, "r-$case") as EventStreamRecord).ref
+                    (log.voidRequest(first, "r-$case", null) as EventStreamRecord).ref
                         .assert().describedAs(case).isEqualTo(second)
                 } else {
                     (outcome as CommandOutcome.Rejected).rejection.code
                         .assert().describedAs(case).endsWith(".cart.taken")
                     clock.advance(KeyReservations.DEFAULT_TTL)
                     send("c-2-$case").assert().describedAs(case).isInstanceOf(CommandOutcome.Committed::class.java)
-                    log.findByRequestId(first, "r-$case").assert().describedAs(case).isEqualTo(RequestLookup.Voided)
+                    log.findByRequestId(
+                        first,
+                        "r-$case"
+                    ).assert().describedAs(case).isEqualTo(RequestLookup.Voided.of(null))
                 }
                 val hold = log.read(second).toList().single().keyChanges!!.hold!!
                 rule.confirm(scope, key, second, 1, hold).lost.assert().describedAs(case).isFalse()

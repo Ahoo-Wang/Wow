@@ -57,6 +57,8 @@ class TimerUnsettledRetryTest {
         target = target,
         commandType = "shop.cart.AddItems",
         body = """{"items":["apple"]}""",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     @Test

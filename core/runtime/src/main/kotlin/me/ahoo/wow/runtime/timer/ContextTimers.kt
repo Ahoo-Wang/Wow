@@ -103,7 +103,9 @@ internal class ContextCommandTypes(
  * target's partition (this node when the target owns the timer, as most do, unless the partition is changing hands; a command
  * another node executed and that changed nothing is reported committed); to one of another context through the sender, to that context's command topic.
  *
- * The command's id and request id are the timer's id and slot (`timer#slot`), so a slot sent twice is decided once;
+ * The command's id and request id are the firing's ([Timer.requestId]), so a slot sent twice is decided once, and it names
+ * the commit that set the schedule ([me.ahoo.wow.api.decide.Command.sourceAppendId]), so a target that holds the request
+ * of another history fails it ([me.ahoo.wow.kernel.SourceCommitConflictException]) instead of answering it as a repeat;
  * its headers carry the slot ([me.ahoo.wow.api.schedule.ScheduleContext]), which its target reads and
  * whose due time the target's kernel waits for. Its scope is the scheduling commit's, its causation
  * that commit, its operator the scheduling command's, and of the scheduling command's other headers
@@ -118,7 +120,7 @@ internal class ContextCommandTypes(
  * command committed, or may commit still, is proven in the aggregate's lane (#10852, #11185); one to an aggregate
  * whose id is its owner's that names none takes its owner's, and is refused without one; one that names no aggregate
  * and does not create one is refused as the gateway refuses its request; and a creation that names no aggregate
- * takes the id its request created, or a new one: its request id is the slot's, so every firing of one slot creates
+ * takes the id its request created, or a new one: its request id is the firing's, so every send of one slot creates
  * one aggregate. A proven refusal at `COMMITTED` is the timer's rejected command, logged with its error, and is never
  * decided; an unproven refusal fails the firing as unknown so the runner retries and parks. One to another context is
  * checked there, at its intake.
@@ -198,6 +200,7 @@ internal class ContextTimerFirer(
             // Sent for the aggregate that scheduled it: another context's intake decides its tenant from it.
             actingTenant = timer.owner.tenantId,
             decidedAt = effectiveNow,
+            sourceAppendId = timer.sourceAppendId,
         )
     }
 

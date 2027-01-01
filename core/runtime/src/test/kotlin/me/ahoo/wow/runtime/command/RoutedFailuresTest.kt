@@ -113,6 +113,8 @@ class RoutedFailuresTest {
         target = CART.ref(TENANT, "alice"),
         commandType = "shop.cart.$command",
         body = body,
+        sourceRequestId = "req-$id",
+        sourceAppendId = "append-1",
     )
 
     @Test

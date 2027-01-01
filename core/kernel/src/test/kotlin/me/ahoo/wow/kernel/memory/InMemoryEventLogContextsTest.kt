@@ -68,7 +68,11 @@ class InMemoryEventLogContextsTest {
         runBlocking {
             val log = InMemoryEventLog(partitions = 4)
             log.outside(orders, "shared").assert().describedAs("an empty log").isNull()
-            log.voidRequest(orders.ref("other", "o-0"), "request-o-0").assert().isEqualTo(RequestLookup.Voided)
+            log.voidRequest(
+                orders.ref("other", "o-0"),
+                "request-o-0",
+                null
+            ).assert().isEqualTo(RequestLookup.Voided.of(null))
             log.outside(orders, "shared").assert().describedAs("a void alone").isNull()
 
             log.append(stream(orders, "o-1", "shared"))

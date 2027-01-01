@@ -104,7 +104,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
     fun `a creation that names no item and whose request was voided is refused at the intake, never parked`(): Unit =
         runBlocking {
             val stockNode = stockNode().also { it.start() }
-            stockBackends.backends(STOCK).log.voidRequest(ITEM.ref(TENANT, "i-voided"), "r-voided")
+            stockBackends.backends(STOCK).log.voidRequest(ITEM.ref(TENANT, "i-voided"), "r-voided", null)
             sender.send(Command("void-1", "r-voided", ITEM.unassigned(TENANT), Reserve(1)))
             val lane = ITEM.ref(TENANT, "(none):r-voided")
             eventually { checkpoint(stockNode, lane) == 1L }

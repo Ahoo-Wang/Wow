@@ -48,7 +48,11 @@ internal object HeldLogsCases {
 
         val log = store.log(type.context, partitions = 1)
         store.createSchemas()
-        log.voidRequest(type.ref(LOWER, "voided"), "request-voided").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(
+            type.ref(LOWER, "voided"),
+            "request-voided",
+            null
+        ).assert().isEqualTo(RequestLookup.Voided.of(null))
         held.outside(type, FIXED).assert().describedAs("a voided request alone").isNull()
 
         val fixed = log.commit(type.ref(FIXED, "fixed-1"))

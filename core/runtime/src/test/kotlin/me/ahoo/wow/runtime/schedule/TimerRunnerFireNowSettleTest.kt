@@ -54,6 +54,8 @@ class TimerRunnerFireNowSettleTest {
         target = orderType.ref("t1", id),
         commandType = "shop.order.CancelOrder",
         body = """{"reason":"t"}""",
+        sourceRequestId = "req-$id",
+        sourceAppendId = "append-1",
     )
 
     private fun racingStore(

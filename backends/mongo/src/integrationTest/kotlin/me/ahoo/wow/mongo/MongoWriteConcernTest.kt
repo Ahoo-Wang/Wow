@@ -115,6 +115,8 @@ class MongoWriteConcernTest {
                     target = ref,
                     commandType = "$context.order.Cancel",
                     body = "{}",
+                    sourceRequestId = "req-1",
+                    sourceAppendId = "append-1",
                 ),
             )
             val scope = ReservationScope.of(type, "tenant", "name")

@@ -669,7 +669,7 @@ class HopProvenRefusalsTest {
             val voidedId = "r-already-voided"
             val creationIds = CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(log))
             val assigned = creationIds.idOf(item, "acme", voidedId, Scope.NONE, itemModel.ownership)!!
-            log.voidRequest(item.ref("acme", assigned), voidedId)
+            log.voidRequest(item.ref("acme", assigned), voidedId, null)
             val voidedCmd = Command(
                 "c-voided-create",
                 voidedId,
@@ -743,6 +743,8 @@ class HopProvenRefusalsTest {
                     target = item.ref("acme", "i-1"),
                     commandType = "stock.item.Reserve",
                     body = """{"quantity":1}""",
+                    sourceRequestId = "req-t-unproven",
+                    sourceAppendId = "append-1",
                 )
                 val timerProblem = assertThrows<WowProblemException> { runBlocking { firer.fire(timer) } }
                 timerProblem.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)

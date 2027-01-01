@@ -71,8 +71,9 @@ fun onCommand(command: ConfirmOrderStock, paymentPolicy: PaymentPolicy, scope: D
 
 ## 定时命令如何投递 {#how-a-scheduled-command-is-delivered}
 
-- **至少一次、绝不提前、至多决定一次：** 定时器按 `wow.timers.poll-interval`（默认 `1 秒`）轮询，携带确定性请求 ID `wow:timer#slot`（可在 `command.schedule` 读取，其中合并错过的槽位数 `skipped` 在 `ScheduleContext.MAX_SKIPPED` 处停止，表示至少跳过了这么多），并继承预约提交的调用范围与因果链。
+- **至少一次、绝不提前、至多决定一次：** 定时器按 `wow.timers.poll-interval`（默认 `1 秒`）轮询，携带确定性请求 ID：`wow:` 加一个 UUID，由设定它的请求、所属聚合、键、目标、命令类型推导，cron 规则再加上到期时间。所以同一次到期无论发送几次都是同一个请求（是哪一次到期可在 `command.schedule` 读取，其中合并错过的槽位数 `skipped` 在 `ScheduleContext.MAX_SKIPPED` 处停止，表示至少跳过了这么多），并继承预约提交的调用范围与因果链。
 - **业务拒绝属正常守卫：** 目标拒绝到期命令（如已支付订单拒绝 `CancelOrder`）时，定时器直接正常结束，不重试、不触发 `@OnRejected`。
+- **认准设定它的那次提交：** 每次发送还会带上那次提交的 `appendId`。若目标已持有这个请求，却来自另一次提交，或没有记录来源，说明它来自日志已丢失的历史（恢复过备份，或清空日志却保留了定时器）：命令不会执行，定时器在第一次尝试就停放，原因中写明两次提交。重试同一次到期会再次停放；跳过则取消该目标下所有已停放的定时器，周期性的也一样，之后须重新设定。发往另一上下文的命令改为停放在该上下文的命令入口（`wow.commands`），在那里跳过会丢弃这条命令，以及同一聚合在它之后被滞留的全部命令，直到最后一条：跳过前请先查看滞留了哪些命令，其中仍然有效的须重新发送。上下文的定时器须与其日志一起清空或恢复：日志重放或重新写入时，同一定时、同一版本留下的定时器行不会被替换，它保持原有状态，写明的仍是已丢失的那次提交。
 - **失败重试与停放：** 发送遇到的技术故障默认重试 `wow.timers.max-attempts`（10 次，指数退避），耗尽后停放在 `wow.timers.sends` 等待人工处理（[停放的聚合](./failures#parked-aggregates)；目标繁忙则隔 1 秒重试且不扣减尝试次数）。删除聚合会自动取消其全部待触发定时。
 - **滚动升级：** 存储的定时命令按宽容模式反序列化（丢弃未知字段），旧节点在设定或触发定时器时都会略去不认识的新字段（由定时器直接发往另一上下文旧节点时则会被目标入口拒绝）；当本服务 Manifest 调度的命令体新增字段时，`checkWowManifest` 与 `updateWowManifestBaseline` 会打印一条滚动升级提醒。请等旧节点全部升级完成后再预约包含新字段的命令（[升级部署](../operate/upgrades#your-code-the-contract)）。
 
@@ -149,6 +150,8 @@ wow:
   "now": "2026-10-20T10:30:00Z"
 }
 ```
+
+若目标持有的该请求来自另一个来源提交，调用返回 `FAILED` 并写明两个提交，定时器留在原来的时间点；到点后由它自己的发送停放。
 
 两个接口均要求 `CommandAuthorizer.operational`（或 CoSec 动作 `wow.schedule.RunJob` / `wow.schedule.FireTimer`），租户严格取自请求体 `tenantId`（拒绝 `Wow-Scope`）。只有运维角色还不够：
 

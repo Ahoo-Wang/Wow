@@ -52,6 +52,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.RequestLookup
 import org.bson.Document
 import org.bson.types.Binary
 
@@ -73,6 +74,7 @@ internal class MongoLogDocuments(private val context: String) {
         .append(COMMAND_TYPE, stream.commandType)
         .append(COMMIT_TIME, stream.commitTime)
         .append(APPEND_ID, stream.appendId)
+        .apply { stream.sourceAppendId?.let { append(SOURCE_APPEND_ID, it) } }
         .append(
             EVENTS,
             stream.events.map {
@@ -152,10 +154,26 @@ internal class MongoLogDocuments(private val context: String) {
         appendId = AppendIds.stored(document[APPEND_ID] as? String, APPEND_ID) {
             "The stream of $context.$aggregate/${document[TENANT_ID]}/${document[AGGREGATE_ID]}@${document[VERSION]}"
         },
+        sourceAppendId = AppendIds.storedSource(document[SOURCE_APPEND_ID], SOURCE_APPEND_ID) {
+            "The stream of $context.$aggregate/${document[TENANT_ID]}/${document[AGGREGATE_ID]}@${document[VERSION]}"
+        },
+    )
+
+    /** What [document], a void of [aggregate]'s log, answers: voided, with the source of the command it was written for. */
+    fun voidOf(aggregate: String, document: Document): RequestLookup.Voided = RequestLookup.Voided.of(
+        AppendIds.storedSource(document[SOURCE_APPEND_ID], SOURCE_APPEND_ID) {
+            "The void of request ${document[REQUEST_ID]} in $context.$aggregate"
+        },
     )
 
     companion object {
         /** The append that wrote a stream ([EventStreamRecord.appendId]): every stream has it, no placeholder does. */
         const val APPEND_ID = "append_id"
+
+        /**
+         * The source commit of the command a stream or a void was written for ([EventStreamRecord.sourceAppendId]): left
+         * out when it has none.
+         */
+        const val SOURCE_APPEND_ID = "source_append_id"
     }
 }

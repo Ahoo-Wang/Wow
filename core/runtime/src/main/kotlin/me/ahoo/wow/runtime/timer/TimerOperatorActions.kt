@@ -49,6 +49,9 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * Immediately claims, fires, and settles the pending timer of [owner] under [key] synchronously, returning the
      * full execution outcome. Uses the same conditional [me.ahoo.wow.spi.timer.TimerStore.settle] claim and local
      * partition tracking as the firing loop so [TimerLoop] never fires the same slot concurrently or again.
+     *
+     * A command whose request is held from another source commit answers FAILED naming both, and the timer goes back as it
+     * was: parking it takes the partition's owner, whose own first attempt of the slot parks it once it is due.
      */
     @Suppress("TooGenericExceptionCaught") // Non-fatal failures release the claim and report FAILED to the caller.
     suspend fun fireNow(owner: AggregateRef, key: String, now: Instant? = null): TimerTriggerResult {

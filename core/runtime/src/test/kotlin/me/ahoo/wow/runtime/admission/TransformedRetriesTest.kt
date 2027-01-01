@@ -556,7 +556,7 @@ class TransformedRetriesTest : TransformedRetryFixtures() {
         gateway.execute(request()).assertRefusedAsAsked(FrameworkCodes.STORAGE_UNAVAILABLE)
         reads.unavailable = false
         gateway(log, broken).execute(request()).assertRefusedAsAsked(FrameworkCodes.COMMAND_UNKNOWN)
-        log.voidRequest(ledger.type.ref(TENANT, "l-1"), USED)
+        log.voidRequest(ledger.type.ref(TENANT, "l-1"), USED, null)
         gateway.execute(request()).assertRefusedAsAsked(FrameworkCodes.COMMAND_REQUEST_VOIDED)
         decided.assert().isEmpty()
     }
@@ -574,7 +574,7 @@ class TransformedRetriesTest : TransformedRetryFixtures() {
         val b = beside("a", samePartition = false)
         gateway.opened("a")
         gateway.opened(b)
-        log.voidRequest(ref("a"), USED)
+        log.voidRequest(ref("a"), USED, null)
 
         listOf(toEdit("a"), toEdit(b), toEdit(null), rejecting).forEach {
             finding = it

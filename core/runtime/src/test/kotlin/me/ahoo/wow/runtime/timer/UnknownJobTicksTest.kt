@@ -106,6 +106,8 @@ class UnknownJobTicksTest {
         target = ref,
         commandType = ScheduleJobs.TICK_JOB,
         body = "{}",
+        sourceRequestId = "req-1",
+        sourceAppendId = "append-1",
     )
 
     @Test

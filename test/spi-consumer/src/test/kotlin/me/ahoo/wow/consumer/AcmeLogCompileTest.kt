@@ -75,7 +75,9 @@ class AcmeLogCompileTest {
         override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
             null
 
-        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = RequestLookup.Voided
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup = RequestLookup.Voided.of(
+            null
+        )
 
         override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
             one.type == other.type && one.tenantId == other.tenantId

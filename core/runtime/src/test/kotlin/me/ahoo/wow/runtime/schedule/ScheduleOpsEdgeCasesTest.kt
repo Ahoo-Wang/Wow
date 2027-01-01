@@ -586,6 +586,8 @@ class ScheduleOpsEdgeCasesTest {
             target = orderRef,
             commandType = "shop.order.CancelOrder",
             body = """{"reason":"timeout"}""",
+            sourceRequestId = "req-t-busy",
+            sourceAppendId = "append-1",
         )
 
         val busyResult = CommandResult(

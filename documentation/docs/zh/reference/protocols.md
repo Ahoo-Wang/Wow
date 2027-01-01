@@ -67,6 +67,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `commandType` | 那条命令的类型名。请求 ID 用于另一种已知命令类型或另一个聚合时被拒绝（滚动升级 `@Alias` 改名期间若任一侧命令名未知且不同，则返回 `503 wow.command.unknown`）；在同一聚合上用于同一类型时，无论命令体是什么都按重试回答（不比较命令体，也不保存其摘要）。 |
 | `commitTime` | 提交的时间。 |
 | `appendId` | 写入它的那次追加：每次决策各有一个，同一次追加的重试沿用。`migrate-data` 由 9.x 的流推导，所以重新导入得到同一个。它供 Wow 自己核对：一次提交是不是本节点的，一份快照或一个 Sink 的标记是不是这份日志的历史。读者仍按 `ref@version` 去重。永不为空；任何查询都不显示它。 |
+| `sourceAppendId` | 定时器发来的命令所写的流上，是设定该定时的那次提交的 `appendId`；其他流上为 null。之后同一请求的命令若写着另一次提交，会被拒绝，而不是当作重复应答。它供 Wow 自己核对；任何查询都不显示它。 |
 | `events` | 每个事件的 `name`、`revision` 和 `body`（事件的数据），按顺序。设置或取消的定时也在其中，即系统事件 `wow.schedule.ScheduleSet` 和 `wow.schedule.ScheduleCancelled`；`ScheduleSet` 的 `command` 是所定时命令的命令体，一个 JSON 对象。 |
 | `scope` | 这次提交之后聚合的所有者和空间。 |
 | `access` | 聚合的访问属性（`owner` 与 `space` 也在其中）：先是这次提交之后的值，之后随属性变化保持为当前值；未盖章的流为 null。 |
@@ -101,6 +102,13 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 ```json
 ```
 
+命令由定时器发出时，同一行的 `source_append_id`：
+
+<!-- sample: backends/postgres/src/test/resources/frozen/postgres-rows.json#log_source_write -->
+
+```json
+```
+
 逻辑事件流表之外的列与约束：
 
 - **`partition`、`sequence`**：日志条目的位置——`partition` 是聚合的日志分区（仅保留 `request_id`、事实列全为 `NULL` 的作废行记为 `-1`），`sequence` 是该分区内单调递增的序号（构成 `PRIMARY KEY`）。
@@ -109,8 +117,9 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 - **`correlation_id`、`causation_id`**：展开后的 `causation` 列。
 - **`operator_id`、`operator_tenant_id`、`operator_acted_elsewhere`**：展开后的 `operator` 列。
 - **`access_as_of_epoch`**：`accessEpoch` 的存储列名。
+- **`source_append_id`**：`sourceAppendId` 的存储列名；作废行也保留其命令的。
 - **`events`、`headers`、`key_changes`、`transport`、`access`**：`events` 与 `access` 为 `jsonb`，`headers` 与 `key_changes` 为 JSON `text`，`transport` 为不透明 UTF-8 JSON `bytea`。
-- **`...__shape` `CHECK` 约束**：强制每一行要么是作废行（`partition = -1` 且八个必需事实列全为 `NULL`），要么是事件流行（`partition >= 0` 且 `aggregate_id`、`version`、`command_id`、`command_type`、`commit_time`、`events`、`headers`、`append_id` 均非空）；可选列（`owner_id`、`space_id`、`correlation_id`、`causation_id`、`key_changes`、`transport`、`operator_*`、`access`、`access_version`、`access_as_of_epoch`）均可为 `NULL`。
+- **`...__shape` `CHECK` 约束**：强制每一行要么是作废行（`partition = -1` 且八个必需事实列全为 `NULL`），要么是事件流行（`partition >= 0` 且 `aggregate_id`、`version`、`command_id`、`command_type`、`commit_time`、`events`、`headers`、`append_id` 均非空）；可选列（`owner_id`、`space_id`、`correlation_id`、`causation_id`、`source_append_id`、`key_changes`、`transport`、`operator_*`、`access`、`access_version`、`access_as_of_epoch`）均可为 `NULL`。
 
 ### MongoDB {#stored-log-mongodb}
 
@@ -124,6 +133,13 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 一条请求作废文档（仅占住 `(partition, tenant_id, request_id)`，不占用序号也没有聚合版本）：
 
 <!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_void -->
+
+```json
+```
+
+命令由定时器发出时的这两种文档：事件流文档的 `source_append_id`（`stream`），以及完整的请求作废文档（`void`）：
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_sourced -->
 
 ```json
 ```
@@ -147,8 +163,9 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 - **`headers`、`key_changes`**：`headers` 是字符串键值对组成的嵌套 BSON 文档；`key_changes` 是 JSON 字符串。
 - **`access_key`**：由 `access` 派生的存储内部租户前缀查询键（`<租户长度>:<租户><值>`，整数前加 `L`、布尔前加 `B`），支撑各属性的稀疏索引 `access_<name>`；从不读回领域记录。
 - **`access_as_of_epoch`**：`accessEpoch` 的存储字段名。
+- **`source_append_id`**：`sourceAppendId` 的存储字段名，没有时省略。
 - **`transport`**：保存 `{wait, trace}` 不透明 UTF-8 JSON 字节的 BSON `Binary`（`subType: "00"`）。
-- **`void`、`gap`、`gap_to`、`gap_node`**：同一集合中的非流条目——请求作废文档只含 `{partition, tenant_id, request_id, void: true}`；空洞占位文档填补未使用的序号以免尾随读卡在空洞上，包含 `_id`、`partition`、`sequence`、`gap`（`"failed"`、`"unknown"`、`"closed"` 或 `"sealed"`）与 `gap_node`（写下该占位文档的节点名，出现在每个空洞占位文档上），并在 `closed` 占位文档上附带 `gap_to`（多序号范围的末尾序号），不含 `version` 与 `request_id`。
+- **`void`、`gap`、`gap_to`、`gap_node`**：同一集合中的非流条目——请求作废文档只含 `{partition, tenant_id, request_id, void: true}`，其命令写明了来源提交时另有 `source_append_id`；空洞占位文档填补未使用的序号以免尾随读卡在空洞上，包含 `_id`、`partition`、`sequence`、`gap`（`"failed"`、`"unknown"`、`"closed"` 或 `"sealed"`）与 `gap_node`（写下该占位文档的节点名，出现在每个空洞占位文档上），并在 `closed` 占位文档上附带 `gap_to`（多序号范围的末尾序号），不含 `version` 与 `request_id`。
 - **`version_key`、`request_key`、`shard_key`**：`version_key`（`{partition, aggregate_id, tenant_id, version}`，仅在 `version` 存在时唯一）只覆盖事件流文档；`request_key`（`{partition, tenant_id, request_id}`，仅在 `request_id` 存在时唯一）同时覆盖事件流与作废文档，确保已作废的请求永远无法提交；两者都不覆盖空洞占位文档。`shard_key`（`{partition: 1, _id: 1}`）仅在 Wow 于分片集群上对集合分片时（`wow.mongo.sharding: auto` 且 `ddl: auto`）创建，用于支撑 `{partition: 1}` 分片键（[分片集群](../operate/mongodb#sharded-clusters)）。
 
 ## 状态事件 {#state-event}
@@ -210,7 +227,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | 字段 | 含义 |
 | --- | --- |
 | `type` | 命令类型；接收方按它、依据自己的 Manifest 解码 `body`。 |
-| `id`、`requestId` | 命令的 ID 和幂等键。Saga 的命令的请求 ID 由它处理的那次提交推出。 |
+| `id`、`requestId` | 命令的 ID 和幂等键。Saga 的命令的请求 ID 由它处理的那次提交推出。定时器的命令两者相同：`wow:` 加一个 UUID，由设定该定时的请求与是哪一次到期推出，所以重发时不变。 |
 | `ref` | 它寻址的聚合。对 ID 即所有者 ID 的聚合，希望保持命令顺序的生产者要在 `ref` 里写明所有者的 ID，因为不带 ID 的命令不与任何其他命令保持顺序。 |
 | `body` | 命令的业务数据，按请求体的规则读取：给出命令类型没有的属性会被拒绝（`wow.command.malformed`，`unknown-property`）。重复给出的属性不会被拒绝：信封先被整体读取，保留最后一个值，命令主题的写入方被信任不会写出这种属性，Wow 自己的写入方从不会写出。 |
 | `expectedVersion` | 发送方期望聚合所处的版本，或 null。 |
@@ -222,6 +239,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `relayed` | 是否由转发节点为调用方请求写入，只有那个节点的转发会设置它：目标的接收端对这样的内部命令（`@InternalCommand`）记录，按它没有的命令类型回答，即 `wow.command.unhandled`，在读取命令体之前按 `type` 判定：这是命令主题上对应它的公开端口对没有路由的路径给出的 `404`。对其他命令，它在准入调用方之后、读取命令体之前询问它自己的命令授权器：调用方照 `caller` 所写，并被告知是调用服务为之担保的（`CommandAction.vouched`，打开 `wow.cosec.authorizer.enabled` 时 CoSec 的授权器拒绝这样的调用方），所在的租户和作用域是它的准入决定的；拒绝以授权器自己的码和文字回答。生产者设置它时也这样处理，但调用方是以自己身份行事的服务（`caller.service = true`）的记录除外：没有转发节点会写出这样的记录，它以 `wow.command.malformed` 拒绝；没有它的记录，或不带 `caller` 的记录，在那里不授权。携带其他服务身份（`caller.service = true`，非提供服务自己的 `service:<name>`）的非转发记录，改为在读取命令体之前按提供服务的 `wow.callers.<service>.commands` 检查，未允许的命令（包括 `@InternalCommand` 与未列出的 `wow.*` 系统命令）以 `wow.call.command-forbidden` 拒绝，与内部端口一致。授权器出错时没有给出答复，既不算拒绝，也不算放行：命令留在主题上再次尝试，和接收端 `wow.commands` 的任何技术失败一样。存储不可用时，分区暂停，不停放任何东西，等其中一条命令成功后继续；存储繁忙时，命令退避后再试；其他失败，以及超过订阅超时的一次尝试，在预算内重试，之后把聚合停放到失败台账，在那里可以重试或跳过这条命令，它之后的命令排在它后面等待。命令被停放后，对它的等待以 `FAILED`、`wow.subscription.parked` 结束，或在那之前到达自己的截止时间；计划止于 `ACCEPTED` 的请求两者都看不到。服务自己的记录（按主题路由的命令、saga 的、账本的）不论带什么调用方都为 `false`，生产者省略时也为 `false`。为 `null` 时记录无法解码，让它的聚合停放（[读取其他上下文的事件流](../operate/kafka#reading-other-contexts-streams)）。 |
 | `assigned` | 是否由准入为一个没有指定 ID 的创建命令选定了 ID：同一请求的另一次尝试可能拿到了另一个 ID，所以在另一个聚合上找到这个请求已提交时，回答它是这个请求的创建，而不是在那里复用了请求 ID（`wow.command.request-id-reused`）。只有准入会设置它，调用方发送的内容都不会。生产者设置了它时，对一个已在另一个聚合上提交的请求，只有调用方能触及那个聚合，才以那次提交回答，与每次重试相同。其他命令以及生产者省略时为 `false`。`null` 使记录无法解码，会停放它的聚合（[读取其他上下文的流](../operate/kafka#reading-other-contexts-streams)）。 |
 | `decidedAt` | 命令按这个时间决定（并校验定时槽是否到点），不用决定它的节点的时钟；事件流本身仍按节点的时钟（或其 `@OccurredAt` 时间，不超过节点时钟）提交。只有带 `now` 手动运行的任务或定时器，Wow 才在它的命令上写它（[按需立即运行任务或定时器](../guide/scheduling#run-on-demand)）；其他命令不带这个属性。`relayed` 的记录上的它被忽略。 |
+| `sourceAppendId` | 设定该定时的那次提交的 `appendId`；只在定时器发来的命令上，其他命令不带这个属性。目标持有的 `requestId` 来自另一次提交，或没有记录来源时，什么也不执行，这条记录被停放。带 `caller` 或 `relayed` 的记录上的它被忽略；空白的使记录格式错误。 |
 
 主题的分区就是目标上下文的日志分配给 `ref` 的那个分区，所以主题的分区数与那份日志相同。不是 Wow 节点的生产者要在记录上自己设置分区，因为 Kafka 自带的分区器会选另一个；哈希算法、常量与跨语言黄金测试向量见[分区](#partitioning)。这个哈希是日志存储格式的一部分，各版本之间不会改变。等待计划不随命令传递；未结束的等待的等待上下文放在 `transport` 里：
 
@@ -305,7 +323,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | 消息 | 字段 |
 | --- | --- |
 | 转发 | `{format, command, transport, deadline}`：线上形式的[命令](#commands-on-a-topic)、传输段（未结束的等待的等待上下文与追踪传播字段，两者都没有时为 null）和绝对截止时间。 |
-| 回复 | `{format, result, reached, refused}`：要么是属主在 `COMMITTED` 上的 `result`，以及它当即 `reached` 的后续各跳；要么是属主无法把命令体读作这个命令类型时，在 `ACCEPTED` 上的 `result`（`wow.command.malformed`）；要么是 `refused`，取值为 `not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`（转发或它所带的格式是节点不读的）与 `malformed`（节点无法把请求体读作转发）之一。 |
+| 回复 | `{format, result, reached, refused, sourceConflict}`：要么是属主在 `COMMITTED` 上的 `result`，以及它当即 `reached` 的后续各跳；要么是属主无法把命令体读作这个命令类型时，在 `ACCEPTED` 上的 `result`（`wow.command.malformed`）；要么是 `refused`，取值为 `not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`（转发或它所带的格式是节点不读的）与 `malformed`（节点无法把请求体读作转发）之一；要么是 `sourceConflict`，即 `{storedSourceAppendId}`：目标持有的定时命令请求来自这次提交，不是命令写明的那次，什么也没有执行。目标没有记录来源时省略 `storedSourceAppendId`；其他回复都不带 `sourceConflict`。 |
 | 停放通知 | `{format, subscription, ref, partition}`：停放了聚合的节点告诉分区的属主，属主随即扣住这个聚合之后的条目。通知丢失时，属主在下一次扫描失败台账时发现这个停放条目。 |
 | 成员 | `{format, service, members}`：`GET /wow/internal/members` 的应答，列出本节点所知 `service` 的活跃节点，每条为 `{node, address}`（节点 ID 与内部 `host:port` 地址），让另一个服务的节点据此解析等待的 `origin`，不在存储行或发布记录里携带内部地址。 |
 

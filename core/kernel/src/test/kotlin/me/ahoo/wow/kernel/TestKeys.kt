@@ -52,7 +52,7 @@ internal class TestKeys(
         request: String,
         version: Int = 1,
     ): ReservationHold {
-        val hold = ReservationHold(UUID.randomUUID().toString(), owner, request, version)
+        val hold = ReservationHold(UUID.randomUUID().toString(), owner, request, version, sourceAppendId = null)
         val key = ReservationKey(scope.namespace, scope.digestOf(name), scope.isSystem)
         rule.reserve(scope, key, hold).assert().isTrue()
         return hold

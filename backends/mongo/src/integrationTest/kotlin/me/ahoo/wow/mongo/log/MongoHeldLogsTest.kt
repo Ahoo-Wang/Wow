@@ -107,8 +107,8 @@ class MongoHeldLogsTest : MongoLogFixtures() {
         registered().assert().containsExactly("order")
 
         // A void is no commit: its request was given up before it had one.
-        runBlocking { log.voidRequest(order.ref("tenant", "a-1"), "given-up") }
-            .assert().isEqualTo(RequestLookup.Voided)
+        runBlocking { log.voidRequest(order.ref("tenant", "a-1"), "given-up", null) }
+            .assert().isEqualTo(RequestLookup.Voided.of(null))
         store().placeOf(order).assert().isNull()
     }
 
@@ -183,7 +183,9 @@ class MongoHeldLogsTest : MongoLogFixtures() {
         store().outside(order, SHARED).assert().describedAs("no commit").isNull()
         store().outside(AggregateType(CONTEXT, "cart"), SHARED).assert().describedAs("no collection").isNull()
         collections().assert().isEqualTo(before)
-        runBlocking { log.voidRequest(order.ref("A", "a-0"), "given-up") }.assert().isEqualTo(RequestLookup.Voided)
+        runBlocking {
+            log.voidRequest(order.ref("A", "a-0"), "given-up", null)
+        }.assert().isEqualTo(RequestLookup.Voided.of(null))
         store().outside(order, SHARED).assert().describedAs("a void alone").isNull()
 
         log.commit(order, SHARED)
@@ -249,8 +251,16 @@ class MongoHeldLogsTest : MongoLogFixtures() {
         val log = log("order")
         runBlocking {
             repeat(FEW) { n ->
-                log.voidRequest(order.ref("A", "a-$n"), "v-a-$n").assert().isEqualTo(RequestLookup.Voided)
-                log.voidRequest(order.ref("y-void", "y-$n"), "v-y-$n").assert().isEqualTo(RequestLookup.Voided)
+                log.voidRequest(
+                    order.ref("A", "a-$n"),
+                    "v-a-$n",
+                    null
+                ).assert().isEqualTo(RequestLookup.Voided.of(null))
+                log.voidRequest(
+                    order.ref("y-void", "y-$n"),
+                    "v-y-$n",
+                    null
+                ).assert().isEqualTo(RequestLookup.Voided.of(null))
             }
         }
         log.commit(order, SHARED, "s-1")

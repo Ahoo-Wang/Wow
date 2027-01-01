@@ -154,6 +154,7 @@ class PostgresLogRowsJsonTest {
             every { getInt("access_version") } returns 0
             every { getInt("access_as_of_epoch") } returns 0
             every { getString("append_id") } returns "append-2"
+            every { getString("source_append_id") } returns null
             every { wasNull() } returns true
         }
 

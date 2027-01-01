@@ -151,9 +151,9 @@ internal class Appends(
         }
 
         // The request was voided: nothing of it is committed and nothing ever will be, so its retries meet the void too.
-        AppendOutcome.Voided -> {
+        is AppendOutcome.Voided -> {
             attempt.compensate(CompensationReason.VOIDED)
-            requests.voided()
+            requests.voided(appended.sourceAppendId)
         }
     }
 
@@ -253,7 +253,8 @@ internal class Appends(
         return when (existing) {
             null -> conflict
             is EventStreamRecord -> duplicateOf(stream, AppendOutcome.AlreadyCommitted(existing))
-            RequestLookup.Voided -> AppendOutcome.Voided
+            // With its source, which is compared once the attempt is compensated, never inside this lookup.
+            is RequestLookup.Voided -> AppendOutcome.Voided.of(existing.sourceAppendId)
         }
     }
 
@@ -323,7 +324,7 @@ internal val AppendOutcome.observedName: ObservedOutcome
         is AppendOutcome.Unwritable -> ObservedOutcome.ERROR
 
         // Not appended, for good, as a refused stream is.
-        AppendOutcome.Voided -> ObservedOutcome.REJECTED
+        is AppendOutcome.Voided -> ObservedOutcome.REJECTED
     }
 
 /** Adds [failure] to what this one suppresses, but for itself: a driver may throw one instance twice. */

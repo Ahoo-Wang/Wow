@@ -176,7 +176,7 @@ class PostgresReservationExpiryTest {
             voided.rejection.code.assert().describedAs(attempt).isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
             keptBy("u-2", "ahoo")
         }
-        log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided)
+        log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided.of(null))
     }
 
     private companion object {

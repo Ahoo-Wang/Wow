@@ -268,6 +268,6 @@ internal class PostgresLogAppender(
     /** The outcome of an append whose request key [held] holds: its committed stream's duplicate, or the void's. */
     internal fun heldBy(held: RequestLookup): AppendOutcome = when (held) {
         is EventStreamRecord -> AppendOutcome.AlreadyCommitted(held)
-        RequestLookup.Voided -> AppendOutcome.Voided
+        is RequestLookup.Voided -> AppendOutcome.Voided.of(held.sourceAppendId)
     }
 }

@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -98,6 +99,8 @@ abstract class TimerStoreSpec {
         target = target,
         commandType = "shop.order.CancelOrder",
         body = """{"reason":"unpaid","amount":2.50}""",
+        sourceRequestId = "request-$version",
+        sourceAppendId = "append-$version",
         causation = Causation("command-1", "$owner@$version"),
         headers = mapOf("app" to "web"),
         operator = Operator("alice", "tenant", actedElsewhere = true),
@@ -141,7 +144,42 @@ abstract class TimerStoreSpec {
         store.find(owner, "after").assert().isEqualTo(after)
         store.find(owner, "cron").assert().isEqualTo(cron)
         store.find(owner, "utc").assert().isEqualTo(utc)
-        after.requestId.assert().isEqualTo("wow:${after.id}#3")
+        // Derived from what the store gives back alone: a claimed timer and its rebuilt one send one request.
+        listOf(after, cron, utc).forEach { timer ->
+            store.find(owner, timer.key)!!.requestId.assert().isEqualTo(timer.requestId)
+        }
+    }
+
+    /** What the timer's command names its source by: lost by a store, its target could not tell two histories apart. */
+    @Test
+    fun `the commit that set a timer is given back by every read, and kept through its settles`(): Unit = runBlocking {
+        val timer = timer().copyWith(sourceRequestId = "r ü", sourceAppendId = "0b7e3c1a-append")
+        store.put(timer).assert().isTrue()
+        store.find(owner, "pay").assert().isEqualTo(timer)
+        store.due(partitions, DUE, LIMIT).assert().containsExactly(timer)
+        val claimed = timer.claimed()
+        settle(timer, claimed).assert().isTrue()
+        store.due(partitions, DUE + CLAIM, LIMIT).assert().containsExactly(claimed)
+        val parked = claimed.copyWith(status = TimerStatus.PARKED, attempts = 1, outcome = "conflict")
+        settle(claimed, parked).assert().isTrue()
+        store.parked(target).assert().containsExactly(parked)
+        // Set again by another commit, the key's timer is of that commit.
+        val later = timer(version = 2)
+        store.put(later).assert().isTrue()
+        store.find(owner, "pay")!!.run { sourceRequestId to sourceAppendId }.assert()
+            .isEqualTo("request-2" to "append-2")
+    }
+
+    @Test
+    fun `a timer without the request or the append of its commit is refused before it is written, by the field's name`():
+        Unit = runBlocking {
+        listOf("", "   ").forEach { blank ->
+            assertThrows<IllegalArgumentException> { store.put(timer().copyWith(sourceRequestId = blank)) }
+                .message.assert().contains("sourceRequestId")
+            assertThrows<IllegalArgumentException> { store.put(timer().copyWith(sourceAppendId = blank)) }
+                .message.assert().contains("sourceAppendId")
+        }
+        store.find(owner, "pay").assert().isNull()
     }
 
     @Test
@@ -362,7 +400,9 @@ abstract class TimerStoreSpec {
         settle(timer, next).assert().isTrue()
         store.find(owner, "pay").assert().isEqualTo(next)
         next.context.due.assert().isEqualTo(DUE + HOUR)
-        next.requestId.assert().isEqualTo("wow:${timer.id}#2")
+        // Each time of a recurring rule is a request of its own, by when it is due.
+        next.requestId.assert().isNotEqualTo(timer.requestId)
+        store.find(owner, "pay")!!.requestId.assert().isEqualTo(next.requestId)
         store.due(partitions, DUE, LIMIT).assert().isEmpty()
         store.due(partitions, DUE + HOUR, LIMIT).assert().containsExactly(next)
         // The slot fired already cannot be fired again.
@@ -408,6 +448,7 @@ abstract class TimerStoreSpec {
             val timer = timer(key = "invoice", dueAt = FEBRUARY, rule = MONTHLY)
             store.put(timer)
             var loaded = store.due(partitions, FEBRUARY, LIMIT).single()
+            val requests = mutableSetOf(loaded.requestId)
             listOf(MARCH, APRIL, MAY).forEachIndexed { index, nextDue ->
                 val claimed = loaded.claimed(loaded.slotDueAt + CLAIM)
                 settle(loaded, claimed).assert().isTrue()
@@ -426,7 +467,7 @@ abstract class TimerStoreSpec {
                 loaded = store.due(partitions, nextDue, LIMIT).single()
                 loaded.assert().isEqualTo(advanced)
                 loaded.slot.assert().isEqualTo(index + 2L)
-                loaded.requestId.assert().isEqualTo("wow:${timer.id}#${index + 2}")
+                requests.add(loaded.requestId).assert().describedAs("slot ${loaded.slot} has its own request").isTrue()
                 loaded.context.due.assert().isEqualTo(nextDue)
             }
             loaded.status.assert().isEqualTo(TimerStatus.PENDING)

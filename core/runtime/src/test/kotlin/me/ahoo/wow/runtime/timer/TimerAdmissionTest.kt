@@ -30,6 +30,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.SourceCommitConflictException
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -59,6 +60,7 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 
 /**
@@ -94,8 +96,8 @@ class TimerAdmissionTest {
     )
     private val firer = ContextTimerFirer(listOf(cartModel(), wallet), coordinator, admission)
 
-    /** The timer an order of [TENANT] keeps under `key`, which sends `AddItems` to [target]. */
-    private fun timer(target: AggregateRef, slot: Long = 1) = Timer(
+    /** The timer an order of [TENANT] keeps under `key`, set by its [request], which sends `AddItems` to [target]. */
+    private fun timer(target: AggregateRef, request: String = "req-1") = Timer(
         id = "shop.order/$TENANT/o-1#key@1",
         owner = AggregateType(SHOP, "order").ref(TENANT, "o-1"),
         key = "key",
@@ -103,10 +105,11 @@ class TimerAdmissionTest {
         partition = 0,
         rule = ScheduleRule.At(0),
         dueAt = 0,
-        slot = slot,
         target = target,
         commandType = "${target.type}.AddItems",
         body = """{"items":["apple"]}""",
+        sourceRequestId = request,
+        sourceAppendId = "append-1",
     )
 
     @Test
@@ -116,7 +119,7 @@ class TimerAdmissionTest {
             log.read(CART.ref(SHARED, "bob")).toList().size.assert().isEqualTo(1)
             log.read(CART.ref(TENANT, "bob")).toList().assert().isEmpty()
 
-            firer.fire(timer(CART.ref(OTHER, "bob"), slot = 2)).assert().isEqualTo(TimerOutcomes.REJECTED)
+            firer.fire(timer(CART.ref(OTHER, "bob"), "req-2")).assert().isEqualTo(TimerOutcomes.REJECTED)
             log.read(CART.ref(OTHER, "bob")).toList().assert().isEmpty()
         }
 
@@ -124,18 +127,19 @@ class TimerAdmissionTest {
     fun `a creation that names no aggregate takes an id, and a slot fired twice creates one aggregate`(): Unit =
         runBlocking {
             val unassigned = timer(CART.unassigned(TENANT))
-            // The request id is the slot's, `timer#slot`, every time it fires: a firing again finds what it created.
-            unassigned.requestId.assert().isEqualTo("wow:shop.order/$TENANT/o-1#key@1#1")
+            // The request id is the firing's, every time it is sent: a firing again finds what it created.
             firer.fire(unassigned).assert().isEqualTo(TimerOutcomes.COMMITTED)
             firer.fire(unassigned).assert().isEqualTo(TimerOutcomes.DUPLICATE)
             val created = log.findByRequestId(CART, SHARED, unassigned.requestId).committed()!!
             created.ref.tenantId.assert().isEqualTo(SHARED)
             created.ref.isAssigned.assert().isTrue()
+            created.sourceAppendId.assert().isEqualTo(unassigned.sourceAppendId)
             log.read(created.ref).toList().size.assert().isEqualTo(1)
 
-            // The next slot is another request, which creates another aggregate.
-            firer.fire(timer(CART.unassigned(TENANT), slot = 2)).assert().isEqualTo(TimerOutcomes.COMMITTED)
-            log.findByRequestId(CART, SHARED, "wow:shop.order/$TENANT/o-1#key@1#2").committed()!!.ref.assert()
+            // The schedule set again sends another request, which creates another aggregate.
+            val again = timer(CART.unassigned(TENANT), "req-2")
+            firer.fire(again).assert().isEqualTo(TimerOutcomes.COMMITTED)
+            log.findByRequestId(CART, SHARED, again.requestId).committed()!!.ref.assert()
                 .isNotEqualTo(created.ref)
         }
 
@@ -143,9 +147,23 @@ class TimerAdmissionTest {
     fun `a creation that names no aggregate and whose slot's request was voided is rejected, taking no id`(): Unit =
         runBlocking {
             val unassigned = timer(CART.unassigned(TENANT))
-            log.voidRequest(CART.ref(SHARED, "cart-voided"), unassigned.requestId)
+            val source = unassigned.sourceAppendId
+            log.voidRequest(CART.ref(SHARED, "cart-voided"), unassigned.requestId, source)
             firer.fire(unassigned).assert().isEqualTo(TimerOutcomes.REJECTED)
-            log.findByRequestId(CART, SHARED, unassigned.requestId).assert().isEqualTo(RequestLookup.Voided)
+            log.findByRequestId(CART, SHARED, unassigned.requestId).assert().isEqualTo(RequestLookup.Voided.of(source))
+        }
+
+    @Test
+    fun `a creation that names no aggregate and whose request another source voided conflicts, never rejected`(): Unit =
+        runBlocking {
+            listOf("append-0", null).forEach { stored ->
+                val unassigned = timer(CART.unassigned(TENANT), "req-$stored")
+                log.voidRequest(CART.ref(SHARED, "cart-voided"), unassigned.requestId, stored)
+                val conflict = assertThrows<SourceCommitConflictException> { firer.fire(unassigned) }
+                conflict.sent.assert().isEqualTo(unassigned.sourceAppendId)
+                conflict.stored.assert().isEqualTo(stored)
+                conflict.requestId.assert().isEqualTo(unassigned.requestId)
+            }
         }
 
     @Test
@@ -153,7 +171,7 @@ class TimerAdmissionTest {
         Unit = runBlocking {
         runCatching { firer.fire(timer(wallet.type.unassigned(TENANT))) }.exceptionOrNull()
             .assert().isInstanceOf(me.ahoo.wow.runtime.admission.UnprovenRefusalException::class.java)
-        firer.fire(timer(wallet.type.unassigned(TENANT), slot = 2).copyWith(scope = Scope("alice")))
+        firer.fire(timer(wallet.type.unassigned(TENANT), "req-2").copyWith(scope = Scope("alice")))
             .assert().isEqualTo(TimerOutcomes.COMMITTED)
         log.read(wallet.type.ref(TENANT, "alice")).toList().size.assert().isEqualTo(1)
     }
@@ -166,6 +184,19 @@ class TimerAdmissionTest {
                 .assert().isInstanceOf(me.ahoo.wow.runtime.admission.UnprovenRefusalException::class.java)
             log.findByRequestId(CART, SHARED, removing.requestId).assert().isNull()
         }
+
+    @Test
+    fun `a command that names no aggregate and creates none is rejected by its own source's void, and by no other's`():
+        Unit = runBlocking {
+        listOf("append-0", null).forEach { stored ->
+            val removing = timer(CART.unassigned(TENANT), "req-$stored").copyWith(commandType = "$CART.RemoveItems")
+            log.voidRequest(CART.ref(SHARED, "cart-voided"), removing.requestId, stored)
+            assertThrows<SourceCommitConflictException> { firer.fire(removing) }.stored.assert().isEqualTo(stored)
+        }
+        val removing = timer(CART.unassigned(TENANT), "req-own").copyWith(commandType = "$CART.RemoveItems")
+        log.voidRequest(CART.ref(SHARED, "cart-voided"), removing.requestId, removing.sourceAppendId)
+        firer.fire(removing).assert().isEqualTo(TimerOutcomes.REJECTED)
+    }
 
     @Test
     fun `a command naming an id admission refuses, or taking such an owner's, is rejected`(): Unit = runBlocking {
@@ -203,11 +234,11 @@ class TimerAdmissionTest {
         logger.addAppender(appender)
         try {
             val refusingFirer = ContextTimerFirer(listOf(rejecting), coordinator, refusingAdmission)
-            refusingFirer.fire(timer(rejecting.type.ref(TENANT, "v-1"), slot = 1))
+            refusingFirer.fire(timer(rejecting.type.ref(TENANT, "v-1")))
                 .assert().isEqualTo(TimerOutcomes.REJECTED)
 
             val allowingFirer = ContextTimerFirer(listOf(rejecting), coordinator, admission)
-            allowingFirer.fire(timer(rejecting.type.ref(TENANT, "v-2"), slot = 2))
+            allowingFirer.fire(timer(rejecting.type.ref(TENANT, "v-2"), "req-2"))
                 .assert().isEqualTo(TimerOutcomes.REJECTED)
         } finally {
             logger.detachAppender(appender)

@@ -34,6 +34,7 @@ import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.cluster.admittedSource
 import me.ahoo.wow.runtime.wait.KnownAnswer
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.Fatals
@@ -195,7 +196,8 @@ internal class ServiceCommandAdmission(
      * Proves [error] for an unread or unknown-type command [wire] of [model] (`type` null when the type is unknown):
      * for server-owned records (`!wire.relayed && wire.caller == null && wire.causation != null`), routes through
      * [RefusalProofs] so the kernel proves the refusal in the lane (or answers a prior commit); returns
-     * [AdmittedCommand.Refused] for non-server-owned records or blank ids.
+     * [AdmittedCommand.Refused] for non-server-owned records or blank ids. The command it proves keeps the source commit
+     * it was sent from, as one that is read does ([admittedSource]).
      */
     suspend fun proveUnread(
         model: AggregateModel<*>,
@@ -204,7 +206,8 @@ internal class ServiceCommandAdmission(
         error: ErrorInfo,
         isServerOwn: Boolean = !wire.relayed && wire.caller == null && (wire.causation != null || wire.replyTo != null),
     ): AdmittedCommand {
-        if (!isServerOwn || wire.id.isBlank() || wire.requestId.isBlank()) return AdmittedCommand.Refused(error)
+        val named = wire.id.isNotBlank() && wire.requestId.isNotBlank() && wire.sourceAppendId?.isBlank() != true
+        if (!isServerOwn || !named) return AdmittedCommand.Refused(error)
         val unread = Command(
             id = wire.id,
             requestId = wire.requestId,
@@ -214,6 +217,7 @@ internal class ServiceCommandAdmission(
             causation = wire.causation ?: Causation(wire.id, wire.id),
             operator = wire.operator,
             assigned = wire.assigned,
+            sourceAppendId = wire.admittedSource(),
         )
         val target = targetOf(unread, wire.actingTenant) ?: wire.ref
         val creation = type?.let { model.decider(it.type)?.creation } ?: Creation.NONE

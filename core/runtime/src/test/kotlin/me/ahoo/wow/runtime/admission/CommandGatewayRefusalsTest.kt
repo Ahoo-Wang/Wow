@@ -480,7 +480,7 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
     @Test
     fun `a creation whose request was voided is refused with COMMAND_REQUEST_VOIDED, nothing claimed`(): Unit =
         runBlocking {
-            log.voidRequest(model.type.ref(TENANT, "cart-voided"), "voided-1")
+            log.voidRequest(model.type.ref(TENANT, "cart-voided"), "voided-1", null)
             val claimed = CopyOnWriteArrayList<String>()
             val committed = CommittedRequests.of(
                 object : EventLog by log {

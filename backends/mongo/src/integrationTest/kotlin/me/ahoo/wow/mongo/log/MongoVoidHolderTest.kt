@@ -51,9 +51,9 @@ class MongoVoidHolderTest : MongoLogFixtures() {
     private fun voided(requestId: String): Pair<RequestLookup, List<CountedMongo.Sent>> {
         val log = hidingLog(requestId)
         // The collection made sure of first, so what is counted is the void's alone.
-        runBlocking { log.voidRequest(order.ref("tenant", "warm"), "warm") }
+        runBlocking { log.voidRequest(order.ref("tenant", "warm"), "warm", null) }
         val (answer, sent) = CountedMongo.commandsOf {
-            runBlocking { log.voidRequest(order.ref("tenant", "a"), requestId) }
+            runBlocking { log.voidRequest(order.ref("tenant", "a"), requestId, null) }
         }
         return answer to sent.filter { it.name == "find" && it.collection == collection(logContext, "order") }
     }
@@ -63,12 +63,12 @@ class MongoVoidHolderTest : MongoLogFixtures() {
         runBlocking {
             val stream = stream("a", 1, requestId = "committed", aggregate = order)
             other.append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            other.voidRequest(stream.ref, "voided").assert().isEqualTo(RequestLookup.Voided)
+            other.voidRequest(stream.ref, "voided", null).assert().isEqualTo(RequestLookup.Voided.of(null))
 
             val (committed, committedReads) = voided("committed")
             (committed as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
             val (void, voidReads) = voided("voided")
-            void.assert().isEqualTo(RequestLookup.Voided)
+            void.assert().isEqualTo(RequestLookup.Voided.of(null))
             listOf(committedReads, voidReads).forEach { reads ->
                 // Not as the primary stands (`local`): that may be rolled back once the key has another owner.
                 reads.map { it.readConcern }.assert().containsExactly("majority", "linearizable")
@@ -85,7 +85,7 @@ class MongoVoidHolderTest : MongoLogFixtures() {
             val client = faulty(slowed = { Filters.and(it, hidden) })
             val log = MongoEventLog(client, MongoLogFixture.DATABASE, logContext, 1)
             assertThrownBy<StorageBusyException> {
-                runBlocking { log.voidRequest(order.ref("tenant", "a"), "gone") }
+                runBlocking { log.voidRequest(order.ref("tenant", "a"), "gone", null) }
             }.hasMessageContaining("retry later")
         }
 }

@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.bson.Document
 import org.junit.jupiter.api.Test
@@ -99,6 +100,29 @@ class MongoAppendIdentityTest {
         assertThrows<IllegalStateException> {
             documents.streamOf(order.name, Document(document).apply { remove("append_id") })
         }.message.assert().contains("append_id")
+    }
+
+    @Test
+    fun `a stream's and a void's document keep their source, leave none out, and refuse one that is no id`() {
+        val sourced = documents.documentOf(0, stream("o-1").copyWith(sourceAppendId = "append-0"), null)
+        sourced.getString("source_append_id").assert().isEqualTo("append-0")
+        documents.streamOf(order.name, sourced).sourceAppendId.assert().isEqualTo("append-0")
+        val without = documents.documentOf(0, stream("o-1"), null)
+        without.keys.assert().doesNotContain("source_append_id")
+        documents.streamOf(order.name, without).sourceAppendId.assert().isNull()
+
+        val void = Document("request_id", "req-1").append("void", true)
+        documents.voidOf(order.name, void).assert().isEqualTo(RequestLookup.Voided.of(null))
+        documents.voidOf(order.name, Document(void).append("source_append_id", "append-0")).assert()
+            .isEqualTo(RequestLookup.Voided.of("append-0"))
+        unnamed.filterNotNull().forEach { stored ->
+            assertThrows<IllegalArgumentException> {
+                documents.streamOf(order.name, Document(without).append("source_append_id", stored))
+            }.message.assert().contains("source_append_id", "shop.order/t/o-1@1")
+            assertThrows<IllegalArgumentException> {
+                documents.voidOf(order.name, Document(void).append("source_append_id", stored))
+            }.message.assert().contains("source_append_id", "req-1")
+        }
     }
 
     @Test

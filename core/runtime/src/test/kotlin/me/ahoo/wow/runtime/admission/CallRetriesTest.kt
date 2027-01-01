@@ -324,7 +324,7 @@ class CallRetriesTest : CommandGatewayFixtures() {
         gateway.execute(
             called(body = "[]", aggregateId = "cart-2")
         ).assertProvenRefusal(FrameworkCodes.COMMAND_MALFORMED)
-        log.voidRequest(model.type.ref(TENANT, "cart-1"), "r-void")
+        log.voidRequest(model.type.ref(TENANT, "cart-1"), "r-void", null)
         // A void proves the original refusal at COMMITTED so @OnRejected(codes) keeps matching.
         gateway.execute(called(body = "[]", requestId = "r-void")).assertProvenRefusal(FrameworkCodes.COMMAND_MALFORMED)
         reads.unavailable = true
@@ -377,7 +377,7 @@ class CallRetriesTest : CommandGatewayFixtures() {
         reads.lookups.assert().isEmpty()
 
         // Voided unlocatable own call: without authorizer returns request-voided; with authorizer stays ACCEPTED malformed.
-        log.voidRequest(model.type.ref(TENANT, "cart-void"), "r-unloc-void")
+        log.voidRequest(model.type.ref(TENANT, "cart-void"), "r-unloc-void", null)
         val unlocatable = called("Checkout", "[]", aggregateId = null, requestId = "r-unloc-void")
         gateway(model).execute(unlocatable).assertRefused(FrameworkCodes.COMMAND_REQUEST_VOIDED)
         gateway(model, authorizer).execute(unlocatable).assertRefused(FrameworkCodes.COMMAND_MALFORMED)

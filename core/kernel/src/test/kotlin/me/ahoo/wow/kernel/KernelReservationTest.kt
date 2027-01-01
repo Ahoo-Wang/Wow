@@ -553,9 +553,9 @@ class KernelReservationTest {
                 }
             }
 
-            override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+            override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup {
                 voids++
-                return delegate.voidRequest(ref, requestId)
+                return delegate.voidRequest(ref, requestId, sourceAppendId)
             }
         }
         val store = InMemoryReservationStore()
@@ -577,12 +577,16 @@ class KernelReservationTest {
         ).forEach { text ->
             unreadable = text
             runCatching {
-                rule.reserve(scope, ahoo, ReservationHold("h-taker", user("u-2"), "r-taker", 1))
+                rule.reserve(scope, ahoo, ReservationHold("h-taker", user("u-2"), "r-taker", 1, sourceAppendId = null))
             }.exceptionOrNull().assert().describedAs(text).isNotNull().isNotInstanceOf(AssertionError::class.java)
         }
         voids.assert().isEqualTo(0)
         unreadable = null
-        rule.reserve(scope, ahoo, ReservationHold("h-taker", user("u-2"), "r-taker", 1)).assert().isFalse()
+        rule.reserve(
+            scope,
+            ahoo,
+            ReservationHold("h-taker", user("u-2"), "r-taker", 1, sourceAppendId = null)
+        ).assert().isFalse()
     }
 
     private companion object {

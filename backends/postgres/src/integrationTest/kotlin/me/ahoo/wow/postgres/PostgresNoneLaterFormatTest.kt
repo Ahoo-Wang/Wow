@@ -132,6 +132,8 @@ class PostgresNoneLaterFormatTest {
             target = owner,
             commandType = "$type.Cancel",
             body = "{}",
+            sourceRequestId = "req-1",
+            sourceAppendId = "append-1",
         )
         return Port(
             "the timers",
