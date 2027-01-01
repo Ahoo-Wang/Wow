@@ -103,7 +103,9 @@ class AppendIdentityRulesTest {
     }
 
     @Test
-    fun `an append named by a text should be caught, but for an empty one on a stream of no commit`(@TempDir root: File) {
+    fun `an append named by a text should be caught, but for an empty one on a stream of no commit`(
+        @TempDir root: File,
+    ) {
         val built = """
             fun none(ref: Ref) = EventStreamRecord(ref = ref, appendId = "")
             """
