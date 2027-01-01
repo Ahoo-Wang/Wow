@@ -357,5 +357,39 @@ describe('aborted-command outcome message honesty', () => {
     expect(String(lateServerUnknown.message)).toContain(
       'Service-side commit verification timed out.',
     );
+
+    // A sanitized custom abort reason (losing signal.reason identity, with catalog retryAfterMs)
+    // still reports the stopped-call message.
+    const sanitizedAbort = new AbortController();
+    const sanitizedReason = Object.assign(new Error('stop'), { request: {} });
+    const abortedWithSanitizedReason = await writes.send({
+      kind: 'command',
+      identity: { cmd: 'UpdateCustomerSanitizedAbort' },
+      signal: sanitizedAbort.signal,
+      command: 'crm.customer.UpdateCustomer',
+      call: () => {
+        sanitizedAbort.abort(sanitizedReason);
+        return Promise.reject(
+          new WowProblemError(
+            {
+              type: `urn:wow:error:${FrameworkErrorCodes.COMMAND_UNKNOWN}`,
+              title: 'Command outcome unknown',
+              status: 503,
+              code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+              detail:
+                'The command was aborted by its caller after it was sent and before its whole answer was read: whether it committed is unknown.',
+            },
+            { cause: new Error('stop') },
+          ),
+        );
+      },
+    });
+    expect(abortedWithSanitizedReason).toMatchObject({
+      ok: false,
+      code: 'outcome_unknown',
+      retry: 'same-request',
+      message:
+        'The call was stopped after it was sent and before it was answered: whether it was applied is unknown.',
+    });
   });
 });

@@ -24,7 +24,6 @@ import {
   WowProblemError,
 } from '@ahoo-wang/wow-client/errors';
 import { isActionInputError } from '@ahoo-wang/wow-view-engine';
-import { settleAction } from '@ahoo-wang/wow-view-engine/spi';
 import type { FormSubmitResult } from './types.js';
 
 export type FailedSubmitResult = Extract<
@@ -38,11 +37,6 @@ const WOW_ERROR_NAMES = new Set([
   'CommandRejectedError',
   'CommandFailedError',
 ]);
-const DEFINITIVE_COMMAND_FAILURE_CODES = new Set([
-  'wow.command.failed',
-  'wow.command.decide-timeout',
-  'wow.command.request-voided',
-]);
 const PROBLEM_KEYS = [
   'type',
   'title',
@@ -55,9 +49,6 @@ const PROBLEM_KEYS = [
   'version',
 ] as const;
 const MAX_CAUSE_DEPTH = 16;
-const GENERIC_UNSENT_MESSAGE = 'The form submission failed before it was sent.';
-const GENERIC_UNKNOWN_MESSAGE =
-  'The form submission did not receive a definitive answer: whether it was applied is unknown.';
 
 const GENERIC_REFUSED_MESSAGES: Readonly<Record<string, string>> = {
   validation_failed: 'The form submission was rejected due to invalid input.',
@@ -71,13 +62,14 @@ const GENERIC_REFUSED_MESSAGES: Readonly<Record<string, string>> = {
 const UNKNOWN_RESULT: FailedSubmitResult = {
   ok: false,
   code: 'outcome_unknown',
-  message: GENERIC_UNKNOWN_MESSAGE,
+  message:
+    'The form submission did not receive a definitive answer: whether it was applied is unknown.',
 };
 
 const UNSENT_RESULT: FailedSubmitResult = {
   ok: false,
   code: 'failed',
-  message: GENERIC_UNSENT_MESSAGE,
+  message: 'The form submission failed before it was sent.',
 };
 
 interface ResponseLike {
@@ -110,17 +102,11 @@ function isResponseLike(value: unknown): value is ResponseLike {
   );
 }
 
-function hasProblemMember(raw: Record<string, unknown>): boolean {
+function isCanonicalProblemObject(raw: Record<string, unknown>): boolean {
   return (
-    raw.code !== undefined ||
-    raw.result !== undefined ||
     raw.resultUnreadable === true ||
-    typeof raw.type === 'string' ||
-    typeof raw.title === 'string' ||
-    typeof raw.detail === 'string' ||
-    Array.isArray(raw.violations) ||
-    typeof raw.retry === 'string' ||
-    isHttpErrorStatus(raw.status)
+    raw.result !== undefined ||
+    (typeof raw.type === 'string' && typeof raw.title === 'string')
   );
 }
 
@@ -150,6 +136,34 @@ function isWowError(
   );
 }
 
+function isCancellation(node: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted && node === signal.reason) return true;
+  return isObjectLike(node) && node.name === 'AbortError';
+}
+
+function isUnsentRequestError(value: unknown, signal: AbortSignal): boolean {
+  if (value === signal.reason || !isObjectLike(value)) return false;
+  if (typeof value.name !== 'string' || !UNSENT_ERROR_NAMES.has(value.name)) {
+    return false;
+  }
+  if (value.response != null) return false;
+  return !isObjectLike(value.exchange) || value.exchange.response == null;
+}
+
+function isWrappedUnsentExchange(
+  node: Record<string, unknown>,
+  signal: AbortSignal,
+): boolean {
+  if (!isObjectLike(node.exchange) || node.exchange.response != null) {
+    return false;
+  }
+  if (node.response != null) return false;
+  return (
+    isUnsentRequestError(node.cause, signal) ||
+    isUnsentRequestError(node.exchange.error, signal)
+  );
+}
+
 function classifyWowError(
   error: WowProblemError | CommandRejectedError | CommandFailedError,
 ): FailedSubmitResult {
@@ -172,9 +186,9 @@ function classifyWowError(
 }
 
 /**
- * Validates any carried `result` through canonical `readProblem` before
- * classifying constructed Wow error instances, so host-constructed errors with
- * unreadable or unsupported result formats never bypass `resultUnreadable`.
+ * Validates any carried `result` via canonical `readProblem` before deciding
+ * a Wow client error instance, without re-judging its `problem` or `cause`
+ * (preserving client `markUnsent` marks and rejection codes).
  */
 async function classifyWowErrorValidated(
   error: WowProblemError | CommandRejectedError | CommandFailedError,
@@ -193,10 +207,9 @@ async function classifyWowErrorValidated(
           }
         : { status: fallbackStatus, code: error.code, result: error.result };
     const normalized = await normalizeProblemObject(raw, fallbackStatus);
-    if (normalized === 'unreadable' || normalized === undefined) {
-      return UNKNOWN_RESULT;
-    }
     if (
+      normalized === undefined ||
+      normalized === 'unreadable' ||
       normalized.problem.resultUnreadable === true ||
       mayHaveCommitted(normalized) ||
       failedAfterCommand(normalized)
@@ -285,38 +298,24 @@ async function normalizeProblemObject(
   );
 }
 
-function isUnsentRequestError(value: unknown, signal: AbortSignal): boolean {
-  if (value === signal.reason || !isObjectLike(value)) return false;
-  if (typeof value.name !== 'string' || !UNSENT_ERROR_NAMES.has(value.name)) {
-    return false;
-  }
-  if (value.response != null) return false;
-  return !isObjectLike(value.exchange) || value.exchange.response == null;
+async function classifyResponse(
+  response: ResponseLike,
+): Promise<FailedSubmitResult> {
+  const normalized = await normalizeResponse(response);
+  return normalized === 'unreadable'
+    ? UNKNOWN_RESULT
+    : classifyWowError(normalized);
 }
 
-function isWrappedUnsentExchange(
-  node: Record<string, unknown>,
-  signal: AbortSignal,
-): boolean {
-  if (!isObjectLike(node.exchange) || node.exchange.response != null) {
-    return false;
-  }
-  if (node.response != null) return false;
-  return (
-    isUnsentRequestError(node.cause, signal) ||
-    isUnsentRequestError(node.exchange.error, signal)
-  );
-}
-
-async function classifyExchangeError(
+async function classifyExchange(
   exchange: Record<string, unknown>,
-): Promise<FailedSubmitResult | undefined> {
+  signal: AbortSignal,
+  seen: Set<object>,
+  depth: number,
+): Promise<FailedSubmitResult> {
   const response = exchange.response;
   if (isResponseLike(response) && response.bodyUsed !== true) {
-    const normalized = await normalizeResponse(response);
-    return normalized === 'unreadable'
-      ? UNKNOWN_RESULT
-      : classifyWowError(normalized);
+    return classifyResponse(response);
   }
   if (typeof exchange.extractResult === 'function') {
     let body: unknown;
@@ -325,235 +324,155 @@ async function classifyExchangeError(
     } catch {
       return UNKNOWN_RESULT;
     }
-    if (isWowError(body)) return classifyWowErrorValidated(body);
-    if (isResponseLike(body)) {
-      const normalized = await normalizeResponse(body);
-      return normalized === 'unreadable'
-        ? UNKNOWN_RESULT
-        : classifyWowError(normalized);
-    }
-    if (isObjectLike(body)) {
-      if (!hasProblemMember(body)) return UNKNOWN_RESULT;
-      const httpStatus =
-        isObjectLike(response) && typeof response.status === 'number'
-          ? response.status
-          : undefined;
-      const normalized = await normalizeProblemObject(body, httpStatus);
-      return normalized === undefined || normalized === 'unreadable'
-        ? UNKNOWN_RESULT
-        : classifyWowError(normalized);
-    }
-    return UNKNOWN_RESULT;
+    const httpStatus =
+      isObjectLike(response) && isHttpErrorStatus(response.status)
+        ? response.status
+        : undefined;
+    return (
+      (await classifyNode(body, signal, seen, depth + 1, httpStatus)) ??
+      UNKNOWN_RESULT
+    );
   }
-  if (response == null || isResponseLike(response)) return UNKNOWN_RESULT;
-  if (isObjectLike(response) && typeof response.status === 'number') {
+  return UNKNOWN_RESULT;
+}
+
+/**
+ * Single recursive canonical evidence evaluator. Returns a definitive verdict
+ * only from canonical Wow errors, proven pre-dispatch failures, engine refusal
+ * errors, or normalized HTTP Response / RFC 9457 Problem payloads; returns
+ * `undefined` when a node carries no canonical evidence (so the top-level
+ * classifier fails closed to `outcome_unknown`). Any `outcome_unknown` evidence
+ * anywhere in the chain immediately wins.
+ */
+async function classifyNode(
+  node: unknown,
+  signal: AbortSignal,
+  seen: Set<object>,
+  depth: number,
+  httpStatus?: number,
+): Promise<FailedSubmitResult | undefined> {
+  if (node === undefined || node === null) return undefined;
+  if (depth > MAX_CAUSE_DEPTH) return UNKNOWN_RESULT;
+  if (isCancellation(node, signal)) return UNKNOWN_RESULT;
+  if (!isObjectLike(node)) return undefined;
+  if (seen.has(node)) return undefined;
+  seen.add(node);
+
+  // Proven pre-dispatch failures win before touching exchange extractors.
+  if (
+    isUnsentRequestError(node, signal) ||
+    (node.name === 'ViewStoreError' && node.storage === true) ||
+    isWrappedUnsentExchange(node, signal)
+  ) {
+    return UNSENT_RESULT;
+  }
+
+  // Canonical Wow client error instances are judged once without re-reading
+  // their `.problem` or `.cause` (preserving `markUnsent` and rejection codes).
+  if (isWowError(node)) return classifyWowErrorValidated(node);
+  if (isActionInputError(node)) return refusedResult('validation_failed');
+  if (node.name === 'ActionRefusedError') return refusedResult('rejected');
+  if (isResponseLike(node)) return classifyResponse(node);
+
+  const verdicts: FailedSubmitResult[] = [];
+  const push = (verdict: FailedSubmitResult | undefined): boolean => {
+    if (verdict === undefined) return false;
+    verdicts.push(verdict);
+    return verdict.code === 'outcome_unknown';
+  };
+
+  if (isObjectLike(node.exchange)) {
+    if (push(await classifyExchange(node.exchange, signal, seen, depth))) {
+      return UNKNOWN_RESULT;
+    }
+  }
+  if (node.response !== undefined) {
+    const fromResponse = isResponseLike(node.response)
+      ? await classifyResponse(node.response)
+      : UNKNOWN_RESULT;
+    if (push(fromResponse)) return UNKNOWN_RESULT;
+  }
+  if (isObjectLike(node.problem)) {
+    const fromProblem = isWowError(node.problem)
+      ? await classifyWowErrorValidated(node.problem)
+      : await (async () => {
+          const normalized = await normalizeProblemObject(
+            node.problem as Record<string, unknown>,
+          );
+          return normalized === undefined || normalized === 'unreadable'
+            ? UNKNOWN_RESULT
+            : classifyWowError(normalized);
+        })();
+    if (push(fromProblem)) return UNKNOWN_RESULT;
+  }
+  if (node.resultUnreadable === true) return UNKNOWN_RESULT;
+  if (typeof node.name === 'string' && WOW_ERROR_NAMES.has(node.name)) {
+    const fallbackStatus =
+      node.name === 'CommandFailedError'
+        ? 500
+        : node.name === 'CommandRejectedError'
+          ? 409
+          : httpStatus;
+    const normalized = await normalizeProblemObject(node, fallbackStatus);
     if (
-      !isHttpErrorStatus(response.status) ||
-      response.status >= 500 ||
-      response.status === 408
+      push(
+        normalized === undefined || normalized === 'unreadable'
+          ? UNKNOWN_RESULT
+          : classifyWowError(normalized),
+      )
+    ) {
+      return UNKNOWN_RESULT;
+    }
+  } else if (
+    (isHttpErrorStatus(node.status) || isHttpErrorStatus(httpStatus)) &&
+    isCanonicalProblemObject(node)
+  ) {
+    const normalized = await normalizeProblemObject(node, httpStatus);
+    if (
+      push(
+        normalized === undefined || normalized === 'unreadable'
+          ? UNKNOWN_RESULT
+          : classifyWowError(normalized),
+      )
     ) {
       return UNKNOWN_RESULT;
     }
   }
-  return undefined;
-}
 
-function collectErrorChain(root: unknown): {
-  readonly nodes: readonly unknown[];
-  readonly truncated: boolean;
-} {
-  const nodes: unknown[] = [];
-  const seen = new Set<object>();
-  const queue: unknown[] = [root];
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (current === undefined || current === null) continue;
-    if (typeof current === 'object') {
-      if (seen.has(current)) continue;
-      if (nodes.length >= MAX_CAUSE_DEPTH) {
-        return { nodes, truncated: true };
-      }
-      seen.add(current);
+  // Recurse into wrapped cause / exchange.error so deeper post-commit or
+  // gateway failures always override outer metadata.
+  if (node.cause !== undefined) {
+    if (push(await classifyNode(node.cause, signal, seen, depth + 1))) {
+      return UNKNOWN_RESULT;
     }
-    nodes.push(current);
-    if (!isObjectLike(current)) continue;
-    if (current.cause !== undefined) queue.push(current.cause);
+  }
+  if (isObjectLike(node.exchange) && node.exchange.error !== undefined) {
     if (
-      isObjectLike(current.exchange) &&
-      current.exchange.error !== undefined
+      push(await classifyNode(node.exchange.error, signal, seen, depth + 1))
     ) {
-      queue.push(current.exchange.error);
+      return UNKNOWN_RESULT;
     }
   }
-  return { nodes, truncated: false };
-}
 
-async function classifyAuthoritativeNode(
-  node: unknown,
-  isRoot: boolean,
-  signal: AbortSignal,
-): Promise<readonly FailedSubmitResult[]> {
-  const verdicts: FailedSubmitResult[] = [];
-  if (isResponseLike(node)) {
-    const normalized = await normalizeResponse(node);
-    verdicts.push(
-      normalized === 'unreadable'
-        ? UNKNOWN_RESULT
-        : classifyWowError(normalized),
-    );
-    return verdicts;
-  }
-  if (isWowError(node)) {
-    verdicts.push(await classifyWowErrorValidated(node));
-  }
-  if (!isObjectLike(node)) return verdicts;
-  if (isObjectLike(node.exchange)) {
-    if (isWrappedUnsentExchange(node, signal)) {
-      verdicts.push(UNSENT_RESULT);
-    } else {
-      const fromExchange = await classifyExchangeError(node.exchange);
-      if (fromExchange !== undefined) verdicts.push(fromExchange);
-    }
-  }
-  if (isObjectLike(node.problem)) {
-    if (isWowError(node.problem)) {
-      verdicts.push(await classifyWowErrorValidated(node.problem));
-    } else {
-      const normalized = await normalizeProblemObject(node.problem);
-      verdicts.push(
-        normalized === undefined || normalized === 'unreadable'
-          ? UNKNOWN_RESULT
-          : classifyWowError(normalized),
-      );
-    }
-  }
-  if (!isWowError(node)) {
-    if (node.resultUnreadable === true) {
-      verdicts.push(UNKNOWN_RESULT);
-    } else if (
-      typeof node.name === 'string' &&
-      WOW_ERROR_NAMES.has(node.name)
-    ) {
-      const fallbackStatus =
-        node.name === 'CommandFailedError'
-          ? 500
-          : node.name === 'CommandRejectedError'
-            ? 409
-            : undefined;
-      const normalized = await normalizeProblemObject(node, fallbackStatus);
-      verdicts.push(
-        normalized === undefined || normalized === 'unreadable'
-          ? UNKNOWN_RESULT
-          : classifyWowError(normalized),
-      );
-    } else if (
-      !isRoot &&
-      isHttpErrorStatus(node.status) &&
-      (node.code !== undefined || node.result !== undefined)
-    ) {
-      const normalized = await normalizeProblemObject(node);
-      verdicts.push(
-        normalized === undefined || normalized === 'unreadable'
-          ? UNKNOWN_RESULT
-          : classifyWowError(normalized),
-      );
-    }
-  }
-  return verdicts;
-}
-
-function readHttpStatus(error: unknown): number | undefined {
-  if (!isObjectLike(error)) return undefined;
-  if (typeof error.status === 'number' && Number.isFinite(error.status)) {
-    return error.status;
-  }
-  if (isObjectLike(error.exchange) && isObjectLike(error.exchange.response)) {
-    const rStatus = error.exchange.response.status;
-    if (typeof rStatus === 'number' && Number.isFinite(rStatus)) return rStatus;
-  }
-  return undefined;
-}
-
-function readErrorCode(error: unknown): string | undefined {
-  if (!isObjectLike(error)) return undefined;
-  if (typeof error.code === 'string' && error.code.trim() !== '') {
-    return error.code.trim();
-  }
-  return undefined;
+  return verdicts.length > 0 ? verdicts[verdicts.length - 1] : undefined;
 }
 
 /**
  * Classifies an error thrown or rejected by a custom `FormToolHandle.submit`:
- * walks the cause chain first so authoritative exchange responses, nested
- * problems, and constructed Wow errors always take precedence over outer
- * status shortcuts, never discloses raw or sensitive error messages, and maps
- * uncertain, unreadable, or post-commit failures to `outcome_unknown`.
+ * fails closed to `outcome_unknown` by default unless canonical evidence proves
+ * a pre-dispatch failure or a known refusal, never discloses raw or sensitive
+ * error messages, and lets any uncertain, unreadable, or post-commit evidence
+ * anywhere in the error chain win.
  */
 export async function classifyThrownSubmit(
   error: unknown,
   signal: AbortSignal,
 ): Promise<FailedSubmitResult> {
   try {
-    if (signal.aborted && error === signal.reason) return UNKNOWN_RESULT;
-    const { nodes, truncated } = collectErrorChain(error);
-    const authoritative: FailedSubmitResult[] = [];
-    for (let i = 0; i < nodes.length; i += 1) {
-      const found = await classifyAuthoritativeNode(nodes[i], i === 0, signal);
-      for (const verdict of found) {
-        if (verdict.code === 'outcome_unknown') return UNKNOWN_RESULT;
-        authoritative.push(verdict);
-      }
-    }
-    if (truncated) return UNKNOWN_RESULT;
-    if (authoritative.length > 0) {
-      return authoritative[authoritative.length - 1]!;
-    }
-    if (isObjectLike(error) && error.resultUnreadable === true) {
-      return UNKNOWN_RESULT;
-    }
-    if (
-      isObjectLike(error) &&
-      isHttpErrorStatus(error.status) &&
-      (error.code !== undefined || error.result !== undefined)
-    ) {
-      const normalized = await normalizeProblemObject(error);
-      return normalized === undefined || normalized === 'unreadable'
-        ? UNKNOWN_RESULT
-        : classifyWowError(normalized);
-    }
-    const name = isObjectLike(error) ? error.name : undefined;
-    if (
-      isUnsentRequestError(error, signal) ||
-      (isObjectLike(error) &&
-        name === 'ViewStoreError' &&
-        error.storage === true)
-    ) {
-      return UNSENT_RESULT;
-    }
-    if (isActionInputError(error)) return refusedResult('validation_failed');
-    if (isObjectLike(error) && error.name === 'ActionRefusedError') {
-      return refusedResult('rejected');
-    }
-    const settled = await settleAction(() => Promise.reject(error as Error), {
-      signal,
-    });
-    if (settled.kind === 'done' || settled.kind === 'unknown') {
-      return UNKNOWN_RESULT;
-    }
-    if (settled.kind === 'refused') return refusedResult('rejected');
-    const status = readHttpStatus(error);
-    if (isHttpErrorStatus(status) && status < 500 && status !== 408) {
-      return refusedResult(refusalCodeForStatus(status));
-    }
-    const code = readErrorCode(error);
-    if (
-      code !== undefined &&
-      DEFINITIVE_COMMAND_FAILURE_CODES.has(code) &&
-      (status === undefined || isHttpErrorStatus(status))
-    ) {
-      return refusedResult('failed');
-    }
-    return UNKNOWN_RESULT;
+    return (
+      (await classifyNode(error, signal, new Set<object>(), 0)) ??
+      UNKNOWN_RESULT
+    );
   } catch {
     return UNKNOWN_RESULT;
   }

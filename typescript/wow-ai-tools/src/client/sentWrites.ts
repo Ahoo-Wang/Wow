@@ -87,8 +87,7 @@ function isLocalAbort(error: unknown, signal: AbortSignal): boolean {
     error.code === FrameworkErrorCodes.COMMAND_UNKNOWN &&
     error.result === undefined &&
     (isAbortCause(error.cause, signal) ||
-      (error.retryAfterMs === undefined &&
-        error.problem.detail === CLIENT_ABORTED_DETAIL))
+      error.problem.detail === CLIENT_ABORTED_DETAIL)
   );
 }
 

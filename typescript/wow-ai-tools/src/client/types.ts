@@ -395,7 +395,7 @@ export type WowCommandExecuteOutput =
       readonly title: string;
     }
   | {
-      /** Always `true` when the command succeeded on the server. */
+      /** Always `true` when the command call completed without an error response; check `status` and `hop` because `'accepted'` has not committed yet. */
       readonly ok: true;
       /** Indicates the command was sent directly via `CommandClient.wait`. */
       readonly mode: 'executed';
@@ -411,12 +411,20 @@ export type WowCommandExecuteOutput =
       readonly aggregateId: string;
       /** Aggregate version after execution, or `null` if unavailable. */
       readonly version: number | null;
-      /** Final hop status reported by the server. */
+      /** Final hop status reported by the server (`'accepted'` when only accepted and not yet committed). */
       readonly status: string;
+      /** Projected wait hop reached by the command result. */
+      readonly hop: ToolJsonValue;
+      /** Whether the wait chain ended before reaching all planned hops. */
+      readonly chainEnded?: boolean;
+      /** Remaining planned wait hops when the wait chain ended early. */
+      readonly pending?: readonly ToolJsonValue[];
       /** Whether the request was deduplicated as an already-committed command. */
       readonly duplicate: boolean;
       /** Redacted command result map returned by the decide function. */
       readonly results: ToolJsonValue;
+      /** Warnings attached to the execution result (e.g. accepted-only, chainEnded, duplicate, redaction). */
+      readonly warnings?: readonly string[];
     };
 
 /**
