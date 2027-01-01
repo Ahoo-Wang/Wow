@@ -18,6 +18,8 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
+import me.ahoo.wow.spi.json.JsonReadFailures
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.FailureDescription
@@ -30,7 +32,6 @@ import me.ahoo.wow.spi.subscription.FailureDescription.PathSegment
 import me.ahoo.wow.spi.truncateUtf16
 import tools.jackson.core.JacksonException
 import tools.jackson.core.exc.StreamReadException
-import tools.jackson.databind.JsonNode
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.exc.UnrecognizedPropertyException
 import java.util.Collections
@@ -291,10 +292,13 @@ internal enum class JacksonPhrase {
 
 /**
  * Jackson's failures, which a codec reading a body, an event or a state throws: where in the document it failed (its
- * path: property names, array indices, a map's entry as `{key}`) and the type it read as, or the line and column of
- * text that does not parse; never the value, which the message quotes.
+ * path: the names its types declare, `{key}` for any other, a map's key say, and array indices) and the type it read
+ * as, or the line and column of text that does not parse; never the value, which the message quotes.
  */
 internal object JacksonDescriptions : FailureDescriber {
+    /** Tells the names a path may show, as it does for the refusal of a request. */
+    private val failures: JsonReadFailures by lazy { JsonReadFailures(WowJson.mapper) }
+
     override fun describe(failure: Throwable): FailureDescription? {
         if (failure !is JacksonException) return null
         val at = pathOf(failure)?.let(::path)
@@ -319,19 +323,12 @@ internal object JacksonDescriptions : FailureDescriber {
     }
 
     /** Where [failure] is in its document; null for its root. */
-    private fun pathOf(failure: JacksonException): List<PathSegment>? = failure.path.map { reference ->
-        val property = reference.propertyName
-        when {
-            property == null -> PathSegment.index(reference.index.coerceAtLeast(0))
-            isData(reference.from()) -> PathSegment.KEY
-            else -> runCatching { PathSegment.property(property) }.getOrDefault(PathSegment.KEY)
-        }
-    }.takeIf { it.isNotEmpty() }
-
-    /** Whether the keys of [from], the object a reference is in, are data: a map's, or a JSON object's. */
-    private fun isData(from: Any?): Boolean = when (from) {
-        null, is Map<*, *>, is JsonNode -> true
-        is Class<*> -> Map::class.java.isAssignableFrom(from) || JsonNode::class.java.isAssignableFrom(from)
-        else -> false
-    }
+    private fun pathOf(failure: JacksonException): List<PathSegment>? =
+        failures.stepsOf(failure).map { step ->
+            when (val name = step.name) {
+                null -> PathSegment.index(step.index.coerceAtLeast(0))
+                JsonReadFailures.MAP_KEY -> PathSegment.KEY
+                else -> runCatching { PathSegment.property(name) }.getOrDefault(PathSegment.KEY)
+            }
+        }.takeIf { it.isNotEmpty() }
 }

@@ -13,7 +13,10 @@
 
 package me.ahoo.wow.kernel
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.RejectedException
@@ -25,8 +28,17 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.FailureDescription
 import org.junit.jupiter.api.Test
+import tools.jackson.core.JacksonException
+import tools.jackson.core.JsonGenerator
+import tools.jackson.core.JsonParser
 import tools.jackson.core.exc.StreamReadException
+import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.json.JsonMapper
 import kotlin.time.Duration.Companion.seconds
@@ -44,6 +56,14 @@ class FailureReasonsTest {
     data class Wallet(val cards: List<Card>)
 
     data class Named(@param:JsonProperty("first name") val first: Int)
+
+    /** Takes any name it has no property of, as a number. */
+    class Balances(val total: Int) {
+        private val more = mutableMapOf<String, Int>()
+
+        @JsonAnySetter
+        fun put(name: String, value: Int) = more.set(name, value)
+    }
 
     private val reasons = FailureReasons.DEFAULT
 
@@ -84,6 +104,130 @@ class FailureReasonsTest {
         // A map's key is data, even one a name would take: written {key}.
         val price = failureOf { WowJson.mapper.readValue("""{"prices":{"alice":"many"}}""", Prices::class.java) }
         reasons.reasonOf(price).assert().contains("cannot read 'prices.{key}' as").doesNotContain("alice")
+    }
+
+    @Test
+    fun `a name a JsonAnySetter takes should be a key, as a map's is, and a property of its class named`() {
+        val mismatch = "tools.jackson.databind.exc.MismatchedInputException"
+        val taken = failureOf { WowJson.mapper.readValue("""{"total":1,"alice":"many"}""", Balances::class.java) }
+        reasons.reasonOf(taken).assert().isEqualTo("$mismatch: cannot read '{key}' as int")
+        val own = failureOf { WowJson.mapper.readValue("""{"total":"many","alice":1}""", Balances::class.java) }
+        reasons.reasonOf(own).assert().isEqualTo("$mismatch: cannot read 'total' as int")
+    }
+
+    /** Read by a reader of its own, which tells the entry that it could not read. */
+    @JsonDeserialize(using = Tally.Reader::class)
+    class Tally(val first: Int) {
+        class Reader : ValueDeserializer<Tally>() {
+            override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Tally {
+                val name = p.nextName()
+                p.nextToken()
+                return try {
+                    Tally(ctxt.readValue(p, Int::class.java))
+                } catch (failure: JacksonException) {
+                    throw JacksonException.wrapWithPath(failure, Tally::class.java, name)
+                }
+            }
+        }
+    }
+
+    /** Read by a builder, which takes a map. */
+    @JsonDeserialize(builder = Built.Builder::class)
+    class Built(val sum: Int) {
+        class Builder {
+            private var sum = 0
+
+            fun withCounts(counts: Map<String, Int>): Builder = apply { sum = counts.values.sum() }
+
+            fun build(): Built = Built(sum)
+        }
+    }
+
+    class Parent(val name: String = "", @get:JsonUnwrapped(prefix = "child.") val child: Prices? = null)
+
+    @Test
+    fun `a caller's key should be in no reason, whichever way the class that is given it is read`() {
+        listOf(
+            Tally::class.java to """{"alice":"many"}""",
+            Built::class.java to """{"counts":{"alice":"many"}}""",
+            Parent::class.java to """{"child.prices":{"alice":"many"}}""",
+        ).forEach { (type, json) ->
+            reasons.reasonOf(failureOf { WowJson.mapper.readValue(json, type) }).assert().describedAs(type.name)
+                .contains("{key}' as").doesNotContain("alice")
+        }
+    }
+
+    /** Its getter throws as it is written, and no reader has it: writing alone declares its name. */
+    class Computed(val id: String) {
+        val shown: String get() = error("alice@example.com")
+    }
+
+    class ComputedItems(val items: List<Computed>)
+
+    class ComputedByName(val named: Map<String, Computed>)
+
+    /** Writes each entry as a property of its own. */
+    class ComputedEntries(entries: Map<String, Computed>) {
+        @get:JsonAnyGetter
+        val more: Map<String, Computed> = entries
+    }
+
+    /** Written by a serializer of its own, which tells the entry that it could not write. */
+    @JsonSerialize(using = Ledger.Writer::class)
+    class Ledger(val entries: Map<String, Computed>) {
+        class Writer : ValueSerializer<Ledger>() {
+            override fun serialize(value: Ledger, gen: JsonGenerator, ctxt: SerializationContext) {
+                gen.writeStartObject()
+                value.entries.forEach { (name, entry) ->
+                    gen.writeName(name)
+                    try {
+                        ctxt.writeValue(gen, entry)
+                    } catch (failure: JacksonException) {
+                        throw JacksonException.wrapWithPath(failure, value, name)
+                    }
+                }
+                gen.writeEndObject()
+            }
+        }
+    }
+
+    private fun reasonOfWriting(body: Any): String =
+        reasons.reasonOf(failureOf { WowJson.mapper.writeValueAsString(body) })
+
+    @Test
+    fun `a computed property that cannot be written should be named, at the root and in a list's item`() {
+        reasonOfWriting(Computed("a")).assert().contains(": unreadable 'shown'").doesNotContain("alice")
+        reasonOfWriting(ComputedItems(listOf(Computed("a")))).assert().contains(": unreadable 'items[0].shown'")
+            .doesNotContain("alice")
+    }
+
+    @Test
+    fun `a key whose value cannot be written should be in no reason, a map's or one a JsonAnyGetter gives`() {
+        val entries = mapOf("alice" to Computed("a"))
+        reasonOfWriting(ComputedByName(entries)).assert().contains(": unreadable 'named.{key}.shown'")
+            .doesNotContain("alice")
+        reasonOfWriting(ComputedEntries(entries)).assert().contains(": unreadable '").contains("{key}.shown'")
+            .doesNotContain("alice")
+    }
+
+    @Test
+    fun `a name that a class's own serializer tells should be a key`() {
+        reasonOfWriting(Ledger(mapOf("alice" to Computed("a")))).assert().contains(": unreadable '{key}.shown'")
+            .doesNotContain("alice")
+    }
+
+    @Test
+    fun `a name in an object a failure does not tell should be a key`() {
+        val untold = MismatchedInputException.from(null, Int::class.java, "alice").apply {
+            prependPath(JacksonException.Reference(null, "alice"))
+            prependPath(JacksonException.Reference(Prices::class.java, "prices"))
+        }
+        reasons.reasonOf(untold).assert()
+            .isEqualTo("tools.jackson.databind.exc.MismatchedInputException: cannot read 'prices.{key}' as int")
+        val root = MismatchedInputException.from(null, Int::class.java, "alice").apply {
+            prependPath(JacksonException.Reference(null, "alice"))
+        }
+        reasons.reasonOf(root).assert().contains("cannot read '{key}' as int").doesNotContain("alice")
     }
 
     @Test

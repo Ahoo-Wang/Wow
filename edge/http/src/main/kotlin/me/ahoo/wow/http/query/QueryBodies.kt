@@ -36,7 +36,7 @@ import tools.jackson.databind.exc.PropertyBindingException
 import tools.jackson.databind.node.ObjectNode
 
 /** The operation of a query request, its body's `kind`, and the query type its body reads as. */
-internal enum class QueryKind(val wire: String, type: Class<*>) {
+internal enum class QueryKind(val wire: String, val type: Class<*>) {
     LIST("list", ListQuery::class.java),
     PAGED("paged", PagedQuery::class.java),
     CURSOR("cursor", CursorQuery::class.java),
@@ -73,6 +73,12 @@ internal object QueryBodies {
     /** Reads a body refusing a property given more than once in one object, which a plain read keeps the last of. */
     private val failures = JsonReadFailures(QueryJson.mapper)
 
+    /** What a body may read as, whichever kind it names: one that gives a property twice may name none, or two. */
+    private val QUERY_TYPES = QueryKind.entries.map { it.type }
+
+    /** What a body has beside the properties of its query. */
+    private val EXTRA_NAMES = setOf(KIND)
+
     fun read(body: ByteArray?): QueryBody {
         val node = objectOf(body)
         val kind = kindOf(node)
@@ -92,7 +98,8 @@ internal object QueryBodies {
     private fun parse(body: ByteArray) = try {
         failures.requestReader.readTree(body)
     } catch (invalid: JacksonException) {
-        failures.duplicateIn(body)?.let { duplicate ->
+        failures.duplicateIn(body, QUERY_TYPES, EXTRA_NAMES)?.let { duplicate ->
+            // The name as the path has it: one that no query declares is in neither.
             val name = duplicate.path.substringAfterLast('.').substringAfterLast(']')
             throw QueryRequestException(
                 "Duplicate property [$name] at [${duplicate.path}].",

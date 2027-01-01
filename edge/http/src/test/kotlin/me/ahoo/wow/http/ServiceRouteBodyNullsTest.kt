@@ -24,16 +24,19 @@ import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.copyWith
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.JsonNode
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 
 /**
  * A service route's body is read as its function's Kotlin type, nulls included (#6283): a null where the type allows
  * none, the body itself or an element of a collection, an array or a map, is a malformed body, and the function is
- * not called; a null the type allows reaches it.
+ * not called; a null the type allows reaches it. A map's key is the caller's data: the answer has `{key}` for it.
  */
 class ServiceRouteBodyNullsTest {
     data class Note(val text: String)
+
+    data class Tagged(val names: List<String> = emptyList(), val labels: Map<String, String> = emptyMap())
 
     /** A generic class, not a collection: its own properties are Jackson's to read. */
     data class Page<T>(val items: List<T>, val next: String? = null)
@@ -53,6 +56,7 @@ class ServiceRouteBodyNullsTest {
         "nestedNotes" to (typeOf<List<List<Note>>>() to Manifest.arraySchema(Manifest.arraySchema(note))),
         "noteMap" to (typeOf<Map<String, Note>>() to mapOf("type" to "object", "additionalProperties" to note)),
         "page" to (typeOf<Page<Note>>() to Manifest.refSchema("Page")),
+        "tagged" to (typeOf<Tagged>() to Manifest.refSchema("Tagged")),
     )
 
     private val handlers = routes.map { (name, route) ->
@@ -80,12 +84,18 @@ class ServiceRouteBodyNullsTest {
         serviceRoutes = ServiceRoutes(handlers),
     )
 
-    private fun malformed(route: String, body: String) {
+    /** The problem [body] is refused with on [route], whose function is not called. */
+    private fun refused(route: String, body: String): JsonNode {
         val answer = node.post("/shop/bodies/$route", body)
         answer.status.assert().withFailMessage { "$route $body: ${answer.status} ${answer.body}" }.isEqualTo(400)
         answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.ROUTE_MALFORMED)
         answer.body["violations"][0]["path"].asString().assert().isEqualTo("body")
         received.assert().isEmpty()
+        return answer.body
+    }
+
+    private fun malformed(route: String, body: String) {
+        refused(route, body)
     }
 
     private fun accepted(route: String, body: String) {
@@ -120,8 +130,43 @@ class ServiceRouteBodyNullsTest {
         malformed("nestedNotes", """[[{"text":"a"}, null]]""")
 
     @Test
-    fun `a null value of a map of non-null values should be malformed`() =
-        malformed("noteMap", """{"a":{"text":"a"},"b":null}""")
+    fun `a null value of a map of non-null values should be malformed`() {
+        val secretKey = "secret-customer-key-9f8e"
+        val answer = refused("noteMap", """{"a":{"text":"a"},"$secretKey":null}""")
+        answer["detail"].asString().assert().contains("{key}").doesNotContain(secretKey)
+        answer.toString().assert().doesNotContain(secretKey)
+    }
+
+    /** [body], which holds a [SECRET] key, refused on [route] with [why] after the detail's fixed words. */
+    private fun refusedWithoutKey(route: String, body: String, why: String) {
+        val answer = refused(route, body)
+        answer["detail"].asString().assert().isEqualTo("The body does not read as the route's request: $why")
+        answer["violations"][0]["message"].asString().assert().isEqualTo(answer["detail"].asString())
+        answer.toString().assert().doesNotContain(SECRET)
+    }
+
+    @Test
+    fun `a map's key given twice should be malformed, the key not named`() {
+        val twice = "Given more than once in its object."
+        refusedWithoutKey("noteMap", """{"$SECRET":{"text":"a"},"$SECRET":{"text":"b"}}""", "{key}: $twice")
+        refusedWithoutKey("noteMap", """{"$SECRET":{"text":"a","text":"b"}}""", "{key}.text: $twice")
+        refusedWithoutKey("tagged", """{"labels":{"$SECRET":"a","$SECRET":"b"}}""", "labels.{key}: $twice")
+    }
+
+    @Test
+    fun `a map's value that does not read should be malformed, its key not named`() {
+        val kind = "Expected a string, given an integer."
+        refusedWithoutKey("noteMap", """{"$SECRET":{"text":5}}""", "{key}.text: $kind")
+        refusedWithoutKey("tagged", """{"labels":{"$SECRET":5}}""", "labels.{key}: $kind")
+    }
+
+    /** Refused by the reader of the class, not by the look at the body's own nulls, on every Jackson minor. */
+    @Test
+    fun `a null within a list or a map of the body's class should be malformed at its place, a key not named`() {
+        val required = "A value is required, given null."
+        refusedWithoutKey("tagged", """{"names":["a",null]}""", "names[1]: $required")
+        refusedWithoutKey("tagged", """{"labels":{"$SECRET":null}}""", "labels.{key}: $required")
+    }
 
     @Test
     fun `a null property of the body's class should stay malformed`() = malformed("note", """{"text":null}""")
@@ -154,5 +199,10 @@ class ServiceRouteBodyNullsTest {
     fun `a body without nulls should be accepted`() {
         accepted("nestedNotes", """[[{"text":"a"}]]""")
         received.single().assert().isEqualTo(listOf(listOf(Note("a"))))
+    }
+
+    private companion object {
+        /** A key of a request's data, which no answer may hold. */
+        const val SECRET = "secret-key-9f8e"
     }
 }

@@ -24,7 +24,7 @@ Wow 的 JSON（`WowJson`）写出并读取服务的状态、命令和事件：�
 
 写出的形式是 Wow 承诺的，也是不是 Wow 的客户端应当写出的。最后一列说明 Wow 的 JSON 另外读取什么、拒绝什么，并由测试逐一保证：
 
-- JSON 种类与其类不同的值会被拒绝；`java.time` 值、`URL`、`Currency` 或 `Character` 的空字符串也会被拒绝（Jackson 会把它读作 `null`）。命令体中含有这样的值时，命令以 `wow.command.malformed` 被拒绝，并带一条违规：属性在命令体中的路径（`items[0].quantity`）和它的代码 `wrong-kind`、`out-of-range`、`invalid-format` 或 `not-in-enumeration`，消息写明期望的和给出的种类。
+- JSON 种类与其类不同的值会被拒绝；`java.time` 值、`URL`、`Currency` 或 `Character` 的空字符串也会被拒绝（Jackson 会把它读作 `null`）。命令体中含有这样的值时，命令以 `wow.command.malformed` 被拒绝，并带一条违规：属性在命令体中的路径（`items[0].quantity`，类型没有声明的名称写作 `{key}`：`tags.{key}`）和它的代码 `wrong-kind`、`out-of-range`、`invalid-format` 或 `not-in-enumeration`，消息写明期望的和给出的种类。
 - Wow 1.x 到 6.x 运行在 Jackson 2 上，它把日期、时间和时长写成数字和数组。这些形式都按各自所在行的说明读取，因此从这些版本延续下来的存储可以读取；这些类的其他数字或数组会被拒绝。
 - `kotlin.time.Duration` 拒绝数字：它是 ISO-8601 文本。
 - `Month` 读取它的名字或从 1 开始的序号，拒绝 `0`。

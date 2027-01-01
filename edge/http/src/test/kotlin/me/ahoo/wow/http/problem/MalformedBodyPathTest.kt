@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http.problem
 
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
@@ -33,6 +34,7 @@ import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.exc.InvalidTypeIdException
 import tools.jackson.databind.exc.UnrecognizedPropertyException
 import tools.jackson.databind.exc.ValueInstantiationException
@@ -173,6 +175,34 @@ class MalformedBodyPathTest {
         }
     }
 
+    /** Takes any name it has no property of. */
+    class OpenCounted(val count: Int) {
+        private val more = mutableMapOf<String, Int>()
+
+        @JsonAnySetter
+        fun put(name: String, value: Int) = more.set(name, value)
+    }
+
+    @Test
+    fun `a name a JsonAnySetter takes is redacted as a map's key is, a property of its class staying named`() {
+        val taken = assertThrows<DatabindException> {
+            HttpJson.mapper.readValue("""{"count":1,"secret-extra-key":"bad"}""", OpenCounted::class.java)
+        }
+        problems.problemOf(bodyInput(taken, annotated = true))
+            .assertMalformedPath("{key}", "secret-extra-key", "bad", "OpenCounted")
+
+        // A name that is not shown has no bounds to break.
+        val oversized = assertThrows<DatabindException> {
+            HttpJson.mapper.readValue("""{"count":1,"${"k".repeat(600)}":"bad"}""", OpenCounted::class.java)
+        }
+        problems.problemOf(bodyInput(oversized, annotated = false)).assertMalformedPath("{key}", "kkk")
+
+        val known = assertThrows<DatabindException> {
+            HttpJson.mapper.readValue("""{"count":"bad"}""", OpenCounted::class.java)
+        }
+        problems.problemOf(bodyInput(known, annotated = true)).assertMalformedPath("count", "bad", "OpenCounted")
+    }
+
     @Test
     fun `root-level and multi-dimensional arrays format indices cleanly`() {
         val listType = object : TypeReference<List<Counted>>() {}
@@ -270,14 +300,103 @@ class MalformedBodyPathTest {
         problems.problemOf(bodyInput(onlyUnknown, annotated = true))
             .assertMalformedPath(FailureProblems.BODY)
 
-        val mixed = DatabindException.from(null as JsonParser?, "bad").apply {
-            prependPath(JacksonException.Reference(null, "count"))
-            prependPath(JacksonException.Reference(null, -1))
-            prependPath(JacksonException.Reference(null, 0))
-            prependPath(JacksonException.Reference(null, ""))
+        // A name is told only where the class that declares it is.
+        mapOf(Counted::class.java to "[0].count", null to "[0].{key}").forEach { (owner, path) ->
+            val mixed = DatabindException.from(null as JsonParser?, "bad").apply {
+                prependPath(JacksonException.Reference(owner, "count"))
+                prependPath(JacksonException.Reference(null, -1))
+                prependPath(JacksonException.Reference(null, 0))
+                prependPath(JacksonException.Reference(null, ""))
+            }
+            problems.problemOf(bodyInput(mixed, annotated = true)).assertMalformedPath(path)
         }
-        problems.problemOf(bodyInput(mixed, annotated = true))
-            .assertMalformedPath("[0].count")
+    }
+
+    class MixInBag(val orderCode: String = "") {
+        private val extra = mutableMapOf<String, Int>()
+
+        fun put(name: String, value: Int) {
+            extra[name] = value
+        }
+    }
+
+    abstract class MixInBagAnnotations {
+        @JsonAnySetter
+        abstract fun put(name: String, value: Int)
+    }
+
+    @Test
+    fun `application routes using a host naming strategy or mix-in keep declared names and redact data keys`() {
+        val snakeMapper = HttpJson.mapper.rebuild()
+            .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+            .addMixIn(MixInBag::class.java, MixInBagAnnotations::class.java)
+            .build()
+
+        val snakeOrder = assertThrows<DatabindException> {
+            snakeMapper.readerFor(OrderRequest::class.java).readValue<OrderRequest>(
+                """{"order_items":[{"delivery_time":{"delivery_cycle":{"start":1}}}]}""",
+            )
+        }
+        problems.problemOf(bodyInput(snakeOrder, annotated = true))
+            .assertMalformedPath("order_items[0].delivery_time.delivery_cycle.end", "OrderRequest")
+
+        val snakeMap = assertThrows<DatabindException> {
+            snakeMapper.readerFor(KeyedCounts::class.java)
+                .readValue<KeyedCounts>("""{"counts":{"secret-customer-key":"bad"}}""")
+        }
+        problems.problemOf(bodyInput(snakeMap, annotated = true))
+            .assertMalformedPath("counts.{key}", "secret-customer-key", "bad")
+
+        val mixInAny = assertThrows<DatabindException> {
+            snakeMapper.readerFor(MixInBag::class.java)
+                .readValue<MixInBag>("""{"order_code":"ok","secret-extra-key":"bad"}""")
+        }
+        problems.problemOf(bodyInput(mixInAny, annotated = true))
+            .assertMalformedPath("{key}", "secret-extra-key", "bad")
+    }
+
+    /** Its properties are read into the private fields beside their getters. */
+    class Parcel {
+        val orderCode: Int = 0
+        val deliveryTime: DeliveryTime? = null
+        var trackingNumber: Int = 0
+            private set
+    }
+
+    /** As [Parcel], and it takes any name it has no property of. */
+    class OpenParcel {
+        val orderCode: Int = 0
+        var trackingNumber: Int = 0
+            private set
+        private val more = mutableMapOf<String, Int>()
+
+        @JsonAnySetter
+        fun put(name: String, value: Int) = more.set(name, value)
+    }
+
+    @Test
+    fun `a property read into a field beside its getter keeps the name that a host naming strategy gives it`() {
+        val snakeMapper = HttpJson.mapper.rebuild()
+            .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+            .build()
+
+        mapOf(
+            """{"order_code":"bad"}""" to "order_code",
+            """{"tracking_number":"bad"}""" to "tracking_number",
+            """{"delivery_time":{"delivery_cycle":{"start":1}}}""" to "delivery_time.delivery_cycle.end",
+        ).forEach { (json, path) ->
+            val failure = assertThrows<DatabindException>(json) {
+                snakeMapper.readerFor(Parcel::class.java).readValue<Parcel>(json)
+            }
+            problems.problemOf(bodyInput(failure, annotated = true)).assertMalformedPath(path, "bad", "Parcel")
+        }
+
+        val taken = assertThrows<DatabindException> {
+            snakeMapper.readerFor(OpenParcel::class.java)
+                .readValue<OpenParcel>("""{"order_code":1,"tracking_number":2,"secret-extra-key":"bad"}""")
+        }
+        problems.problemOf(bodyInput(taken, annotated = true))
+            .assertMalformedPath("{key}", "secret-extra-key", "bad", "OpenParcel")
     }
 
     private companion object {

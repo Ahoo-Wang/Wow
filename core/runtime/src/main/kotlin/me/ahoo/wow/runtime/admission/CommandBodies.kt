@@ -113,7 +113,7 @@ internal class CommandBodies(mapper: JsonMapper, private val unknownNullIsAbsent
         // Text that reads as JSON fails to read strictly only on a property it gives twice, at any depth, which a
         // reader may report through the property holding it: the duplicate is asked for first.
         val read = json?.let {
-            if (body is CommandBody.Bytes && failure.readsStrictly()) failures.duplicateIn(body.bytes) else null
+            if (body is CommandBody.Bytes && failure.readsStrictly()) failures.duplicateIn(body.bytes, type) else null
         } ?: json?.let { failures.of(it, type, failure) }
         return read?.let { Violation.of(it.path, it.reason.code, it.message) }
     }

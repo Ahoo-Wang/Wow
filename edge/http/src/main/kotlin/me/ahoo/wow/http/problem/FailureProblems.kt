@@ -20,6 +20,7 @@ import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.RepeatedWarnings
@@ -39,7 +40,6 @@ import org.springframework.web.server.ServerWebInputException
 import org.springframework.web.server.UnsupportedMediaTypeStatusException
 import reactor.netty.channel.AbortedException
 import tools.jackson.databind.DatabindException
-import tools.jackson.databind.JsonNode
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
@@ -329,9 +329,6 @@ class FailureProblems(
         /** The longest formatted member path [pathOf] emits before falling back to [BODY]. */
         private const val MAX_PATH_LENGTH = 512
 
-        /** Placeholder segment for a [Map] or [JsonNode] entry whose key is user data, never echoed back. */
-        private const val MAP_KEY = "{key}"
-
         /**
          * What [failure] could not read: the parameter (a query parameter, a header, a path variable) by its name, or
          * the body a codec could not read — the Jackson member path ([databindPathOf], #8049) when a
@@ -352,38 +349,29 @@ class FailureProblems(
         /**
          * The member path of the first Jackson [DatabindException] in [failure]'s cause chain that carries usable
          * segments, formatted in `wow.request.invalid`'s notation (`orderItems[0].deliveryTime.deliveryCycle.end`,
-         * `[0].count`, with `{key}` for map entries); null when none does or any segment breaks the safety bounds.
+         * `[0].count`, with `{key}` for a name that no type declares); null when none does or any segment
+         * breaks the safety bounds.
          */
         private fun databindPathOf(failure: Throwable): String? =
             causesOf(failure).filterIsInstance<DatabindException>().firstNotNullOfOrNull(::pathOf)
 
+        /** The steps to what [failure] could not read, as every body's refusal names them, within the safety bounds. */
         private fun pathOf(failure: DatabindException): String? {
             val formatted = buildString {
-                failure.path.forEach { reference ->
-                    val name = reference.propertyName
+                HttpJson.failures.stepsOf(failure).forEach { step ->
+                    val name = step.name
                     when {
-                        name != null && isDataContainer(reference.from()) -> {
-                            if (isNotEmpty()) append('.')
-                            append(MAP_KEY)
-                        }
                         !name.isNullOrBlank() -> {
                             if (name.length > MAX_SEGMENT_LENGTH || name.any(Char::isISOControl)) return null
                             if (isNotEmpty()) append('.')
                             append(name)
                         }
-                        reference.index >= 0 -> append('[').append(reference.index).append(']')
+                        step.index >= 0 -> append('[').append(step.index).append(']')
                     }
                     if (length > MAX_PATH_LENGTH) return null
                 }
             }
             return formatted.takeIf { it.isNotEmpty() }
-        }
-
-        /** Whether [from], the container a reference points into, holds user-keyed data ([Map] or [JsonNode]). */
-        private fun isDataContainer(from: Any?): Boolean = when (from) {
-            is Map<*, *>, is JsonNode -> true
-            is Class<*> -> Map::class.java.isAssignableFrom(from) || JsonNode::class.java.isAssignableFrom(from)
-            else -> false
         }
     }
 }

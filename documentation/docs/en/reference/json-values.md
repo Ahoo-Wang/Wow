@@ -24,7 +24,7 @@ Wow's JSON (`WowJson`) writes and reads the states, commands and events of a ser
 
 The written form is what Wow promises, and what a client that is not Wow writes. The last column says what Wow's JSON reads besides it and what it refuses, and a test holds each:
 
-- A value of another JSON kind than its class's is refused, and so is an empty string for a `java.time` value, a `URL`, a `Currency` or a `Character`, which Jackson would read as `null`. A command whose body holds one is refused as `wow.command.malformed`, with one violation: the property's path in the body (`items[0].quantity`) and its code, `wrong-kind`, `out-of-range`, `invalid-format` or `not-in-enumeration`, with a message that names the kinds expected and given.
+- A value of another JSON kind than its class's is refused, and so is an empty string for a `java.time` value, a `URL`, a `Currency` or a `Character`, which Jackson would read as `null`. A command whose body holds one is refused as `wow.command.malformed`, with one violation: the property's path in the body (`items[0].quantity`, with `{key}` for a name that its types do not declare: `tags.{key}`) and its code, `wrong-kind`, `out-of-range`, `invalid-format` or `not-in-enumeration`, with a message that names the kinds expected and given.
 - Wow 1.x to 6.x ran on Jackson 2, which wrote dates, times and durations as numbers and arrays. Each of those forms reads, as its row says, so a store carried from those releases reads; any other number or array for those classes is refused.
 - A `kotlin.time.Duration` refuses a number: it is ISO-8601 text.
 - A `Month` reads its name or its one-based number, and refuses `0`.

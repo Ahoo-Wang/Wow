@@ -17,6 +17,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -159,7 +160,118 @@ class CommandBodiesTest {
         violations("""{"lines":[],"note":"a","note":"b"}""").assert().containsExactly(duplicate("note"))
         violations("""{"lines":[{"sku":"a"},{"sku":"b","quantity":1,"sku":"c"}]}""").assert()
             .containsExactly(duplicate("lines[1].sku"))
-        violations("""{"lines":[],"meta":{"k":"1","k":"2"}}""").assert().containsExactly(duplicate("meta.k"))
+        violations("""{"lines":[],"meta":{"k":"1","k":"2"}}""").assert().containsExactly(duplicate("meta.{key}"))
+    }
+
+    data class Tagged(val meta: Map<String, Line>, val names: List<String> = emptyList())
+
+    /** The readers of a port's body and of one a node of the service sends. */
+    private val readers = listOf(bodies, CommandBodies(WowJson.mapper, unknownNullIsAbsent = true))
+
+    /** What each of [readers] refuses [json] with, none naming [SECRET]. */
+    private fun refusals(type: Class<*>, json: String): List<List<Violation>> = readers.map { reader ->
+        val refused = reader.decode(CommandBody.Bytes(json.toByteArray()), type) as Undecodable
+        refused.violations.also { it.toString().assert().doesNotContain(SECRET) }
+    }
+
+    @Test
+    fun `a map's key should never be named in a violation, what its value has should`() {
+        refusals(Tagged::class.java, """{"meta":{"$SECRET":{"sku":"a","sku":"b"}}}""").forEach {
+            it.assert().containsExactly(duplicate("meta.{key}.sku"))
+        }
+        refusals(Tagged::class.java, """{"meta":{"$SECRET":{"sku":"a"},"$SECRET":{"sku":"b"}}}""").forEach {
+            it.assert().containsExactly(duplicate("meta.{key}"))
+        }
+        refusals(Tagged::class.java, """{"meta":{"$SECRET":{"sku":"a","quantity":"x"}}}""").forEach {
+            it.assert().containsExactly(
+                Violation.of("meta.{key}.quantity", "wrong-kind", "Expected an integer, given a string."),
+            )
+        }
+        refusals(Tagged::class.java, """{"meta":{"$SECRET":{"sku":"a","qty":2}}}""").forEach {
+            it.assert().containsExactly(
+                Violation.of("meta.{key}.qty", "unknown-property", "Not a property of its type."),
+            )
+        }
+        refusals(PlaceOrder::class.java, """{"lines":[],"meta":{"$SECRET":"1","$SECRET":"2"}}""").forEach {
+            it.assert().containsExactly(duplicate("meta.{key}"))
+        }
+        refusals(PlaceOrder::class.java, """{"lines":[],"meta":{"$SECRET":5}}""").forEach {
+            it.assert().containsExactly(
+                Violation.of("meta.{key}", "wrong-kind", "Expected a string, given an integer."),
+            )
+        }
+    }
+
+    /** A command that takes any name it has no property of, as a [Line]. */
+    class Restock(val note: String = "") {
+        private val lines = mutableMapOf<String, Line>()
+
+        @JsonAnySetter
+        fun put(name: String, line: Line) = lines.set(name, line)
+    }
+
+    /** What the decoding of a body that does not read logs at debug, while [block] runs. */
+    private fun debugLogOf(block: () -> Unit): String {
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.runtime.admission") as Logger
+        val previousLevel = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+        }
+        appender.list.forEach { it.throwableProxy.assert().isNull() }
+        return appender.list.joinToString("\n") { it.formattedMessage }
+    }
+
+    @Test
+    fun `a name a command's JsonAnySetter takes should be named in no violation and no log, its property in both`() {
+        fun wrongKind(path: String) = Violation.of(path, "wrong-kind", "Expected an integer, given a string.")
+        val misread = debugLogOf {
+            refusals(Restock::class.java, """{"$SECRET":{"sku":"a","quantity":"x"}}""").forEach {
+                it.assert().containsExactly(wrongKind("{key}.quantity"))
+            }
+        }
+        misread.assert().contains("cannot read '{key}.quantity' as int").doesNotContain(SECRET)
+        val unknown = debugLogOf {
+            refusals(Restock::class.java, """{"$SECRET":{"sku":"a","qty":1}}""").forEach {
+                it.assert().containsExactly(
+                    Violation.of("{key}.qty", "unknown-property", "Not a property of its type."),
+                )
+            }
+        }
+        unknown.assert().contains("unknown property '{key}.qty'").doesNotContain(SECRET)
+        val twice = debugLogOf {
+            refusals(Restock::class.java, """{"$SECRET":{"sku":"a"},"$SECRET":{"sku":"b"}}""").forEach {
+                it.assert().containsExactly(duplicate("{key}"))
+            }
+        }
+        twice.assert().contains("The body is not a ${Restock::class.java.name}").doesNotContain(SECRET)
+        val own = debugLogOf {
+            refusals(Restock::class.java, """{"note":["a"]}""").forEach { it.single().path.assert().isEqualTo("note") }
+        }
+        own.assert().contains("cannot read 'note' as")
+    }
+
+    /** Which holds on every Jackson minor Wow runs on. */
+    @Test
+    fun `a null among a list's elements or a map's values that are not nullable should be refused at its place`() {
+        fun required(path: String) = Violation.of(path, "wrong-kind", "A value is required, given null.")
+        refusals(PlaceOrder::class.java, """{"lines":[null]}""").forEach {
+            it.assert().containsExactly(required("lines[0]"))
+        }
+        refusals(Tagged::class.java, """{"meta":{},"names":["a",null]}""").forEach {
+            it.assert().containsExactly(required("names[1]"))
+        }
+        refusals(PlaceOrder::class.java, """{"lines":[],"meta":{"$SECRET":null}}""").forEach {
+            it.assert().containsExactly(required("meta.{key}"))
+        }
+        refusals(Tagged::class.java, """{"meta":{"$SECRET":null}}""").forEach {
+            it.assert().containsExactly(required("meta.{key}"))
+        }
     }
 
     @Test
@@ -240,21 +352,11 @@ class CommandBodiesTest {
     @Test
     fun `a decode failure logs path and expected type, never the body's values (#8115)`() {
         val secret = "12a4-secret-pin"
-        val logger = LoggerFactory.getLogger("me.ahoo.wow.runtime.admission") as Logger
-        val previousLevel = logger.level
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.level = Level.DEBUG
-        logger.addAppender(appender)
-        try {
+        val logged = debugLogOf {
             bodies.decode(CommandBody.Bytes("""{"pin":"$secret"}""".toByteArray()), ChangePin::class.java)
                 .assert().isInstanceOf(Undecodable::class.java)
-        } finally {
-            logger.detachAppender(appender)
-            logger.level = previousLevel
         }
-        val logged = appender.list.single { it.formattedMessage.contains("The body is not a") }
-        logged.formattedMessage.assert().contains("pin", "int").doesNotContain(secret)
-        logged.throwableProxy.assert().isNull()
+        logged.assert().containsOnlyOnce("The body is not a").contains("pin", "int").doesNotContain(secret)
 
         val problem = bodies.bodyProblem(CommandBody.Value(Unwritable()))
         problem.assert().isNotNull()
@@ -362,5 +464,10 @@ class CommandBodiesTest {
         assertThrows<NumberFormatException> {
             bodies.decode(CommandBody.Bytes(buggy.toByteArray()), PolyBody::class.java)
         }
+    }
+
+    private companion object {
+        /** A key of a command's data, which no violation may hold. */
+        const val SECRET = "secret-key-9f8e"
     }
 }

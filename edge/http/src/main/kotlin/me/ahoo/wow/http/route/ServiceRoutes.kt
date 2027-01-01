@@ -55,6 +55,7 @@ import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.call.RouteCommandNames
 import me.ahoo.wow.spi.id.GlobalIdGenerator
+import me.ahoo.wow.spi.json.JsonReadFailures
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -361,7 +362,7 @@ internal class ServiceRouteHandling(
             val value: T = try {
                 FAILURES.readRequest(STRICT.forType(javaType), bytes)
             } catch (failure: tools.jackson.core.JacksonException) {
-                val why = FAILURES.duplicateIn(bytes)
+                val why = FAILURES.duplicateIn(bytes, javaType)
                     ?: treeOf(bytes)?.let { FAILURES.of(it, javaType.rawClass, failure) }
                 val where = why?.let { ": ${it.path.ifEmpty { "the body" }}: ${it.message}" }.orEmpty()
                 val detail = "The body does not read as the route's request$where"
@@ -375,8 +376,9 @@ internal class ServiceRouteHandling(
 
         /**
          * Where [value] holds a null its Kotlin [type] allows none at, as a message names it: the value itself, or an
-         * element of a collection or an array, or a map's value, at any depth. The Java type the body is read as has
-         * no nullability, so Jackson reads such a null as it is; a null property of a class it reads refuses itself.
+         * element of a collection or an array, or a map's value, at any depth, its key never named. The Java type the
+         * body is read as has no nullability, so Jackson reads such a null as it is; a null property of a class it
+         * reads refuses itself.
          */
         private fun nullIn(value: Any?, type: KType, where: String): String? {
             if (value == null) return where.takeUnless { type.isMarkedNullable }
@@ -384,8 +386,8 @@ internal class ServiceRouteHandling(
             return when (value) {
                 is Collection<*> -> elementIn(value.asIterable(), element, where)
                 is Array<*> -> elementIn(value.asIterable(), element, where)
-                is Map<*, *> -> value.entries.firstNotNullOfOrNull { (key, item) ->
-                    nullIn(item, element, "$where's $key")
+                is Map<*, *> -> value.entries.firstNotNullOfOrNull { (_, item) ->
+                    nullIn(item, element, "$where's ${JsonReadFailures.MAP_KEY}")
                 }
                 else -> null
             }
