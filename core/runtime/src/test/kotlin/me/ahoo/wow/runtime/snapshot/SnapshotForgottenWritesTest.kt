@@ -153,9 +153,9 @@ class SnapshotForgottenWritesTest : SnapshotSubscriptionFixtures() {
         calls.calls.assert().containsExactly("save 1", "load")
         written.subscription.handle(second)
         calls.calls.clear()
-        // One the store holds a later version than: read there, and offered all the same.
+        // One the store holds a later version than: read there, offered all the same, and read again once refused.
         written.subscription.handle(first.copy(retried = true))
-        calls.calls.assert().containsExactly("load", "save 1")
+        calls.calls.assert().containsExactly("load", "save 1", "load")
         calls.load(ref("a"))!!.version.assert().isEqualTo(2)
     }
 

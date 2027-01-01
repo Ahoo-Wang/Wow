@@ -531,6 +531,11 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
             override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by backing4.rebuilds {
                 override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
                     removed.set(true)
+                    backing4.rebuilds.replace(
+                        snapshot.ref.type,
+                        null,
+                        SnapshotTable.of(revision = 1, fill = SnapshotFill.SUBSCRIPTION, removed = true),
+                    )
                     return false
                 }
             }
