@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.copyWith
@@ -61,7 +62,8 @@ class DecodeCheckTest {
             plan,
             models,
             ImportOptions(pageSize = 1, streamBatch = 2, readParallelism = 1),
-            { reported += it }
+            { reported += it },
+            codec = EventCodec(),
         )
 
     /** The event `CartItemRemoved` of a class that gives `note` up. */
@@ -391,7 +393,14 @@ class DecodeCheckTest {
             NineXExample.streams() + (1..9).flatMap { NineXExample.cartRemoving("cart-$it", "[null]") },
         )
         val options = ImportOptions(pageSize = 2, readParallelism = 4)
-        val report = DecodeCheck(source, NineXExample.plan, models, options, { reported += it }).check(cart)
+        val report = DecodeCheck(
+            source,
+            NineXExample.plan,
+            models,
+            options,
+            { reported += it },
+            codec = EventCodec()
+        ).check(cart)
         report.streams.assert().isEqualTo(40)
         report.failed.values.assert().containsExactly(9L)
         reported.map { it.stream }.distinct().assert().hasSize(9)
@@ -420,7 +429,14 @@ class DecodeCheckTest {
         }
         val options = ImportOptions(pageSize = 1, readParallelism = 2)
         var pages = 0
-        val stopping = DecodeCheck(source, NineXExample.plan, null, options, running = { ++pages < 2 })
+        val stopping = DecodeCheck(
+            source,
+            NineXExample.plan,
+            null,
+            options,
+            running = { ++pages < 2 },
+            codec = EventCodec()
+        )
         assertThrows<RunStopped> { stopping.check(cart) }.message.assert()
             .startsWith("example-service.cart's 9.x streams checked up to ")
         walked.distinct().assert().hasSize(2)

@@ -15,6 +15,7 @@ package me.ahoo.wow.migrate
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.postgres.AsynchronousCommitException
 import java.io.PrintStream
@@ -432,11 +433,8 @@ internal class MigrateData(
                 !checks.conversion(repository.load()) -> FAILED
                 else -> passes.importAll(plan, config, connections, options, repository, keys)
             }
-            if (done != OK || loaded == null) {
-                done
-            } else {
-                snapshot(plan, config, connections, repository, RESTART in options, loaded)
-            }
+            if (done != OK || loaded == null) return@holding done
+            snapshot(plan, config, connections, repository, RESTART in options, loaded)
         }
     }
 
@@ -448,7 +446,6 @@ internal class MigrateData(
         restart: Boolean,
         loaded: MigrationModels? = null,
     ): Int {
-        val fingerprint = blocking { ComparisonFingerprint.forSnapshots(config) }
         val writer = SnapshotWriter(
             source = connections.source,
             plan = plan,
@@ -458,9 +455,10 @@ internal class MigrateData(
             checkpoints = checkpoints,
             options = config.options(restart = restart),
             progress = { out.println(it.render()) },
+            codec = EventCodec(),
             report = out::println,
             running = running,
-            fingerprint = fingerprint,
+            fingerprint = blocking { ComparisonFingerprint.forSnapshots(config) },
             checkpointStore = connections::checkpointStore,
         )
         val written = plan.aggregates.keys.map { writer.writeAll(it) }

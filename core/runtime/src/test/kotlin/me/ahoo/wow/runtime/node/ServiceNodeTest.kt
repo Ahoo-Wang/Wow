@@ -22,6 +22,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.StateCacheOptions
 import me.ahoo.wow.runtime.StateCacheSizing
@@ -78,6 +79,7 @@ class ServiceNodeTest : ServiceNodeFixtures() {
             InMemoryBackends(),
             channel,
             configured = options,
+            codec = EventCodec(),
             replayGate = ReplayGate.OPEN,
             deadlines = WaitDeadlines.SHARDED,
         )

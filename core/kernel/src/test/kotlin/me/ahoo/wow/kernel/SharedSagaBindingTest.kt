@@ -109,7 +109,8 @@ class SharedSagaBindingTest {
             shared.members.first().toString().assert().contains("OrderSaga.onCreated")
 
             val commit = eventOf(Created("sku-1"), Cancelled("sku-1"))
-            val derived = shared.invokeShared("shop", commit, IdGenerators.DEFAULT, CommandTypes.SIMPLE_NAMES)
+            val derived =
+                shared.invokeShared("shop", commit, IdGenerators.DEFAULT, CommandTypes.SIMPLE_NAMES, EventCodec())
             val execA = ExecutionId("shop", "OrderSaga.onCreated", orderRef, 3)
             val execB = ExecutionId("shop", "OrderSaga.onCancelled", orderRef, 3)
             trace.assert().containsExactly(
@@ -193,6 +194,7 @@ class SharedSagaBindingTest {
                     event = eventOf(Created("sku-1")),
                     ids = IdGenerators.DEFAULT,
                     commandTypes = CommandTypes.SIMPLE_NAMES,
+                    codec = EventCodec(),
                     calls = { rejectedCallHandler() },
                 )
             }
@@ -208,6 +210,7 @@ class SharedSagaBindingTest {
                     eventOf(Cancelled("sku-1")),
                     IdGenerators.DEFAULT,
                     CommandTypes.SIMPLE_NAMES,
+                    EventCodec(),
                 )
             }
         }.subscription.assert().isEqualTo("OrderSaga.onCancelled")
@@ -242,7 +245,13 @@ class SharedSagaBindingTest {
         }
         assertThrownBy<IllegalArgumentException> {
             runBlocking {
-                nonShared.invokeShared("shop", eventOf(Created("a")), IdGenerators.DEFAULT, CommandTypes.SIMPLE_NAMES)
+                nonShared.invokeShared(
+                    "shop",
+                    eventOf(Created("a")),
+                    IdGenerators.DEFAULT,
+                    CommandTypes.SIMPLE_NAMES,
+                    EventCodec(),
+                )
             }
         }
         val shared = ProcessorBinding.sharedSaga(

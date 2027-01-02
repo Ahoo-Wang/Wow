@@ -69,6 +69,7 @@ class SagaDrawnIdsTest {
         event,
         IdGenerators.DEFAULT,
         CommandTypes.SIMPLE_NAMES,
+        EventCodec(),
         calls = CommandCalls {
             called += it.id
             error("not reached")
@@ -81,6 +82,7 @@ class SagaDrawnIdsTest {
         Causation("root", "c-9"),
         Operator("alice", "acme"),
         Scope("alice"),
+        codec = EventCodec(),
     )
 
     @Test
@@ -188,6 +190,7 @@ class SagaDrawnIdsTest {
                 event,
                 IdGenerators.DEFAULT,
                 CommandTypes.SIMPLE_NAMES,
+                EventCodec(),
                 calls = CommandCalls { command ->
                     calledCommands += command
                     CommandResult.succeeded(

@@ -15,7 +15,9 @@ package me.ahoo.wow.kernel
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.ObjectReader
@@ -38,7 +40,12 @@ import tools.jackson.databind.module.SimpleModule
 internal class SettledCommands(private val readerOf: (Class<*>) -> ObjectReader) {
     fun of(command: Command<*>): Command<*> {
         val body = command.body
-        if (!heldScales.isIn(body)) {
+        val hasNegativeScale = try {
+            heldScales.isIn(body)
+        } catch (_: Misuse.State) {
+            return command
+        }
+        if (!hasNegativeScale) {
             return command
         }
         val read = try {
@@ -46,6 +53,8 @@ internal class SettledCommands(private val readerOf: (Class<*>) -> ObjectReader)
         } catch (_: JacksonException) {
             null
         } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: Misuse.State) {
             null
         }
         if (read == null || !SameValues().areSame(body, read)) {
@@ -58,17 +67,16 @@ internal class SettledCommands(private val readerOf: (Class<*>) -> ObjectReader)
     private companion object {
         /** Finds a decimal wherever a forward writes one: write-only properties included, unmarked private fields untouched. */
         val heldScales = NegativeScales(
-            WowJson.builder()
-                .addModule(WriteOnlyToo)
-                .build(),
+            StateJson.guardDomainWriting(
+                WowJson.builder()
+                    .addModule(WriteOnlyToo)
+                    .build(),
+            ),
         )
     }
 
-    /**
-     * Has a write-only property written as any other, matching [CommandBodyJson]'s visibility. A scheduled command is
-     * asked with it too, for the filters of its write-only properties.
-     */
-    internal object WriteOnlyToo : SimpleModule("wow-settled-commands") {
+    /** Has a write-only property written as any other, matching [CommandBodyJson]'s visibility. */
+    private object WriteOnlyToo : SimpleModule("wow-settled-commands") {
         override fun setupModule(context: SetupContext) {
             super.setupModule(context)
             context.insertAnnotationIntrospector(WriteOnlyAsRead)

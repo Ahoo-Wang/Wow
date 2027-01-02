@@ -78,7 +78,8 @@ class TypedEventsTest {
     @Test
     fun `each event of the type should be handed over in order, keyed per call`(): Unit = runBlocking {
         val keys = mutableListOf<String>()
-        val context = contextOf(FunctionKind.REACT, stream.ref.type.context, "Auditor.onPlaced", stream)
+        val context =
+            contextOf(FunctionKind.REACT, stream.ref.type.context, "Auditor.onPlaced", stream, codec = EventCodec())
         val items = eachEvent(stream, Placed::class.java, context) { typed, invocation ->
             keys += invocation.invocationKey
             invocation.executionId.assert().isEqualTo(context.executionId)
@@ -94,7 +95,13 @@ class TypedEventsTest {
         (invocationOf(context, 1) is SubscriptionContext).assert().isTrue()
         (
             invocationOf(
-                contextOf(FunctionKind.PROJECT, stream.ref.type.context, "Board.onPlaced", stream),
+                contextOf(
+                    FunctionKind.PROJECT,
+                    stream.ref.type.context,
+                    "Board.onPlaced",
+                    stream,
+                    codec = EventCodec()
+                ),
                 1
             ) is SubscriptionContext
             ).assert()
@@ -144,6 +151,7 @@ class TypedEventsTest {
                 called += it
                 succeeded
             },
+            codec = EventCodec(),
         ) as SagaContext
 
         assertThrownBy<IllegalStateException> { runBlocking { binding.invoke(stream, context()) } }
@@ -182,7 +190,7 @@ class TypedEventsTest {
                 eachEvent(event, Placed::class.java, context) { typed, _ -> call(typed.event) }.flatten()
             }
             fun context(binding: ProcessorBinding<*>) =
-                contextOf(FunctionKind.SAGA, stream.ref.type.context, binding.name, stream)
+                contextOf(FunctionKind.SAGA, stream.ref.type.context, binding.name, stream, codec = EventCodec())
             suspend fun derive(binding: ProcessorBinding<*>) = binding.invoke(stream, context(binding))
             // One request object the calls for both Placed return: one request per call, each told apart by its event.
             val notice = CommandRequest.to(inventory.ref("t", "desk"), "notice")
@@ -244,6 +252,7 @@ class TypedEventsTest {
                         called += it
                         succeeded
                     },
+                    codec = EventCodec(),
                 ),
             ).map { it.id }
             // One key in two calls: two requests, returned and called, the same on a redelivery; derivedId names each

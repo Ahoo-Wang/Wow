@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.migrate.MigrateData.Companion.FAILED
 import me.ahoo.wow.migrate.MigrateData.Companion.OK
 import java.io.PrintStream
@@ -244,6 +245,7 @@ internal class CheckCommand(
             models = models,
             options = config.options(),
             report = { out.println(it.render()) },
+            codec = EventCodec(),
             running = running,
         )
         return aggregates.map { checking.check(it).also { report -> out.println(report.render()) } }

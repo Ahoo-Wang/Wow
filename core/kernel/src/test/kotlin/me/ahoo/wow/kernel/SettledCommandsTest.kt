@@ -91,6 +91,13 @@ class SettledCommandsTest {
 
     class Untyped(val price: BigDecimal, val value: Any?)
 
+    class NormalizedPrice(val price: BigDecimal) {
+        @get:JsonIgnore
+        val normalized: BigDecimal = price.stripTrailingZeros()
+    }
+
+    class ReserveWithIterable(val price: BigDecimal, val tags: Iterable<String>)
+
     class Limited(@param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) private val limit: BigDecimal) {
         fun told(): String = "limit $limit"
     }
@@ -206,9 +213,15 @@ class SettledCommandsTest {
         for (value in listOf(time, Line(BigDecimal.ONE), setOf(1), 5L, 1.5, 'c', listOf(time), mapOf(1 to "a"))) {
             decidedAsBuilt(Untyped(E3, value))
         }
-        for (kept in listOf(null, 5, "text", true, listOf(1, "a"), mapOf("a" to listOf(E3)))) {
+        for (kept in listOf(null, 5, BigDecimal.ONE, "text", true, listOf(1, "a"), mapOf("a" to listOf(E3)))) {
             settled(Untyped(E3, kept)).price.assert().isEqualTo(THOUSAND)
         }
+        settled(NormalizedPrice(E3)).price.assert().isEqualTo(THOUSAND)
+
+        // Settling a negative-scale command beside a one-shot Iterable must not drain its iterator.
+        val once = listOf("a", "b").iterator()
+        decidedAsBuilt(ReserveWithIterable(E3, Iterable { once }))
+        once.asSequence().toList().assert().containsExactly("a", "b")
     }
 
     @Test

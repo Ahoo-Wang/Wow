@@ -222,7 +222,7 @@ internal class DecodeCheck(
     private val models: MigrationModels?,
     private val options: ImportOptions = ImportOptions(),
     private val report: (DecodeFailure) -> Unit = {},
-    private val codec: EventCodec = EventCodec(),
+    private val codec: EventCodec,
     private val running: () -> Boolean = { true },
 ) {
     private val converter = StreamConverter(plan)

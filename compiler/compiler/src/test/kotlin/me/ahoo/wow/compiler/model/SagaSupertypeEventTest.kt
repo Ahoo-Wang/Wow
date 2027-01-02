@@ -22,6 +22,7 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.compiler.model.source.ModelProviderSource
 import me.ahoo.wow.kernel.Dependencies
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.kernel.contextOf
 import me.ahoo.wow.manifest.ManifestTree
@@ -146,7 +147,8 @@ class SagaSupertypeEventTest {
                 events = listOf(event("OrderPlaced", "mug"), event("OrderNoted", "n"), event("OrderCancelled", "late")),
                 state = loader.loadClass("sample.Order").getConstructor().newInstance(),
             )
-            val derived = handler.invoke(stream, contextOf(FunctionKind.SAGA, "shop", handler.name, stream))
+            val derived =
+                handler.invoke(stream, contextOf(FunctionKind.SAGA, "shop", handler.name, stream, codec = EventCodec()))
             // One call per event that is an OrderEvent, in order: the reservation, then the release, to the one stock.
             derived.map { it.body.toString() }.assert().containsExactly("Reserve(order=o-1)", "Release(order=o-1)")
             derived.map { it.ref.id }.distinct().assert().containsExactly("mug")

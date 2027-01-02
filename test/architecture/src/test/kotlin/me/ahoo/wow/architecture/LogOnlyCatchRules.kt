@@ -190,8 +190,6 @@ object LogOnlyCatchRules {
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "Kernel.execute loads for the command alone and answers its caller"),
         ("$KERNEL_MAIN/KernelBatch.kt" to "isBatchAdmissible") to
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "Kernel.execute admits the command alone and answers its caller"),
-        ("$KERNEL_MAIN/NegativeScales.kt" to "isIn") to
-            AllowedSite(1, RecordedIn.REPLY, "scale pre-check; actual JSON write reports failure to caller"),
         ("$KERNEL_MAIN/schedule/UnreadableScheduleRuleException.kt" to "fails") to
             AllowedSite(1, RecordedIn.LEDGER, "of() names the part in the exception that parks the entry or the timer"),
 

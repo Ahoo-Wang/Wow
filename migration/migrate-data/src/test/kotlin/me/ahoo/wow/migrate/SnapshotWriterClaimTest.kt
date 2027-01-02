@@ -104,6 +104,7 @@ class SnapshotWriterClaimTest {
         report = report,
         fingerprint = fingerprint,
         checkpointStore = checkpointStore,
+        codec = EventCodec(),
     )
 
     private suspend fun maintenance(

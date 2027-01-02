@@ -27,6 +27,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -95,8 +96,9 @@ class BatchedParkedWaitTest {
     private val registry = WaitRegistry()
     private val origin = Origin("shop", "node-1")
     private val signals = LocalSignalSender(origin.node, registry)
-    private val kernel = Kernel(log)
-    private val snapshots = SnapshotSubscription("shop", listOf(order), store, kernel, watched)
+    private val codec = EventCodec()
+    private val kernel = Kernel(log, codec)
+    private val snapshots = SnapshotSubscription("shop", listOf(order), store, kernel, watched, codec)
     private val runtime = SubscriptionRuntime(
         testGroup("shop"),
         watched,

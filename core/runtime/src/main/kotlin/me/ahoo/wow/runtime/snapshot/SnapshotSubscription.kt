@@ -110,7 +110,7 @@ class SnapshotSubscription(
     private val store: SnapshotStore,
     private val kernel: Kernel,
     private val log: EventLog,
-    private val codec: EventCodec = EventCodec(),
+    private val codec: EventCodec,
     views: SharedStates? = null,
     capacity: Int = SharedStateOptions.DEFAULT_CAPACITY,
     /** The subscription's name, and its reader's: `wow.snapshot` unless it writes another target than the default. */

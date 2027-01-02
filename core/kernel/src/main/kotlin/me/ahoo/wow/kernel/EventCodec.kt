@@ -28,14 +28,11 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import tools.jackson.core.JacksonException
-import tools.jackson.core.util.ByteArrayBuilder
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.ObjectWriter
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
-import java.io.OutputStream
-import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -51,15 +48,13 @@ import java.util.concurrent.ConcurrentHashMap
 class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     private val stateFingerprints = ConcurrentHashMap<Class<*>, String>()
     private val sensitivityFingerprints = ConcurrentHashMap<Class<*>, String>()
-    private val factory = mapper.tokenStreamFactory()
+    private val writerMapper: JsonMapper = StateJson.guardDomainWriting(mapper)
     private val writers = ConcurrentHashMap<Class<*>, ObjectWriter>()
     private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
     private val treeReader: ObjectReader = mapper.reader()
     private val leftOutFields = LeftOutFields(mapper)
-    private val negativeScales = NegativeScales(mapper)
-    private val customInclusions = CustomInclusions(mapper)
+    private val negativeScales = NegativeScales(writerMapper)
     private val settledCommands = SettledCommands(::readerFor)
-    private val verifiedBodies = ThreadLocal<IdentityHashMap<Any, String>>()
 
     /** The sizes of the states this codec writes and reads, which a state cache weighs them by. */
     val sizes: StateSizes = StateSizes()
@@ -67,21 +62,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     /** [event] as a record of [model]. */
     fun encode(model: AggregateModel<*>, event: Any): EventRecord {
         val type = model.eventType(event.javaClass)
-        val body = consumeVerified(event) ?: writeJsonText(event)
-        return EventRecord(type.name, type.revision, body)
-    }
-
-    private fun consumeVerified(event: Any): String? {
-        val held = verifiedBodies.get() ?: return null
-        val body = held.remove(event)
-        if (held.isEmpty()) verifiedBodies.remove()
-        return body
-    }
-
-    private fun rememberVerified(event: Any, body: String?) {
-        if (body == null) return
-        val held = verifiedBodies.get() ?: IdentityHashMap<Any, String>().also(verifiedBodies::set)
-        held[event] = body
+        return EventRecord(type.name, type.revision, writeJsonText(event))
     }
 
     /**
@@ -94,65 +75,33 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     /**
      * [events], just decided, as their records give them back, for the state to evolve as every replay evolves it: an
      * event that holds a decimal of negative scale is read back from its JSON, which has the integer (#10418); every
-     * other is itself. One that does not read back fails here, before anything is appended, and so does one holding a
-     * value a filter of its class leaves out of the JSON and the read does not give back ([CustomInclusions]). One read
-     * back is asked again: a filter may go by the scale, and it is the integer that the log stores.
-     *
-     * @throws Misuse.State when a filter would lose a value.
+     * other is itself. One that does not read back fails here, before anything is appended.
      */
-    internal fun settledEvents(model: AggregateModel<*>, events: List<Any>): List<Any> {
-        verifiedBodies.remove()
-        return events.map { raw ->
-            val (checked, checkedBody) = customInclusions.verifiedTextOf(raw)
-            if (negativeScales.isIn(checked)) {
-                val type = model.eventType(checked.javaClass)
-                val body = checkedBody ?: writeJsonText(checked)
-                val decoded = decode(model, EventRecord(type.name, type.revision, body))
-                val (settled, settledBody) = customInclusions.verifiedTextOf(decoded)
-                rememberVerified(settled, settledBody)
-                settled
-            } else {
-                rememberVerified(checked, checkedBody)
-                checked
-            }
+    internal fun settledEvents(model: AggregateModel<*>, events: List<Any>): List<Any> =
+        if (events.none(negativeScales::isIn)) {
+            events
+        } else {
+            events.map { if (negativeScales.isIn(it)) decode(model, encode(model, it)) else it }
         }
-    }
-
-    /**
-     * [state], evolved by the events a commit is about to append, as [replayedState] gives it: it fails, before anything
-     * is appended, on a state holding a value a filter of its class leaves out of the JSON and the read does not give
-     * back ([CustomInclusions]), which its snapshot would lose. One read back is asked again, as an event is
-     * ([settledEvents]).
-     *
-     * @throws Misuse.State when a filter would lose a value.
-     */
-    internal fun <S : Any> settledState(model: AggregateModel<S>, state: S): S {
-        customInclusions.requireHeld(state)
-        val settled = replayedState(model, state)
-        if (settled !== state) customInclusions.requireHeld(settled)
-        return settled
-    }
 
     /**
      * [state], evolved by the events of one stream, as its snapshot gives it back, so that a state cached, replayed and
      * loaded is decided on alike: one that holds a decimal of negative scale, which its sourcing computed
      * (`stripTrailingZeros()`), is read back from its JSON (#10418); every other is itself. So is one that does not
      * read back whole: no snapshot of it is gone on from either, and every node replays it to this.
-     *
-     * It refuses none: a history is read whatever filter its classes have had, and only what is committed on it is
-     * asked ([settledState]).
      */
-    internal fun <S : Any> replayedState(model: AggregateModel<S>, state: S): S {
+    internal fun <S : Any> settledState(model: AggregateModel<S>, state: S): S = try {
         if (!negativeScales.isIn(state)) {
-            return state
-        }
-        return try {
+            state
+        } else {
             decodeState(model, stateText(state))
-        } catch (_: JacksonException) {
-            state
-        } catch (_: IllegalArgumentException) {
-            state
         }
+    } catch (_: JacksonException) {
+        state
+    } catch (_: IllegalArgumentException) {
+        state
+    } catch (_: Misuse.State) {
+        state
     }
 
     /**
@@ -176,14 +125,9 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         if (record.revision == type.revision) {
             return leftOutFields.read(model, type, record.body)
         }
-        // A tree of the Wow mapper keeps every number as written (WowJson): `2.50` reaches the event as `2.50`.
-        var payload = treeReader.readTree(record.body)
-        for (revision in record.revision until type.revision) {
-            payload = type.upgrades.getValue(revision).upgrade(payload)
-        }
         // Bound from its text, as a record of the current revision is, so the upgrade path reads every value the same
         // way, whatever nodes an upgrade put in the tree.
-        return readerFor(type.type).readValue(writeJsonText(payload))
+        return readerFor(type.type).readValue(upgradedBody(type, record))
     }
 
     /** The type [model] reads [record] as, which knows its revision. */
@@ -223,11 +167,17 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         if (record.revision > type.revision || record.revision == type.revision && record.name == type.name) {
             return record
         }
+        return EventRecord(type.name, type.revision, upgradedBody(type, record))
+    }
+
+    /** [record]'s payload upgraded revision-by-revision to [type]'s current revision and written back as JSON text. */
+    private fun upgradedBody(type: EventType, record: EventRecord): String {
+        // A tree of the Wow mapper keeps every number as written (WowJson): `2.50` reaches the event as `2.50`.
         var payload = treeReader.readTree(record.body)
         for (revision in record.revision until type.revision) {
             payload = type.upgrades.getValue(revision).upgrade(payload)
         }
-        return EventRecord(type.name, type.revision, writeJsonText(payload))
+        return writeJsonText(payload)
     }
 
     /**
@@ -258,15 +208,14 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      * [classOf] gives the class an aggregate type decides for a command type, for a command that is itself a schedule).
      * A command written as anything but an object is refused, and so is one that holds a write-only value that is not
      * null, or a value its stored command would otherwise lose: both are the code's mistakes ([Misuse.Argument]), told
-     * when it schedules. One holding a value a filter of its class leaves out and the read does not give back is
-     * refused as an event is ([CustomInclusions], [Misuse.State]): the log stores the command.
+     * when it schedules. One using `@JsonInclude(CUSTOM)` fails fast ([Misuse.State]).
      */
     fun commandBody(
         target: AggregateType,
         type: String,
         command: Any,
         classOf: (AggregateType, String) -> Class<*>?,
-    ): ObjectNode = when (val stored = ScheduledCommands.store(mapper, target, type, command, classOf)) {
+    ): ObjectNode = when (val stored = ScheduledCommands.store(writerMapper, target, type, command, classOf)) {
         is ScheduledCommands.Stored -> stored.body
 
         // The code's mistake, never the caller's refusal: a decide function that schedules it fails its command.
@@ -282,7 +231,12 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     }
 
     /** [state] as a tree of the JSON [stateText] writes: a copy, keeping every number exact. */
-    fun stateTree(state: Any): JsonNode = mapper.valueToTree(state)
+    fun stateTree(state: Any): JsonNode = try {
+        writerMapper.valueToTree(state)
+    } catch (failure: JacksonException) {
+        StateJson.guardFailure(failure)?.let { throw it }
+        throw failure
+    }
 
     /**
      * [tree] read as a [type]: a state or an event another context published, into the subscriber's
@@ -458,32 +412,17 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     }
 
     private fun writerFor(type: Class<*>): ObjectWriter =
-        writers[type] ?: writers.computeIfAbsent(type) { mapper.writerFor(it) }
+        writers[type] ?: writers.computeIfAbsent(type) { writerMapper.writerFor(it) }
 
     private fun readerFor(type: Class<*>): ObjectReader =
         readers[type] ?: readers.computeIfAbsent(type) { mapper.readerFor(it) }
 
-    /**
-     * Serializes [value] directly through Jackson's UTF-8 generator into a pooled [ByteArrayBuilder] and decodes the
-     * UTF-8 bytes straight into a [String], avoiding UTF-16 `WriterBasedJsonGenerator` and `StringUTF16.compress` while
-     * skipping intermediate byte-array copies whenever the JSON fits in the initial recycled segment.
-     */
-    private fun writeJsonText(value: Any): String {
-        val writer = writerFor(value.javaClass)
-        val recycler = factory._getBufferRecycler()
-        val buffer = ByteArrayBuilder(recycler)
-        try {
-            writer.writeValue(buffer as OutputStream, value)
-            val segmentLength = buffer.currentSegmentLength
-            return if (buffer.size() == segmentLength) {
-                String(buffer.currentSegment, 0, segmentLength, Charsets.UTF_8)
-            } else {
-                String(buffer.toByteArray(), Charsets.UTF_8)
-            }
-        } finally {
-            buffer.release()
-            recycler.releaseToPool()
-        }
+    /** Serializes [value] to UTF-8 JSON text through [writerFor], surfacing guard failures directly. */
+    private fun writeJsonText(value: Any): String = try {
+        String(writerFor(value.javaClass).writeValueAsBytes(value), Charsets.UTF_8)
+    } catch (failure: JacksonException) {
+        StateJson.guardFailure(failure)?.let { throw it }
+        throw failure
     }
 
     /**
@@ -493,7 +432,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      */
     fun stateSchemaFingerprint(model: AggregateModel<*>): String =
         stateFingerprints[model.stateType]
-            ?: stateFingerprints.computeIfAbsent(model.stateType) { StateJson.fingerprint(it, mapper) }
+            ?: stateFingerprints.computeIfAbsent(model.stateType) { StateJson.fingerprint(it, writerMapper) }
 
     /** [stateSchemaFingerprint] of a state computed without the fields [leftOut] names, which it then tells. */
     fun stateSchemaFingerprint(model: AggregateModel<*>, leftOut: Set<String>): String =
@@ -506,7 +445,9 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      */
     fun stateSensitivityFingerprint(model: AggregateModel<*>): String =
         sensitivityFingerprints[model.stateType]
-            ?: sensitivityFingerprints.computeIfAbsent(model.stateType) { StateJson.sensitivityFingerprint(it, mapper) }
+            ?: sensitivityFingerprints.computeIfAbsent(model.stateType) {
+                StateJson.sensitivityFingerprint(it, writerMapper)
+            }
 
     /**
      * Whether the state of [snapshot], one of [model], was computed without a field of its events that this node does
@@ -523,7 +464,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         leftOutFields.carriedOn(model, LeftOutFields.namesOf(snapshot.schemaFingerprint))
 
     /** The description [stateSchemaFingerprint] hashes. */
-    internal fun stateShape(stateType: Class<*>): String = StateJson.shape(stateType, mapper)
+    internal fun stateShape(stateType: Class<*>): String = StateJson.shape(stateType, writerMapper)
 
     /**
      * Whether [left] and [right] hold the same JSON value: objects by field whatever their key order, arrays element

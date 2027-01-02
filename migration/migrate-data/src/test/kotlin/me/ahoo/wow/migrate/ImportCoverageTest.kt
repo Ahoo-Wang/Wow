@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.log.EventLog
@@ -118,7 +119,8 @@ class ImportCoverageTest {
             NineXExample.plan,
             models,
             { log },
-            checkpoints
+            checkpoints,
+            codec = EventCodec(),
         ).compare(order).passed.assert().isTrue()
         val id = streams.first().aggregateId
         coverage().check(order).also {

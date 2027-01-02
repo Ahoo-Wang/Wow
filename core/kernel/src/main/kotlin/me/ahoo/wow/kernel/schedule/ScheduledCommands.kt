@@ -16,9 +16,8 @@ package me.ahoo.wow.kernel.schedule
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.SetSchedule
-import me.ahoo.wow.kernel.CustomInclusions
-import me.ahoo.wow.kernel.SettledCommands
 import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.DeserializationFeature
@@ -44,8 +43,8 @@ import tools.jackson.databind.node.ObjectNode
  *
  * The sender is told what the stored command would not hold, by its path and never by its value, and the schedule is
  * refused: a write-only value that is not null; a value the two writings do not pair (an identity a generator gives
- * at each writing, a class written as an array, whose computed item does not pair either); a value a filter of its
- * class leaves out and the read does not give back ([CustomInclusions]); and a stored tree its class does not read back.
+ * at each writing, a class written as an array, whose computed item does not pair either); a `@JsonInclude(CUSTOM)`
+ * filter; and a stored tree its class does not read back.
  * A value the class keeps no property of, a constructor parameter with no property among them, is held by neither
  * writing (#7684): it is left out where the class reads without it, and the schedule refused where it does not. A
  * command that cannot be written is refused as well. A command that is itself a schedule has its command, a tree, go
@@ -75,12 +74,8 @@ internal object ScheduledCommands {
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .build()
 
-    /**
-     * What the filters (`@JsonInclude(CUSTOM)`) of a command lose, its write-only properties' among them, where [READER]
-     * reads it.
-     */
-    private val INCLUSIONS: CustomInclusions =
-        CustomInclusions(WowJson.builder().addModule(SettledCommands.WriteOnlyToo).build(), READER)
+    /** Cached domain-guarded [WowJson.mapper] so [store] never rebuilds a mapper on the decide path. */
+    private val GUARDED_WOW_MAPPER: JsonMapper = StateJson.guardDomainWriting(WowJson.mapper)
 
     /**
      * [command], of the command type [type] a schedule sends to an aggregate of [target], as the schedule stores it,
@@ -97,8 +92,9 @@ internal object ScheduledCommands {
         command: Any,
         classOf: (AggregateType, String) -> Class<*>?,
     ): Outcome {
+        val guarded = if (mapper === WowJson.mapper) GUARDED_WOW_MAPPER else StateJson.guardDomainWriting(mapper)
         val held = if (command is SetSchedule) {
-            when (val inner = set(mapper, target, command, classOf)) {
+            when (val inner = set(guarded, target, command, classOf)) {
                 is Refused -> return inner
                 is Stored -> SetSchedule(command.key, command.rule, command.commandType, inner.body)
             }
@@ -106,9 +102,12 @@ internal object ScheduledCommands {
             command
         }
         val (shown, stored) = try {
-            val shown = mapper.readTree(mapper.writeValueAsString(held))
+            val shown = guarded.readTree(guarded.writeValueAsString(held))
             shown to CommandBodyJson.stored(held, shown)
         } catch (failure: RuntimeException) {
+            StateJson.guardFailure(failure)?.let { custom ->
+                return Refused(FrameworkCodes.COMMAND_INVALID, custom.message.orEmpty(), stateLoss = true)
+            }
             return Refused(FrameworkCodes.COMMAND_MALFORMED, "$type cannot be written${where(failure)}.")
         }
         if (shown !is ObjectNode) {
@@ -121,10 +120,6 @@ internal object ScheduledCommands {
         problemOf(type, stored)?.let { return Refused(FrameworkCodes.COMMAND_INVALID, it) }
         // An object: the two writings of the command pair at its root, or it is refused above.
         val tree = stored.tree as ObjectNode
-        // Before the tree is read: one that lacks what its class requires does not read, and the filter is why.
-        INCLUSIONS.lossOf(held, WowJson.mapper.writeValueAsString(tree))?.let { loss ->
-            return Refused(FrameworkCodes.COMMAND_INVALID, loss, stateLoss = true)
-        }
         try {
             READER.treeToValue(tree, held.javaClass)
         } catch (failure: RuntimeException) {

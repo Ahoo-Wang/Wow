@@ -78,7 +78,15 @@ class ContextQueriesTest {
     fun `every handler's context should read in the tenant of its commit`() {
         val queries = ContextQueries.of(api)
         listOf(FunctionKind.PROJECT, FunctionKind.REACT, FunctionKind.SAGA).forEach { kind ->
-            val context = contextOf(kind, event.ref.type.context, "shop.processor.on", event, queries = queries)
+            val context =
+                contextOf(
+                    kind,
+                    event.ref.type.context,
+                    "shop.processor.on",
+                    event,
+                    queries = queries,
+                    codec = EventCodec()
+                )
             val read = context.queries
             read.tenantId.assert().isEqualTo("acme")
             read.snapshots(order).assert().isSameAs(snapshots)
@@ -106,6 +114,7 @@ class ContextQueriesTest {
             Scope.NONE,
             IdGenerators.DEFAULT,
             contextQueries = ContextQueries.of(api),
+            codec = EventCodec(),
         ).queries.tenantId.assert().isEqualTo("acme")
     }
 
@@ -142,7 +151,13 @@ class ContextQueriesTest {
 
     @Test
     fun `a context without queries should refuse a read`() {
-        val context = contextOf(FunctionKind.SAGA, event.ref.type.context, "shop.processor.on", event)
+        val context = contextOf(
+            FunctionKind.SAGA,
+            event.ref.type.context,
+            "shop.processor.on",
+            event,
+            codec = EventCodec()
+        )
         assertThrownBy<UnsupportedOperationException> { context.queries }
         assertThrownBy<UnsupportedOperationException> { ExecutionContext(context.executionId).queries }
     }

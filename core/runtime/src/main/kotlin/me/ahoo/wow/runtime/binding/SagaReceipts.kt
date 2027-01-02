@@ -104,7 +104,7 @@ internal class SagaReceipts(
     /** The contexts of the node, which a handler derives its commands to rather than call. */
     private val served: Set<String> = setOfNotNull(context.takeIf { it.isNotEmpty() }),
     /** The node's codec, which writes the commands the handlers schedule. */
-    private val codec: EventCodec = EventCodec(),
+    private val codec: EventCodec,
     /**
      * Whether the context reads the receipts of the commands its sagas send to other contexts ([ReceiptsAsked.of]):
      * only then does it have its receipts subscription and topic.

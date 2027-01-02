@@ -92,6 +92,7 @@ class SagaCallTest {
                 called += it
                 result(it, CommandResult.Status.SUCCEEDED)
             },
+            codec = EventCodec(),
         ) as SagaContext
         val answer = context.call(CommandRequest.to(stock.ref("t", "mug"), "reserve"))
         answer.version.assert().isEqualTo(2)
@@ -116,6 +117,7 @@ class SagaCallTest {
                 called += it
                 result(it, CommandResult.Status.SUCCEEDED)
             },
+            codec = EventCodec(),
         ) as SagaContext
         context.call("reserve", to = stock.ref("t", "mug")).version.assert().isEqualTo(2)
         called.single().ref.assert().isEqualTo(stock.ref("t", "mug"))
@@ -125,7 +127,13 @@ class SagaCallTest {
 
     @Test
     fun `a schedule naming a target scope should derive its command in that scope`() {
-        val context = ExecutionSagaContext(execution, event, IdGenerators.DEFAULT, CommandTypes.SIMPLE_NAMES)
+        val context = ExecutionSagaContext(
+            execution,
+            event,
+            IdGenerators.DEFAULT,
+            CommandTypes.SIMPLE_NAMES,
+            EventCodec()
+        )
         context.schedule(
             "remind",
             ScheduleRule.after(5.minutes),
@@ -148,6 +156,7 @@ class SagaCallTest {
             event,
             IdGenerators.DEFAULT,
             CommandTypes.SIMPLE_NAMES,
+            EventCodec(),
             calls = CommandCalls { result(it, CommandResult.Status.REJECTED) },
         )
         val request = CommandRequest.to(stock.ref("t", "mug"), "reserve")
@@ -164,6 +173,7 @@ class SagaCallTest {
             event,
             IdGenerators.DEFAULT,
             CommandTypes.SIMPLE_NAMES,
+            EventCodec(),
             calls = CommandCalls { result(it, CommandResult.Status.FAILED) },
         )
         val failed = thrown<WowProblemException> {
@@ -180,6 +190,7 @@ class SagaCallTest {
             event,
             IdGenerators.DEFAULT,
             CommandTypes.SIMPLE_NAMES,
+            EventCodec(),
             calls = CommandCalls { result(it, CommandResult.Status.UNKNOWN) },
         )
         val unknown = thrown<WowProblemException> {

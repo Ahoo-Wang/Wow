@@ -327,7 +327,7 @@ class ScheduledWriteOnlyTest {
         val execution = ExecutionId("test", "LockSaga.onPlaced", ref, 1)
         val event = StateEvent(ref, 1, "c-1", "r-1", "test.order.Place", 0L, listOf(Placed(0)), Order("o-1"))
         val names = CommandTypes { _, command -> if (command == Unlock::class.java) "test.order.Unlock" else null }
-        val context = ExecutionSagaContext(execution, event, IdGenerators.DEFAULT, names)
+        val context = ExecutionSagaContext(execution, event, IdGenerators.DEFAULT, names, EventCodec())
         val request = CommandRequest.to(ref, Unlock("door", "1234"))
 
         assertThrownBy<Misuse.Argument> { context.schedule("unlock", ScheduleRule.after(30.minutes), request) }

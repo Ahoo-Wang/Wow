@@ -145,7 +145,9 @@ class ProcessorBindingTest {
                 listOf(derived)
             },
         )
-        val results = bindings.map { it.invoke(event, contextOf(it.kind, event.ref.type.context, it.name, event)) }
+        val codec = EventCodec()
+        val results =
+            bindings.map { it.invoke(event, contextOf(it.kind, event.ref.type.context, it.name, event, codec = codec)) }
         results.take(2).forEach { it.assert().isEmpty() }
         results[2].single().let {
             it.ref.assert().isEqualTo(cart.ref("t", "alice"))
@@ -158,7 +160,7 @@ class ProcessorBindingTest {
         (seen[2] as SubscriptionContext).executionId.subscription.assert().isEqualTo("Mail.send")
         (seen[3] as SagaContext).executionId.subscription.assert().isEqualTo("Saga.derive")
         assertThrownBy<IllegalArgumentException> {
-            contextOf(FunctionKind.SYSTEM, event.ref.type.context, "snapshot", event)
+            contextOf(FunctionKind.SYSTEM, event.ref.type.context, "snapshot", event, codec = codec)
         }
     }
 

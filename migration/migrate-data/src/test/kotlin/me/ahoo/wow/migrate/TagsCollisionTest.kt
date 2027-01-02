@@ -15,6 +15,7 @@ package me.ahoo.wow.migrate
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.migrate.example.NineXExample
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -78,7 +79,13 @@ internal class TagsCollisionTest : TagsMigrationFixtures() {
         val colliding = stream("""{"region": "ordinary", "tags": {"region": ["east"]}}""")
         val reported = mutableListOf<DecodeFailure>()
         val models = MigrationModels(listOf(TagsCompareTest.taggedOrderModel, NineXExample.cartModel))
-        DecodeCheck(InMemoryNineXEventSource(streams + colliding), plan, models, report = { reported += it })
+        DecodeCheck(
+            InMemoryNineXEventSource(streams + colliding),
+            plan,
+            models,
+            report = { reported += it },
+            codec = EventCodec()
+        )
             .check(order).also {
                 it.streams.assert().isEqualTo(5)
                 it.unconverted.assert().isEqualTo(1)

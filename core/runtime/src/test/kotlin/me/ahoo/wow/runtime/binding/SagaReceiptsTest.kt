@@ -463,6 +463,7 @@ class SagaReceiptsTest {
                 admission = admissionOf(),
             ),
             partitions = 1,
+            codec = node.context(SHOP).codec,
         )
         fun rejectedOf(subscription: String) = CommandReceipt.Rejected<Any>(
             "c-1",
@@ -525,6 +526,7 @@ class SagaReceiptsTest {
             partitions = 1,
             context = SHOP,
             signal = { _, result -> signals += result },
+            codec = shop.codec,
         )
         val wait = WaitContext("w-1", Origin("s", "n"), listOf(Hop.handled(ON_REMOVED, SHOP)), Long.MAX_VALUE)
         log.voidRequest(cart, compensationId("o-12", ON_REMOVED), STORED)

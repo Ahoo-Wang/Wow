@@ -218,7 +218,8 @@ class DomainIdsTest {
             execution.context,
             execution.subscription,
             event,
-            fixed
+            fixed,
+            codec = EventCodec(),
         ) as SagaContext
         context.ids.next().assert().isEqualTo("g")
         ShipmentSaga().onPlaced(event, context)!!.command.shipmentId.assert().isEqualTo("a-shipment")

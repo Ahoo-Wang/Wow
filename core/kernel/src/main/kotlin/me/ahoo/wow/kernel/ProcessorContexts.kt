@@ -84,7 +84,7 @@ class ExecutionSagaContext @InternalWowApi constructor(
     private val event: StateEvent<*>,
     private val rawIds: Ids,
     private val commandTypes: CommandTypes,
-    private val codec: EventCodec = EventCodec(),
+    private val codec: EventCodec,
     private val calls: CommandCalls = CommandCalls.NONE,
     private val contextQueries: ContextQueries = ContextQueries.NONE,
     /** What the handler declares it sends; null for a context built outside its binding. */
@@ -97,7 +97,7 @@ class ExecutionSagaContext @InternalWowApi constructor(
      * cannot name.
      */
     constructor(executionId: ExecutionId, event: StateEvent<*>, ids: Ids = IdGenerators.DEFAULT) :
-        this(executionId, event, ids, CommandTypes.SIMPLE_NAMES)
+        this(executionId, event, ids, CommandTypes.SIMPLE_NAMES, EventCodec())
 
     init {
         require(event.ref == executionId.ref && event.version == executionId.version) {
@@ -460,7 +460,7 @@ fun contextOf(
     calls: CommandCalls = CommandCalls.NONE,
     queries: ContextQueries = ContextQueries.NONE,
     sends: SagaSends? = null,
-    codec: EventCodec = EventCodec(),
+    codec: EventCodec,
 ): SubscriptionContext {
     val execution = ExecutionId(context, subscription, event.ref, event.version)
     return when (kind) {
