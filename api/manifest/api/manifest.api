@@ -125,10 +125,6 @@ public final class me/ahoo/wow/manifest/FrameworkErrors {
 	public static final field INSTANCE Lme/ahoo/wow/manifest/FrameworkErrors;
 	public static final field INTERNAL_ERROR_STATUS I
 	public static final field PRECONDITION_FAILED_STATUS I
-	public static final field RETRY_AFTER_SECONDS I
-	public static final field RETRY_ATTEMPTS I
-	public static final field RETRY_BACKOFF_MILLIS I
-	public static final field RETRY_MAX_WAIT_SECONDS I
 	public final fun getALL ()Ljava/util/List;
 	public final fun getBY_CODE ()Ljava/util/Map;
 	public final fun getTITLES ()Ljava/util/Map;
