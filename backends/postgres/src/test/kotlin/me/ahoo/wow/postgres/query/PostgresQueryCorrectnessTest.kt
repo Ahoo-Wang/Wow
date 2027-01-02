@@ -16,6 +16,7 @@ package me.ahoo.wow.postgres.query
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -57,7 +58,6 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
-import java.math.RoundingMode
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -69,7 +69,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
-import kotlin.math.ceil
 
 class PostgresQueryCorrectnessTest {
     private val snapshotSchema = QueryTestSchemas.SCHEMA
@@ -111,7 +110,7 @@ class PostgresQueryCorrectnessTest {
     }
 
     @Test
-    fun `snapshot residual window and dense HAVING stream at most maxResidualGroups + 1 rows and release JDBC resources`() =
+    fun `snapshot residual window and dense HAVING enable cursor fetch, stop at budget + 1, and release JDBC`() =
         runBlocking {
             val maxResidual = 3
             val budget = QueryBudget(label = "test", maxResidualGroups = maxResidual)
@@ -142,12 +141,12 @@ class PostgresQueryCorrectnessTest {
                 val admitted = QueryAdmission.Trusted.aggregate(query, snapshotSchema)
                 assertThrows<QueryRequestException> { backend.aggregate(admitted, budget).toList() }
                 fixture.nextCalls.get().assert().describedAs("snapshot query #$idx").isEqualTo(maxResidual + 1)
-                fixture.assertResourcesReleased(rolledBack = true)
+                fixture.assertCursorEnabledAndReleased(rolledBack = true)
             }
         }
 
     @Test
-    fun `dataset residual window and dense HAVING stream at most maxResidualGroups + 1 rows and release JDBC resources`() =
+    fun `dataset residual window and dense HAVING enable cursor fetch, stop at budget + 1, and release JDBC`() =
         runBlocking {
             val maxResidual = 3
             val budget = QueryBudget(label = "test", maxResidualGroups = maxResidual)
@@ -178,76 +177,13 @@ class PostgresQueryCorrectnessTest {
                 val admitted = QueryAdmission.Trusted.aggregate(query, datasetSchema)
                 assertThrows<QueryRequestException> { backend.aggregate(admitted, budget).toList() }
                 fixture.nextCalls.get().assert().describedAs("dataset query #$idx").isEqualTo(maxResidual + 1)
-                fixture.assertResourcesReleased(rolledBack = true)
+                fixture.assertCursorEnabledAndReleased(rolledBack = true)
             }
         }
 
     @Test
-    fun `streaming aggregate commits on completion and handles missing tables and timeout`(): Unit = runBlocking {
-        val snapshotQuery = QueryAdmission.Trusted.aggregate(
-            AggregationQuery(
-                groupBy = listOf(AggregationGroup.Terms(QueryField("state.name"), "name")),
-                metrics = listOf(AggregationMetric.Count("n")),
-            ),
-            snapshotSchema,
-        )
-        // Normal GroupWindow.All completion commits and closes JDBC resources.
-        val normal = streamingFixture(totalRows = 2, isDateGroup = false)
-        snapshotBackend(normal.dataSource).aggregate(snapshotQuery, GroupWindow.All).toList().size
-            .assert().isEqualTo(2)
-        normal.assertResourcesReleased(rolledBack = false)
-
-        // Snapshot UNDEFINED_TABLE triggers missed() and returns empty.
-        val missedCalled = AtomicBoolean(false)
-        val missingFixture = failingStreamFixture(SQLException("missing", PostgresQueryBackend.UNDEFINED_TABLE))
-        snapshotBackend(missingFixture.dataSource) { missedCalled.set(true) }
-            .aggregate(snapshotQuery, GroupWindow.All).toList().assert().isEmpty()
-        missedCalled.get().assert().isTrue()
-        missingFixture.assertResourcesReleased(rolledBack = false)
-
-        // Non-positive timeout fails before opening a connection.
-        assertThrows<StorageTimeoutException> {
-            snapshotBackend(normal.dataSource)
-                .aggregate(snapshotQuery.withTimeout(Duration.ZERO), GroupWindow.All).toList()
-        }
-    }
-
-    @Test
-    fun `streaming aggregate invalidates dataset metadata on schema drift and closes in background on interrupt`(): Unit =
+    fun `streaming aggregate commits on completion, rolls back 42P01 before missed(), and checks timeout`(): Unit =
         runBlocking {
-            val loads = AtomicInteger()
-            val metadata = ExpiringSingleFlight(Duration.ofMinutes(1)) {
-                loads.incrementAndGet()
-                datasetTable
-            }
-            val datasetQuery = QueryAdmission.Trusted.aggregate(
-                AggregationQuery(
-                    groupBy = listOf(AggregationGroup.Terms(QueryField("status"), "status")),
-                    metrics = listOf(AggregationMetric.Count("n")),
-                ),
-                datasetSchema,
-            )
-            val missingDataset = failingStreamFixture(SQLException("missing", PostgresQueryBackend.UNDEFINED_TABLE))
-            assertThrows<QuerySchemaUnavailableException> {
-                datasetBackend(missingDataset.dataSource, metadata).aggregate(datasetQuery, GroupWindow.All).toList()
-            }
-            loads.get().assert().isEqualTo(1)
-            metadata.get()
-            loads.get().assert().isEqualTo(2)
-
-            val closed = CountDownLatch(1)
-            val interruptedConn = mockk<Connection>(relaxed = true) {
-                every { autoCommit } returns true
-                every { networkTimeout } returns 0
-                every { createStatement() } returns mockk<Statement>(relaxed = true)
-                every { prepareStatement(any<String>()) } returns mockk<PreparedStatement>(relaxed = true) {
-                    every { executeQuery() } answers {
-                        Thread.currentThread().interrupt()
-                        throw SQLException("interrupted", "08006")
-                    }
-                }
-                every { close() } answers { closed.countDown() }
-            }
             val snapshotQuery = QueryAdmission.Trusted.aggregate(
                 AggregationQuery(
                     groupBy = listOf(AggregationGroup.Terms(QueryField("state.name"), "name")),
@@ -255,12 +191,109 @@ class PostgresQueryCorrectnessTest {
                 ),
                 snapshotSchema,
             )
-            val interruptedDs = mockk<DataSource> { every { connection } returns interruptedConn }
-            assertThrows<CancellationException> {
-                snapshotBackend(interruptedDs).aggregate(snapshotQuery, GroupWindow.All).toList()
+            val normal = streamingFixture(totalRows = 2, isDateGroup = false)
+            snapshotBackend(normal.dataSource).aggregate(snapshotQuery, GroupWindow.All).toList().size
+                .assert().isEqualTo(2)
+            normal.assertCursorEnabledAndReleased(rolledBack = false)
+
+            // Snapshot UNDEFINED_TABLE rolls back the aborted transaction, closes connection, THEN invokes missed().
+            val connectionClosedBeforeMissed = AtomicBoolean(false)
+            val connClosed = AtomicBoolean(false)
+            val missingFixture = failingStreamFixture(SQLException("missing", PostgresQueryBackend.UNDEFINED_TABLE))
+            every { missingFixture.connection.commit() } throws SQLException("aborted tx", "25P02")
+            every { missingFixture.connection.close() } answers { connClosed.set(true) }
+            snapshotBackend(missingFixture.dataSource) {
+                connectionClosedBeforeMissed.set(connClosed.get())
+            }.aggregate(snapshotQuery, GroupWindow.All).toList().assert().isEmpty()
+            connectionClosedBeforeMissed.get().assert().isTrue()
+            missingFixture.assertResourcesReleased(rolledBack = true)
+
+            assertThrows<StorageTimeoutException> {
+                snapshotBackend(normal.dataSource)
+                    .aggregate(snapshotQuery.withTimeout(Duration.ZERO), GroupWindow.All).toList()
             }
-            closed.await(2, TimeUnit.SECONDS).assert().isTrue()
         }
+
+    @Test
+    fun `streaming aggregate evicts connection when background permits saturate and on stalled commit cancel`(): Unit =
+        runBlocking {
+            val snapshotQuery = QueryAdmission.Trusted.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(QueryField("state.name"), "name")),
+                    metrics = listOf(AggregationMetric.Count("n")),
+                ),
+                snapshotSchema,
+            )
+            // Saturate all STREAM_CLOSE_LIMIT permits: the 17th interrupted stream must still abort & close.
+            streamClosePermits.acquire(STREAM_CLOSE_LIMIT)
+            try {
+                val aborted = AtomicBoolean(false)
+                val closed = AtomicBoolean(false)
+                val interruptedConn = mockk<Connection>(relaxed = true) {
+                    every { autoCommit } returns true
+                    every { networkTimeout } returns 0
+                    every { createStatement() } returns mockk<Statement>(relaxed = true)
+                    every { prepareStatement(any<String>()) } returns mockk<PreparedStatement>(relaxed = true) {
+                        every { executeQuery() } answers {
+                            Thread.currentThread().interrupt()
+                            throw SQLException("interrupted", "08006")
+                        }
+                    }
+                    every { abort(any()) } answers { aborted.set(true) }
+                    every { close() } answers { closed.set(true) }
+                }
+                val ds = mockk<DataSource> { every { connection } returns interruptedConn }
+                assertThrows<CancellationException> {
+                    snapshotBackend(ds).aggregate(snapshotQuery, GroupWindow.All).toList()
+                }
+                aborted.get().assert().isTrue()
+                closed.get().assert().isTrue()
+            } finally {
+                streamClosePermits.release(STREAM_CLOSE_LIMIT)
+            }
+
+            // Stalled COMMIT after normal cursor exhaustion is interruptible and releases the connection.
+            val commitClosed = CountDownLatch(1)
+            val commitFixture = streamingFixture(totalRows = 1, isDateGroup = false)
+            every { commitFixture.connection.commit() } answers {
+                Thread.currentThread().interrupt()
+                throw SQLException("commit interrupted", "08006")
+            }
+            every { commitFixture.connection.close() } answers { commitClosed.countDown() }
+            assertThrows<CancellationException> {
+                snapshotBackend(commitFixture.dataSource).aggregate(snapshotQuery, GroupWindow.All).toList()
+            }
+            commitClosed.await(2, TimeUnit.SECONDS).assert().isTrue()
+        }
+
+    @Test
+    fun `streaming dataset invalidates metadata on schema drift and translates SQL failures`(): Unit = runBlocking {
+        val loads = AtomicInteger()
+        val metadata = ExpiringSingleFlight(Duration.ofMinutes(1)) {
+            loads.incrementAndGet()
+            datasetTable
+        }
+        val datasetQuery = QueryAdmission.Trusted.aggregate(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("status"), "status")),
+                metrics = listOf(AggregationMetric.Count("n")),
+            ),
+            datasetSchema,
+        )
+        val missingDataset = failingStreamFixture(SQLException("missing", PostgresQueryBackend.UNDEFINED_TABLE))
+        assertThrows<QuerySchemaUnavailableException> {
+            datasetBackend(missingDataset.dataSource, metadata).aggregate(datasetQuery, GroupWindow.All).toList()
+        }
+        loads.get().assert().isEqualTo(1)
+        metadata.get()
+        loads.get().assert().isEqualTo(2)
+
+        val overflowDataset =
+            failingStreamFixture(SQLException("overflow", PostgresQueryBackend.DATETIME_FIELD_OVERFLOW))
+        assertThrows<QueryOutOfRangeException> {
+            datasetBackend(overflowDataset.dataSource, metadata).aggregate(datasetQuery, GroupWindow.All).toList()
+        }
+    }
 
     @Test
     fun `ungrouped query with only Derived Constant emits aggregate inner SELECT returning one summary row`() {
@@ -297,7 +330,6 @@ class PostgresQueryCorrectnessTest {
         refused.message.assert().contains("SQLSTATE 22P02").doesNotContain(canary).doesNotContain("invalid input")
         refused.cause.assert().isSameAs(badValue)
 
-        // Date presence predicates in WHERE check raw epoch columns without calling to_timestamp on excluded rows.
         val datasetDateAgg = AggregationQuery(
             groupBy = listOf(AggregationGroup.DateHistogram(QueryField("created_ms"), "day", AggregationDateUnit.DAY)),
             metrics = listOf(AggregationMetric.Count("n")),
@@ -309,17 +341,8 @@ class PostgresQueryCorrectnessTest {
     }
 
     @Test
-    fun `percentile_disc fraction aligns with reference BigDecimal ceil rule across fractional percentiles`() {
-        val cases = listOf(
-            0.5 to listOf(1, 2, 10, 200, 600, 1000, 2000, 5800),
-            7.0 to listOf(1, 10, 50, 100, 200, 600),
-            12.5 to listOf(1, 3, 8, 16, 100, 1000),
-            14.0 to listOf(50, 100, 200),
-            55.0 to listOf(10, 100, 200),
-            99.9 to listOf(1, 10, 100, 1000, 2000, 3000),
-        )
-        val hundred = BigDecimal.valueOf(100)
-        cases.forEach { (percentile, sizes) ->
+    fun `percentile compiles exact numeric ceil rank preserving boundary precision`() {
+        listOf(0.5, 7.0, 12.5, 49.99999999999999, 50.00000000000001, 55.0, 99.9).forEach { percentile ->
             val query = AggregationQuery(
                 metrics = listOf(
                     AggregationMetric.Percentile(
@@ -331,18 +354,9 @@ class PostgresQueryCorrectnessTest {
             )
             val statement = PostgresAggregationCompiler("\"wow_snapshot__shop__order\"")
                 .compile(QueryAdmission.Trusted.aggregate(query, snapshotSchema), GroupWindow.First(10))
-            val fraction = checkNotNull((statement.parameters.first() as SqlParameter.Numeric).value).toDouble()
-            sizes.forEach { n ->
-                val expectedRank = BigDecimal.valueOf(percentile)
-                    .multiply(BigDecimal.valueOf(n.toLong()))
-                    .divide(hundred, 0, RoundingMode.CEILING)
-                    .toInt()
-                    .coerceIn(1, n)
-                val pgRank = ceil(fraction * n).toInt().coerceIn(1, n)
-                pgRank.assert()
-                    .describedAs("percentile=$percentile, n=$n, fraction=$fraction")
-                    .isEqualTo(expectedRank)
-            }
+            statement.sql.assert().contains("GREATEST(1, ceil((?::numeric * count(").contains(") / 100)::integer)]")
+            (statement.parameters.first() as SqlParameter.Numeric).value.assert()
+                .isEqualTo(BigDecimal.valueOf(percentile))
         }
     }
 
@@ -376,10 +390,21 @@ class PostgresQueryCorrectnessTest {
         val resultSet: ResultSet,
         val nextCalls: AtomicInteger,
     ) {
+        fun assertCursorEnabledAndReleased(rolledBack: Boolean) {
+            verifyOrder {
+                connection.autoCommit = false
+                prepared.fetchSize = 2
+                prepared.executeQuery()
+            }
+            verify(exactly = 1) { resultSet.close() }
+            assertResourcesReleased(rolledBack)
+        }
+
         fun assertResourcesReleased(rolledBack: Boolean) {
             verify(exactly = 1) { prepared.close() }
             if (rolledBack) {
                 verify(exactly = 1) { connection.rollback() }
+                verify(exactly = 0) { connection.commit() }
             } else {
                 verify(exactly = 1) { connection.commit() }
             }

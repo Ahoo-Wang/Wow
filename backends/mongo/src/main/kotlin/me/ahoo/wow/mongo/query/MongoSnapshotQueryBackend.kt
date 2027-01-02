@@ -54,6 +54,7 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.tieBreakerDirection
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.StorageTimeoutException
 import org.bson.Document
@@ -423,6 +424,9 @@ class MongoSnapshotQueryBackend internal constructor(
         /** MongoDB's error code of an operation that exceeded its `maxTimeMS`. */
         const val MAX_TIME_MS_EXPIRED = 50
 
+        /** MongoDB's error code of a `$toDouble` / `$convert` failure (raised by our stored out-of-range guard). */
+        const val CONVERSION_FAILURE = 241
+
         /** How long a closing cursor waits for `killCursors` before interrupting it on an unresponsive server. */
         private val CURSOR_CLOSE_TIMEOUT = 500.milliseconds
 
@@ -450,7 +454,11 @@ class MongoSnapshotQueryBackend internal constructor(
         } catch (error: MongoExecutionTimeoutException) {
             throw expired(timeout, error)
         } catch (error: MongoException) {
-            throw if (error.code == MAX_TIME_MS_EXPIRED) expired(timeout, error) else MongoFailures.translate(error)
+            throw when (error.code) {
+                MAX_TIME_MS_EXPIRED -> expired(timeout, error)
+                CONVERSION_FAILURE -> QueryExecutionException("Query expression value must be finite.", error)
+                else -> MongoFailures.translate(error)
+            }
         } catch (error: IllegalStateException) {
             // This node's client closed, as the node shuts down: unavailable, as for every store.
             throw MongoFailures.translate(error)

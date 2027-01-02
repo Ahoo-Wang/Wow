@@ -54,7 +54,10 @@ internal class MongoWindows(private val query: AggregationQuery) {
                 val sortBy = runningOrder(window)
                 val frame = listOf<Any>(window.frame?.let { -(it - 1) } ?: "unbounded", "current")
                 if (window.function == RunningFunction.AVG) {
-                    listOf(windowFields(partition(window.within), sortBy, field, average(number, frame)))
+                    listOf(
+                        windowFields(partition(window.within), sortBy, field, average(number, frame)),
+                        Document("\$set", Document(field, finiteDouble("\$$field"))),
+                    )
                 } else {
                     summed(field, number, partition(window.within), sortBy, frame)
                 }

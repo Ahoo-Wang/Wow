@@ -50,19 +50,41 @@ internal fun AggregationExpression.toMongoExpression(admitted: AdmittedQuery<*>)
     is AggregationExpression.Field -> {
         val fieldReference = "\$${admitted.path(field)}"
         val value = numericInput(fieldReference)
-        finiteDouble(
-            Document(
-                "\$cond",
-                listOf(
-                    Document("\$isNumber", value),
-                    Document(
-                        "\$convert",
-                        Document("input", value)
-                            .append("to", "double")
-                            .append("onError", null)
-                            .append("onNull", null),
+        Document(
+            "\$let",
+            Document("vars", Document("value", value)).append(
+                "in",
+                Document(
+                    "\$cond",
+                    listOf(
+                        Document("\$isNumber", "\$\$value"),
+                        Document(
+                            "\$cond",
+                            listOf(
+                                Document(
+                                    "\$and",
+                                    listOf(
+                                        Document("\$gte", listOf("\$\$value", -Double.MAX_VALUE)),
+                                        Document("\$lte", listOf("\$\$value", Double.MAX_VALUE)),
+                                    ),
+                                ),
+                                Document(
+                                    "\$convert",
+                                    Document("input", "\$\$value")
+                                        .append("to", "double")
+                                        .append("onError", 0.0)
+                                        .append("onNull", null),
+                                ),
+                                // Stored numbers already non-finite or beyond Double's range must refuse the query
+                                // rather than silently dropping the record (StorageSupport.omitsComputedOverflow).
+                                Document(
+                                    "\$toDouble",
+                                    Document("\$concat", listOf("non-finite:", Document("\$type", "\$\$value"))),
+                                ),
+                            ),
+                        ),
+                        null,
                     ),
-                    null,
                 ),
             ),
         )

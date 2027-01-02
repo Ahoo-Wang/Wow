@@ -170,14 +170,8 @@ class PostgresQueryBackend internal constructor(
                     timeout = query.timeout,
                     fetchSize = options.fetchSize,
                     statement = statement,
-                    onSqlException = { error ->
-                        if (error.sqlState == UNDEFINED_TABLE) {
-                            missed()
-                            null
-                        } else {
-                            queryFailure(error, query.timeout)
-                        }
-                    },
+                    onMissingTable = missed,
+                    onSqlException = { error -> queryFailure(error, query.timeout) },
                 ) { group(it, groups, metrics) },
             )
             return@flow

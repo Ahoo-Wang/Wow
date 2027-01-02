@@ -155,7 +155,7 @@ class MongoQueryCorrectnessTest {
     }
 
     @Test
-    fun `derived MetricRef and Window stages use onError-guarded convert instead of failing toDouble`() {
+    fun `derived MetricRef and Window stages use onError-guarded convert and Running AVG guards non-finite outputs`() {
         val query = AggregationQuery(
             groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
             metrics = listOf(
@@ -173,6 +173,15 @@ class MongoQueryCorrectnessTest {
                         DerivedExpression.Total("total"),
                     ),
                 ),
+                AggregationMetric.Derived(
+                    "avgRunning",
+                    DerivedExpression.Running(
+                        "total",
+                        me.ahoo.wow.api.query.Sort(QueryField("status"), me.ahoo.wow.api.query.Sort.Direction.ASC),
+                        frame = 1,
+                        function = me.ahoo.wow.api.query.RunningFunction.AVG,
+                    ),
+                ),
             ),
         )
         val compiled = MongoAggregationCompiler.compile(QueryAdmission.Trusted.aggregate(query, schema), 10)
@@ -182,5 +191,7 @@ class MongoQueryCorrectnessTest {
             .doesNotContain("\"\$toDouble\"")
             .contains("\"\$convert\"")
             .contains("\"onError\"")
+            .contains("\"\$avg\"")
+            .contains("1.7976931348623157E+308")
     }
 }

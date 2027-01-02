@@ -26,11 +26,13 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.mongo.log.MongoLogFixture
@@ -239,13 +241,41 @@ class MongoQueryCorrectnessIntegrationTest {
                     ),
                 ),
             )
-            // 1e400 is omitted from double expression space; only 10.5 * 2 = 21.0 contributes.
-            val exprRow = hugeBackend.aggregate(
-                QueryAdmission.Trusted.aggregate(exprQuery, hugeSchema)
+            // Stored out-of-double-range 1e400 read by an expression must refuse rather than drop the record.
+            assertThrows<QueryExecutionException> {
+                hugeBackend.aggregate(QueryAdmission.Trusted.aggregate(exprQuery, hugeSchema)).toList()
+            }.message.assert().contains("must be finite")
+            assertThrows<QueryExecutionException> {
+                hugeBackend.countBounded(
+                    QueryAdmission.Trusted.count(
+                        CountQuery(
+                            ExpressionFilter(
+                                AggregationExpression.Binary(
+                                    AggregationExpressionOperator.MULTIPLY,
+                                    AggregationExpression.Field(QueryField("state.amount")),
+                                    AggregationExpression.Constant(2.0),
+                                ),
+                                ComparisonOperator.GT,
+                                0.0,
+                            ),
+                        ),
+                        hugeSchema,
+                    ),
+                )
+            }.message.assert().contains("must be finite")
+
+            // Computed arithmetic overflow from finite stored inputs (1e308 * 2) is omitted per omitsComputedOverflow.
+            val finiteOverflowDocs = listOf(
+                "f1" to """{"status":"FIN","amount":1e308}""",
+                "f2" to """{"status":"FIN","amount":10.5}""",
+            )
+            val (_, finiteBackend, finiteSchema) = setupMongo("it_mg_finovf", finiteOverflowDocs)
+            val exprRow = finiteBackend.aggregate(
+                QueryAdmission.Trusted.aggregate(exprQuery, finiteSchema),
             ).toList().single()
             exprRow.path("exprSum").doubleValue().assert().isEqualTo(21.0)
 
-            // Case 3: window share over overflowing Total yields null (not 0.0), while standalone Total fails as non-finite.
+            // Case 3: window share over overflowing Total yields null (not 0.0), while standalone Total fails.
             val windowDocs = listOf(
                 "w1" to """{"status":"A","amount":1e308}""",
                 "w2" to """{"status":"B","amount":1e308}""",
@@ -296,4 +326,47 @@ class MongoQueryCorrectnessIntegrationTest {
                 ).toList()
             }.message.assert().contains("must be finite")
         }
+
+    @Test
+    fun `running AVG returns null over overflowing frames and recovers after sliding past them`(): Unit = runBlocking {
+        listOf("1e400", "-1e400").forEach { huge ->
+            val docs = listOf(
+                "r1" to """{"status":"A","amount":2}""",
+                "r2" to """{"status":"B","amount":$huge}""",
+                "r3" to """{"status":"C","amount":3}""",
+            )
+            val (type, mongoBackend, mongoSchema) = setupMongo("it_mg_ravg", docs)
+            val (memoryBackend, memorySchema) = setupMemory(type, docs)
+
+            listOf(null to listOf<Double?>(2.0, null, null), 1 to listOf<Double?>(2.0, null, 3.0))
+                .forEach { (frame, expected) ->
+                    val query = AggregationQuery(
+                        groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                        metrics = listOf(
+                            AggregationMetric.Numeric(
+                                AggregationFunction.SUM,
+                                AggregationExpression.Field(QueryField("state.amount")),
+                                "total",
+                            ),
+                            AggregationMetric.Derived(
+                                "avg",
+                                DerivedExpression.Running(
+                                    "total",
+                                    Sort(QueryField("status"), Sort.Direction.ASC),
+                                    frame = frame,
+                                    function = RunningFunction.AVG,
+                                ),
+                            ),
+                        ),
+                        sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC)),
+                    )
+                    val mongoValues = mongoBackend.aggregate(QueryAdmission.Trusted.aggregate(query, mongoSchema))
+                        .toList().map { row -> row.path("avg").takeUnless { it.isNull }?.doubleValue() }
+                    val memoryValues = memoryBackend.aggregate(QueryAdmission.Trusted.aggregate(query, memorySchema))
+                        .toList().map { row -> row.path("avg").takeUnless { it.isNull }?.doubleValue() }
+                    mongoValues.assert().describedAs("huge=$huge frame=$frame").isEqualTo(expected)
+                    mongoValues.assert().describedAs("parity huge=$huge frame=$frame").isEqualTo(memoryValues)
+                }
+        }
+    }
 }

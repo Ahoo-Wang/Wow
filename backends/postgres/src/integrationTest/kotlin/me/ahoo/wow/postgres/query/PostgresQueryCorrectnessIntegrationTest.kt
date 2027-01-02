@@ -35,12 +35,16 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.postgres.PostgresFixture
+import me.ahoo.wow.postgres.PostgresStore
+import me.ahoo.wow.postgres.PostgresStoreProvider
+import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryOutOfRangeException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -48,14 +52,27 @@ import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryOptions
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.spi.store.facet
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.lang.reflect.Proxy
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.sql.DataSource
 
 class PostgresQueryCorrectnessIntegrationTest {
     private fun freshSuffix(): String = UUID.randomUUID().toString().replace("-", "").take(12)
@@ -362,10 +379,113 @@ class PostgresQueryCorrectnessIntegrationTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `percentile_disc matches reference BigDecimal ceil ranks for fractional percentiles in real PostgreSQL`(): Unit =
+    fun `missing and removed snapshot tables roll back 42P01 and answer without deadlocking a 1-connection pool`(): Unit =
         runBlocking {
-            val percentiles = listOf(0.5, 7.0, 12.5, 14.0, 55.0, 99.9)
-            val sizes = listOf(8, 50, 100, 200, 1000)
+            val uncreated = AggregateType("it_pg_miss_${freshSuffix()}", "order")
+            val removed = AggregateType("it_pg_rem_${freshSuffix()}", "order")
+            val setupStore = PostgresStore(
+                StoreConfig.of("pg-setup", PostgresStoreProvider.TYPE, ddl = Ddl.AUTO),
+                PostgresFixture.dataSource,
+            )
+            val removedSnapshots = setupStore.snapshots(removed.context)
+            removedSnapshots.rebuilds.prepare(removed)
+            removedSnapshots.rebuilds.replace(removed, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION))
+                .assert().isTrue()
+            removedSnapshots.save(
+                QueryFixtures.snapshot(removed, "r1", """{"status":"A","createdAt":${QueryFixtures.T0}}""")
+            ).written.assert().isTrue()
+            // Drop the snapshot table under its existing store record so missed() refuses it.
+            PostgresFixture.dataSource.connection.use { conn ->
+                conn.createStatement().use { stmt ->
+                    stmt.execute("DROP TABLE ${PostgresSnapshotTables(removed.context, removed.name).snapshot}")
+                }
+            }
+
+            val residualQueries = listOf(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                    metrics = listOf(
+                        AggregationMetric.Count("n"),
+                        AggregationMetric.Derived("total", DerivedExpression.Total("n")),
+                    ),
+                ),
+                AggregationQuery(
+                    groupBy = listOf(
+                        AggregationGroup.DateHistogram(
+                            QueryField("state.createdAt"),
+                            "day",
+                            AggregationDateUnit.DAY,
+                            dense = true,
+                        ),
+                    ),
+                    metrics = listOf(AggregationMetric.Count("n")),
+                    having = HavingExpression.Condition.of("n", ComparisonOperator.GT, 0.0),
+                ),
+            )
+            singleConnectionPool().use { pool ->
+                val store = PostgresStore(StoreConfig.of("pg", PostgresStoreProvider.TYPE, ddl = Ddl.AUTO), pool)
+                val queries = checkNotNull(store.facet<StoreQueries>()?.snapshots(StoreQueryOptions()))
+                val uncreatedBackend = checkNotNull(queries.binding(uncreated)).backend
+                val uncreatedSchema = QueryFixtures.schema(uncreated, PostgresSnapshotStorageAdapter)
+                residualQueries.forEach { query ->
+                    uncreatedBackend.aggregate(QueryAdmission.Trusted.aggregate(query, uncreatedSchema))
+                        .toList().assert().isEmpty()
+                }
+
+                val removedBackend = checkNotNull(queries.binding(removed)).backend
+                val removedSchema = QueryFixtures.schema(removed, PostgresSnapshotStorageAdapter)
+                residualQueries.forEach { query ->
+                    assertThrows<QueryDatasetUnavailableException> {
+                        removedBackend.aggregate(QueryAdmission.Trusted.aggregate(query, removedSchema)).toList()
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `real pgjdbc streaming configures server cursor fetchSize and stops after budget + 1 rows`(): Unit =
+        runBlocking {
+            val type = AggregateType("it_pg_cur_${freshSuffix()}", "order")
+            val store = PostgresFixture.snapshotStore(type.context)
+            store.createTable(type.name)
+            for (i in 1..30) {
+                store.save(QueryFixtures.snapshot(type, "c-$i", """{"status":"g-$i","amount":$i}"""))
+            }
+            val fetchSizeObserved = AtomicInteger(-1)
+            val autoCommitAtExec = AtomicInteger(-1)
+            val nextCalls = AtomicInteger(0)
+            singleConnectionPool().use { pool ->
+                val spyDataSource = cursorSpy(pool, fetchSizeObserved, autoCommitAtExec, nextCalls)
+                val backend = checkNotNull(
+                    PostgresSnapshotQueryStorage(spyDataSource, type.context, PostgresQueryOptions(fetchSize = 2))
+                        .binding(type),
+                ).backend
+                val schema = QueryFixtures.schema(type, PostgresSnapshotStorageAdapter)
+                val query = AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                    metrics = listOf(
+                        AggregationMetric.Count("n"),
+                        AggregationMetric.Derived("total", DerivedExpression.Total("n")),
+                    ),
+                )
+                assertThrows<QueryRequestException> {
+                    backend.aggregate(
+                        QueryAdmission.Trusted.aggregate(query, schema),
+                        QueryBudget(label = "it", maxResidualGroups = 3),
+                    ).toList()
+                }
+                autoCommitAtExec.get().assert().isEqualTo(0)
+                fetchSizeObserved.get().assert().isEqualTo(2)
+                nextCalls.get().assert().isEqualTo(4)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `percentile matches reference BigDecimal ceil ranks including boundary epsilons, nulls and filters`(): Unit =
+        runBlocking {
+            val percentiles = listOf(0.5, 7.0, 12.5, 14.0, 49.99999999999999, 50.00000000000001, 55.0, 99.9)
+            val sizes = listOf(2, 8, 50, 100, 200, 1000)
             val hundred = BigDecimal.valueOf(100)
 
             val type = AggregateType("it_pg_pct_${freshSuffix()}", "order")
@@ -383,6 +503,8 @@ class PostgresQueryCorrectnessIntegrationTest {
                     ),
                 )
             }
+            // Add a null-amount row to verify NULLs are excluded from percentile ranks.
+            store.save(QueryFixtures.snapshot(type, "p-null", """{"status":"n2","createdAt":${QueryFixtures.T0}}"""))
             val snapshotBackend = checkNotNull(
                 PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type),
             ).backend
@@ -430,4 +552,66 @@ class PostgresQueryCorrectnessIntegrationTest {
                 }
             }
         }
+
+    private fun cursorSpy(
+        delegate: DataSource,
+        fetchSizeObserved: AtomicInteger,
+        autoCommitAtExec: AtomicInteger,
+        nextCalls: AtomicInteger,
+    ): DataSource = Proxy.newProxyInstance(
+        DataSource::class.java.classLoader,
+        arrayOf(DataSource::class.java),
+    ) { _, method, args ->
+        val result = method.invoke(delegate, *(args ?: emptyArray()))
+        if (method.name == "getConnection" && result is Connection) {
+            wrapConnection(result, fetchSizeObserved, autoCommitAtExec, nextCalls)
+        } else {
+            result
+        }
+    } as DataSource
+
+    private fun wrapConnection(
+        conn: Connection,
+        fetchSizeObserved: AtomicInteger,
+        autoCommitAtExec: AtomicInteger,
+        nextCalls: AtomicInteger,
+    ): Connection = Proxy.newProxyInstance(
+        Connection::class.java.classLoader,
+        arrayOf(Connection::class.java),
+    ) { _, method, args ->
+        val result = method.invoke(conn, *(args ?: emptyArray()))
+        if (method.name == "prepareStatement" && result is PreparedStatement) {
+            wrapPrepared(conn, result, fetchSizeObserved, autoCommitAtExec, nextCalls)
+        } else {
+            result
+        }
+    } as Connection
+
+    private fun wrapPrepared(
+        conn: Connection,
+        stmt: PreparedStatement,
+        fetchSizeObserved: AtomicInteger,
+        autoCommitAtExec: AtomicInteger,
+        nextCalls: AtomicInteger,
+    ): PreparedStatement = Proxy.newProxyInstance(
+        PreparedStatement::class.java.classLoader,
+        arrayOf(PreparedStatement::class.java),
+    ) { _, method, args ->
+        if (method.name == "executeQuery") {
+            fetchSizeObserved.set(stmt.fetchSize)
+            autoCommitAtExec.set(if (conn.autoCommit) 1 else 0)
+        }
+        val result = method.invoke(stmt, *(args ?: emptyArray()))
+        if (method.name == "executeQuery" && result is ResultSet) {
+            Proxy.newProxyInstance(
+                ResultSet::class.java.classLoader,
+                arrayOf(ResultSet::class.java),
+            ) { _, rsMethod, rsArgs ->
+                if (rsMethod.name == "next") nextCalls.incrementAndGet()
+                rsMethod.invoke(result, *(rsArgs ?: emptyArray()))
+            } as ResultSet
+        } else {
+            result
+        }
+    } as PreparedStatement
 }
