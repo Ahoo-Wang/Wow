@@ -271,17 +271,30 @@ class StateEventJsonTest {
         listOf("\"{}\"", "\"$canary\"", "[]", "[1]", "123", "1.5", "true", "false").forEach { nonObject ->
             assertThrownBy<MismatchedInputException> {
                 WowJson.mapper.readValue(
-                    """{"name":"shop.order.Placed","revision":1,"body":$nonObject}""",
-                    StateEventPayload::class.java,
-                )
-            }.message().contains("body").doesNotContain(canary)
-            assertThrownBy<MismatchedInputException> {
-                WowJson.mapper.readValue(
                     """{"version":1,"schemaFingerprint":"f","state":$nonObject}""",
                     PublishedState::class.java,
                 )
             }.message().contains("state").doesNotContain(canary)
         }
+    }
+
+    @Test
+    fun `non-object event bodies such as enum strings round-trip through the envelope codec while null is refused`() {
+        listOf("\"PAID\"", "[1,2]", "7", "true", "false").forEach { bodyText ->
+            val expected = WowJson.mapper.readTree(bodyText)
+            val fromText = record(StateEventPayload.ofText("shop.order.Paid", 1, bodyText), null)
+            val fromTree = record(StateEventPayload("shop.order.Paid", 1, expected), null)
+            val placed = EnvelopeCodec.placed(fromText, 1).value
+            String(placed).assert().describedAs(bodyText)
+                .isEqualTo(String(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(fromTree))))
+            EnvelopeCodec.stateEventOf(placed).events.single().body.assert().isEqualTo(expected)
+        }
+        assertThrownBy<MismatchedInputException> {
+            WowJson.mapper.readValue(
+                """{"name":"shop.order.Paid","revision":1,"body":null}""",
+                StateEventPayload::class.java,
+            )
+        }.message().contains("body")
     }
 
     @Test

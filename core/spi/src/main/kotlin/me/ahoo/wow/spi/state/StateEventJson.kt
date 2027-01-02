@@ -33,8 +33,8 @@ import tools.jackson.databind.node.ObjectNode
  * refused, as one missing a field is. An event whose stored position is not its place in the record's events, as an
  * earlier one of its commit was retired, holds it in `index`, after `body`: an integer from 0, else it is refused;
  * absent or null otherwise. Each field is read as the kind it is written in, never coerced ([StrictReads]): a
- * `revision` of `1.9` or `"2"` is refused, and so is a `body` or a `state` that is no JSON object, naming the field and
- * quoting no value.
+ * `revision` of `1.9` or `"2"` is refused, and so is a `state` that is no JSON object, naming the field and quoting no
+ * value. An event's `body` is any JSON value but null, as its class is written: an enumeration's event is a string.
  *
  * One made from its JSON text ([StateEventPayload.ofText], [PublishedState.ofText]) is written with that text as it is
  * ([JsonGenerator.writeRawValue]) when the generator writes JSON text to an output ([JsonGeneratorBase]): the codec's
@@ -132,7 +132,7 @@ internal object StateEventJson {
             return StateEventPayload(
                 stringOf(p, required(ctxt, node, NAME, type), type, NAME),
                 intOf(p, required(ctxt, node, REVISION, type), type, REVISION),
-                objectFieldOf(p, required(ctxt, node, BODY, type), type, BODY),
+                required(ctxt, node, BODY, type),
                 indexOf(p, ctxt, node),
             )
         }

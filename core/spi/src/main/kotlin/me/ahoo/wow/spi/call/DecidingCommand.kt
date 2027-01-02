@@ -23,11 +23,7 @@ import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.json.CommandBodyJson
-import me.ahoo.wow.spi.json.JsonNames
-import me.ahoo.wow.spi.json.JsonReadFailures
-import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
-import java.util.Locale
 import java.util.ServiceLoader
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -90,8 +86,8 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
     /**
      * The [Misuse.State] when [current] differs from [first] at [index], or null when they are the same call: same
      * target, command class and body, which is the same when both were written as the same JSON ([CommandBodyJson]),
-     * whatever the command's `equals` says. Reports differing field paths only, never body values (#8114) nor a name
-     * the command's class does not declare, a map's key say ([JsonReadFailures.MAP_KEY]).
+     * whatever the command's `equals` says. Reports only which of the command class's own top-level properties differ
+     * ([differing]), never a body value (#8114) nor a name below them, which may be the caller's data, a map's key say.
      */
     private fun mismatch(index: Int, first: Sent, current: Sent): Misuse.State? {
         if (first.commandClass != current.commandClass || !sameTarget(first, current)) {
@@ -101,11 +97,8 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             return changed(index, first, current, bodyDetail = UNWRITABLE_DETAIL)
         }
         if (first.tree == current.tree) return null
-        val paths = LinkedHashSet<String>()
-        collectDiffPaths(first.commandClass, "", first.tree, current.tree, paths)
-        val listed = paths.take(MAX_DIFF_PATHS).joinToString()
-        val tail = if (paths.size > MAX_DIFF_PATHS) ", and ${paths.size - MAX_DIFF_PATHS} more" else ""
-        return changed(index, first, current, bodyDetail = " (differing at: $listed$tail)")
+        val listed = differing(first.commandClass, first.tree, current.tree).joinToString()
+        return changed(index, first, current, bodyDetail = " (differing at: $listed)")
     }
 
     private fun changed(index: Int, first: Sent, current: Sent, bodyDetail: String): Misuse.State {
@@ -148,14 +141,10 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
     @InternalWowApi
     companion object Key : CoroutineContext.Key<DecidingCommand> {
         private const val CALL = "call"
-        private const val MAX_DIFF_PATHS = 10
         private const val ROOT_PATH = "(body)"
         private const val UNWRITABLE_DETAIL = " (the two differ in a body Wow's JSON cannot write, which is not shown)"
 
         private val ON_THREAD = ThreadLocal<DecidingCommand?>()
-
-        /** The names command classes declare: any other name in a body is the caller's data, and is not shown. */
-        private val declaredNames = JsonNames(WowJson.mapper)
 
         /** The carriers of the modules on the classpath (`ServiceLoader`), once. */
         private val carriers: List<DecidingCarrier> by lazy {
@@ -200,50 +189,13 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             null
         }
 
-        /** Whether [commandClass], or a type its values are made of, declares [name], in any letter case. */
-        private fun isDeclaredName(commandClass: Class<*>, name: String): Boolean {
-            val key = name.lowercase(Locale.ROOT)
-            return key in declaredNames.of(commandClass) || key in declaredNames.writtenOf(commandClass)
-        }
-
-        /**
-         * Collects every field or index path where [first] and [second], bodies of [commandClass], differ, without
-         * recording a value (#8114) or a name the class does not declare: those of one object are one path.
-         */
-        private fun collectDiffPaths(
-            commandClass: Class<*>,
-            path: String,
-            first: JsonNode,
-            second: JsonNode,
-            into: MutableSet<String>,
-        ) {
-            when {
-                first.isObject && second.isObject -> {
-                    val names = (first.propertyNames() + second.propertyNames()).distinct()
-                    names.forEach { name ->
-                        val shown = if (isDeclaredName(commandClass, name)) {
-                            name.filterNot(Char::isISOControl)
-                        } else {
-                            JsonReadFailures.MAP_KEY
-                        }
-                        val at = if (path.isEmpty()) shown else "$path.$shown"
-                        if (!first.has(name) || !second.has(name)) {
-                            into += at
-                        } else {
-                            collectDiffPaths(commandClass, at, first.get(name), second.get(name), into)
-                        }
-                    }
-                }
-                first.isArray && second.isArray -> {
-                    if (first.size() != second.size()) {
-                        into += path.ifEmpty { ROOT_PATH }
-                    }
-                    for (index in 0 until minOf(first.size(), second.size())) {
-                        collectDiffPaths(commandClass, "$path[$index]", first.get(index), second.get(index), into)
-                    }
-                }
-                first != second -> into += path.ifEmpty { ROOT_PATH }
-            }
+        /** Where two bodies of [type] differ: the properties its own writer names, [ROOT_PATH] for anything else. */
+        private fun differing(type: Class<*>, first: JsonNode, second: JsonNode): Set<String> {
+            val declared = CommandBodyJson.properties(type)
+            if (declared == null || !first.isObject || !second.isObject) return setOf(ROOT_PATH)
+            return (first.propertyNames() + second.propertyNames())
+                .filter { first.get(it) != second.get(it) }
+                .mapTo(LinkedHashSet()) { if (it in declared) it else ROOT_PATH }
         }
 
         private fun describe(call: Sent, fullName: Boolean): String {

@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.spi.call
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonValue
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
@@ -56,10 +58,21 @@ class DecidingCommandTest {
 
     data class Shaped(val obj: Any, val arr: Any)
 
-    class SecretGrants(
-        val sku: String,
+    class ScopedCredentials(
+        val grant: String,
         @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val grants: MutableMap<String, String>,
     )
+
+    class AnyProps(
+        val sku: String,
+        private val extra: Map<String, String>,
+    ) {
+        @JsonAnyGetter
+        fun extra(): Map<String, String> = extra
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    data class WrappedReserve(val sku: String)
 
     class Token(@JsonValue val value: String)
 
@@ -215,9 +228,9 @@ class DecidingCommandTest {
     }
 
     @Test
-    fun `differing bodies report nested, array and redacted map key paths without values`() {
+    fun `differing bodies report only top-level declared properties and never nested or dynamic keys or values`() {
         val secret = "s3cret"
-        // Nested array element path: lines[2].sku
+        // Nested array element differences report only the top-level property name
         run {
             val deciding = deciding()
             val lines = listOf(Line("a", 1), Line("b", 2), Line("c-$secret", 3))
@@ -227,24 +240,24 @@ class DecidingCommandTest {
             val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Order(changed), "i-1", stock)) }
                 .exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert().contains("differing at: lines[2].sku").doesNotContain(secret)
+            failure!!.message.assert().contains("differing at: lines)").doesNotContain("sku", secret)
         }
-        // Array size mismatch and dynamic map keys redacted as {key} without exposing caller keys or values
+        // Map keys colliding case-insensitively with nested property names (Line.qty) stay unexposed
         run {
             val deciding = deciding()
-            deciding.nextRequestId(
-                CommandRequest.of(Order(listOf(Line("a", 1)), mapOf("gone-$secret" to secret)), "i-1", stock),
-            )
+            val firstMeta = mapOf("Qty" to "1-$secret", "gone-$secret" to secret)
+            deciding.nextRequestId(CommandRequest.of(Order(listOf(Line("a", 1)), firstMeta), "i-1", stock))
             deciding.nextAttempt()
-            val next = Order(listOf(Line("a", 1), Line("b", 2)), mapOf("bad\n$secret" to secret))
+            val nextMeta = mapOf("Qty" to "2-$secret", "bad\n$secret" to secret)
+            val next = Order(listOf(Line("a", 1), Line("b", 2)), nextMeta)
             val failure = runCatching { deciding.nextRequestId(CommandRequest.of(next, "i-1", stock)) }
                 .exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
             failure!!.message.assert()
-                .contains("differing at: lines, meta.{key}")
-                .doesNotContain(secret, "gone", "bad", "\n")
+                .contains("differing at: lines, meta)")
+                .doesNotContain("Qty", "qty", "{key}", secret, "gone", "bad", "\n")
         }
-        // Shape changes (object -> scalar, array -> scalar) name the differing declared field without values
+        // Shape changes (object -> scalar, array -> scalar) name the differing top-level property without values
         run {
             val deciding = deciding()
             val first = Shaped(mapOf("k" to secret), listOf(secret))
@@ -254,29 +267,29 @@ class DecidingCommandTest {
             val failure = runCatching { deciding.nextRequestId(CommandRequest.of(second, "i-1", stock)) }
                 .exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert().contains("differing at: obj, arr").doesNotContain(secret)
+            failure!!.message.assert().contains("differing at: obj, arr)").doesNotContain(secret)
         }
-        // Mutated write-only map redacts both personal-identifier keys and values on same-instance retry
+        // Mutated write-only map whose dynamic key ("Grant") matches a declared property in another case stays redacted
         run {
             val deciding = deciding()
             val grants = mutableMapOf("alice@example.com" to "read-$secret")
-            val request = CommandRequest.of(SecretGrants("sku-1", grants), "i-1", stock)
+            val request = CommandRequest.of(ScopedCredentials("read-$secret", grants), "i-1", stock)
             deciding.nextRequestId(request)
             grants["alice@example.com"] = "write-$secret"
             grants["bob@example.com"] = "admin-$secret"
+            grants["Grant"] = "owner-$secret"
             deciding.nextAttempt()
             val failure = runCatching { deciding.nextRequestId(request) }.exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
             failure!!.message.assert()
-                .contains("differing at: grants.{key}")
-                .doesNotContain("alice@example.com", "bob@example.com", "sku-1", secret)
+                .contains("differing at: grants)")
+                .doesNotContain("Grant", "{key}", "alice@example.com", "bob@example.com", secret)
         }
     }
 
     @Test
-    fun `differing bodies report root-level JsonValue and cap paths beyond ten without values`() {
+    fun `differing bodies report body placeholder when root properties are dynamic, wrapped or non-object`() {
         val secret = "s3cret"
-        // Scalar and array @JsonValue roots report (body) without values
         run {
             val deciding = deciding()
             deciding.nextRequestId(CommandRequest.of(Token("t1-$secret"), "i-1", stock))
@@ -284,7 +297,7 @@ class DecidingCommandTest {
             val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Token("t2-$secret"), "i-1", stock)) }
                 .exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert().contains("differing at: (body)").doesNotContain(secret)
+            failure!!.message.assert().contains("differing at: (body))").doesNotContain(secret)
         }
         run {
             val deciding = deciding()
@@ -294,21 +307,30 @@ class DecidingCommandTest {
                 deciding.nextRequestId(CommandRequest.of(Tags(listOf("a-$secret", "b-$secret")), "i-1", stock))
             }.exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert().contains("differing at: (body)").doesNotContain(secret)
+            failure!!.message.assert().contains("differing at: (body))").doesNotContain(secret)
         }
-        // More than 10 differing paths are capped with a count of omitted paths
+        // @JsonAnyGetter entries colliding case-insensitively with declared root properties report (body)
         run {
             val deciding = deciding()
-            val first = Order((1..12).map { Line("v1-$it-$secret", 1) })
-            val second = Order((1..12).map { Line("v2-$it-$secret", 1) })
+            val first = AnyProps("sku-1", mapOf("Sku" to "v1-$secret"))
+            val second = AnyProps("sku-1", mapOf("Sku" to "v2-$secret"))
             deciding.nextRequestId(CommandRequest.of(first, "i-1", stock))
             deciding.nextAttempt()
             val failure = runCatching { deciding.nextRequestId(CommandRequest.of(second, "i-1", stock)) }
                 .exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert()
-                .contains("differing at: lines[0].sku", "lines[9].sku", "and 2 more")
-                .doesNotContain("lines[10].sku", secret)
+            failure!!.message.assert().contains("differing at: (body))").doesNotContain("Sku", "sku", secret)
+        }
+        // A wrapper-object root key that is not a declared property reports (body)
+        run {
+            val deciding = deciding()
+            deciding.nextRequestId(CommandRequest.of(WrappedReserve("a-$secret"), "i-1", stock))
+            deciding.nextAttempt()
+            val failure = runCatching {
+                deciding.nextRequestId(CommandRequest.of(WrappedReserve("b-$secret"), "i-1", stock))
+            }.exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert().contains("differing at: (body))").doesNotContain("sku", secret)
         }
     }
 

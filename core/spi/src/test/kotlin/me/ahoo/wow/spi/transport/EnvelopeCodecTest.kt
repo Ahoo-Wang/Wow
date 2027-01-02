@@ -424,17 +424,25 @@ class EnvelopeCodecTest {
         )
         assertThrows<IllegalArgumentException> { EnvelopeCodec.stateEventOf(mismatchedBytes) }
 
-        listOf("\"{}\"", "\"secret-canary\"", "[1]", "7", "true").forEach { nonObject ->
-            val badEventBody = (written.payload as ObjectNode).deepCopy().apply {
-                (get("events")[0] as ObjectNode).set("body", tree(nonObject))
-            }
-            val badBodyBytes = EnvelopeCodec.encode(
-                Envelope(written.kind, written.id, written.type, badEventBody, written.transport),
+        listOf("\"PAID\"", "[1]", "7", "true").forEach { nonObjectBody ->
+            val nonObjectEvent = record().copyWith(
+                events = listOf(StateEventPayload.ofText("shop.order.Paid", 2, nonObjectBody)),
             )
-            assertThrows<Exception> { EnvelopeCodec.stateEventOf(badBodyBytes) }
-                .message.assert().contains("body").doesNotContain("secret-canary")
+            val decoded = EnvelopeCodec.stateEventOf(EnvelopeCodec.placed(nonObjectEvent, 1).value)
+            decoded.events.single().body.assert().isEqualTo(tree(nonObjectBody))
+        }
+        val payload = written.payload as ObjectNode
+        val nullEventBody = payload.deepCopy().apply {
+            (get("events")[0] as ObjectNode).putNull("body")
+        }
+        val nullBodyBytes = EnvelopeCodec.encode(
+            Envelope(written.kind, written.id, written.type, nullEventBody, written.transport),
+        )
+        assertThrows<Exception> { EnvelopeCodec.stateEventOf(nullBodyBytes) }
+            .message.assert().contains("body")
 
-            val badState = (written.payload as ObjectNode).deepCopy().apply {
+        listOf("\"{}\"", "\"secret-canary\"", "[1]", "7", "true").forEach { nonObject ->
+            val badState = payload.deepCopy().apply {
                 (get("state") as ObjectNode).set("state", tree(nonObject))
             }
             val badStateBytes = EnvelopeCodec.encode(
