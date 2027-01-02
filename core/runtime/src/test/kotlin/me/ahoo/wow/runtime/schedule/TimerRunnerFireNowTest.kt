@@ -410,16 +410,17 @@ class TimerRunnerFireNowTest {
                 leftManual.status.assert().isEqualTo(TimerStatus.FIRING)
                 leftManual.dueAt.assert().isEqualTo(baseNow.toEpochMilli() - 1_000)
 
-                listOf(TimerStatus.CANCELLED, TimerStatus.FIRED, TimerStatus.PARKED).forEachIndexed { idx, status ->
-                    val base = putSettled(store, "status-$idx", status)
-                    runner.manualJobs.claim(base.owner, "k")
-                        .assert().isEqualTo(ManualTimerClaim.None)
-                    if (status == TimerStatus.PARKED) {
-                        val parkedRes = runner.fireNow(base.owner, "k")
-                        parkedRes.status.assert().isEqualTo(TriggerStatus.PARKED)
-                        parkedRes.reason.assert().isNotNull().contains("parked ()")
+                listOf(TimerStatus.CANCELLED, TimerStatus.FIRED, TimerStatus.PARKING, TimerStatus.PARKED)
+                    .forEachIndexed { idx, status ->
+                        val base = putSettled(store, "status-$idx", status)
+                        runner.manualJobs.claim(base.owner, "k").assert().isEqualTo(ManualTimerClaim.None)
+                        if (status == TimerStatus.PARKED || status == TimerStatus.PARKING) {
+                            val res = runner.fireNow(base.owner, "k")
+                            res.status.assert().isEqualTo(TriggerStatus.PARKED)
+                            res.timerStatus.assert().isEqualTo(status)
+                            res.reason.assert().isNotNull().contains("${status.name.lowercase()} ()")
+                        }
                     }
-                }
                 runner.stop()
             } finally {
                 loop.close()

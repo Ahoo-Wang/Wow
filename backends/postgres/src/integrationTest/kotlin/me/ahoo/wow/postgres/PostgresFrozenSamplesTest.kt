@@ -226,6 +226,7 @@ class PostgresFrozenSamplesTest {
         writeTimer(timers, expected.pendingCronTimer)
         writeTimer(timers, expected.pendingAtTimer)
         writeTimer(timers, expected.firingTimer)
+        writeTimer(timers, expected.parkingTimer)
         writeTimer(timers, expected.parkedTimer)
         writeTimer(timers, expected.firedTimer)
         writeCancelledTimer(timers, expected.cancelledTimer)
@@ -462,6 +463,7 @@ class PostgresFrozenSamplesTest {
             expected.pendingCronTimer,
             expected.pendingAtTimer,
             expected.firingTimer,
+            expected.parkingTimer,
             expected.parkedTimer,
             expected.firedTimer,
             expected.cancelledTimer,
@@ -471,10 +473,15 @@ class PostgresFrozenSamplesTest {
         }
         timers.due(setOf(ORDER_PARTITION), until = FIXED_TIME + 44_000L, perPartition = 10).assert().isEmpty()
         timers.due(setOf(ORDER_PARTITION), until = FIXED_TIME + 50_000L, perPartition = 10).assert()
-            .containsExactly(expected.firingTimer)
+            .containsExactly(expected.firingTimer, expected.parkingTimer)
         timers.due(setOf(ORDER_PARTITION), until = FIXED_TIME + 120_000L, perPartition = 10).assert()
-            .containsExactly(expected.firingTimer, expected.pendingCronTimer, expected.pendingAtTimer)
-        timers.parked(ORDER_REF).assert().containsExactly(expected.parkedTimer)
+            .containsExactly(
+                expected.firingTimer,
+                expected.parkingTimer,
+                expected.pendingCronTimer,
+                expected.pendingAtTimer,
+            )
+        timers.parked(ORDER_REF).assert().containsExactly(expected.parkedTimer, expected.parkingTimer)
     }
 
     private suspend fun verifyReservations(

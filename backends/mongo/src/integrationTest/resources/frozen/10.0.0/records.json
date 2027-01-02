@@ -1527,6 +1527,65 @@
       "attempts" : {
         "$numberInt" : "3"
       },
+      "body" : "{\"reason\":\"parking\"}",
+      "causation_id" : "shop.order/t1/ord-1@2",
+      "command_type" : "shop.order.Cancel",
+      "correlation_id" : "corr-timer-parking",
+      "due_at" : {
+        "$numberLong" : "1760950848000"
+      },
+      "headers" : {
+        "app_id" : "scheduler"
+      },
+      "key" : "parking-job",
+      "operator" : {
+        "acted_elsewhere" : true,
+        "id" : "u-op",
+        "tenant_id" : "t1"
+      },
+      "outcome" : "downstream-503",
+      "owner_id" : "u-owner",
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "rule" : {
+        "type" : "after",
+        "millis" : {
+          "$numberLong" : "35000"
+        }
+      },
+      "skipped" : {
+        "$numberLong" : "0"
+      },
+      "slot" : {
+        "$numberLong" : "1"
+      },
+      "slot_due_at" : {
+        "$numberLong" : "1760950835000"
+      },
+      "source_append_id" : "append-1",
+      "source_request_id" : "req-tm-parking-1",
+      "space_id" : "sp-1",
+      "status" : "parking",
+      "target_aggregate" : "order",
+      "target_context" : "shop",
+      "target_id" : "ord-1",
+      "target_tenant_id" : "t1",
+      "timer_id" : "tm-parking-1",
+      "version" : {
+        "$numberInt" : "2"
+      }
+    }, {
+      "_id" : {
+        "$oid" : "000000000000000000000007"
+      },
+      "aggregate" : {
+        "id" : "ord-1",
+        "tenant_id" : "t1"
+      },
+      "attempts" : {
+        "$numberInt" : "3"
+      },
       "body" : "{\"reason\":\"timeout\"}",
       "causation_id" : "shop.order/t1/ord-1@2",
       "command_type" : "shop.order.Cancel",

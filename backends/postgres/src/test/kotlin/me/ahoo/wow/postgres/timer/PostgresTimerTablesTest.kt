@@ -32,7 +32,7 @@ class PostgresTimerTablesTest {
                 "(PARTITION BY partition ORDER BY due_at, timer_id) AS partition_rank FROM ((SELECT 0 AS branch, * " +
                 "FROM (SELECT due.* FROM unnest(?::integer[]) AS owned(partition) CROSS JOIN LATERAL (SELECT " +
                 "${PostgresTimerTables.COLUMNS} FROM \"wow_timer__shop__order\" WHERE partition = owned.partition " +
-                "AND status IN ('pending', 'firing') AND due_at <= ? ORDER BY due_at, timer_id LIMIT ?) AS due) " +
+                "AND status IN ('pending', 'firing', 'parking') AND due_at <= ? ORDER BY due_at, timer_id LIMIT ?) AS due) " +
                 "AS timers)) AS merged) AS ranked WHERE partition_rank <= ?) AS timer ON true " +
                 "ORDER BY timer.due_at, timer.timer_id",
         )
@@ -42,8 +42,8 @@ class PostgresTimerTablesTest {
     fun `the read on past skipped timers should take one partition after the row read last`() {
         val tables = PostgresTimerTables("shop")
         tables.dueAfter(listOf(tables.aggregate("order"))).assert().contains(
-            "FROM \"wow_timer__shop__order\" WHERE partition = ? AND status IN ('pending', 'firing') AND due_at <= ? " +
-                "AND (due_at, timer_id) > (?, ?) ORDER BY due_at, timer_id LIMIT ?",
+            "FROM \"wow_timer__shop__order\" WHERE partition = ? AND status IN ('pending', 'firing', 'parking') " +
+                "AND due_at <= ? AND (due_at, timer_id) > (?, ?) ORDER BY due_at, timer_id LIMIT ?",
         )
     }
 }

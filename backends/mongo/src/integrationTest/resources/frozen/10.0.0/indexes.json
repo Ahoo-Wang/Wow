@@ -250,7 +250,7 @@
     },
     "partialFilterExpression" : {
       "status" : {
-        "$in" : [ "pending", "firing" ]
+        "$in" : [ "pending", "firing", "parking" ]
       }
     }
   }, {
@@ -287,7 +287,9 @@
       }
     },
     "partialFilterExpression" : {
-      "status" : "parked"
+      "status" : {
+        "$in" : [ "parking", "parked" ]
+      }
     }
   } ],
   "wow_timer_aggregate" : [ ]

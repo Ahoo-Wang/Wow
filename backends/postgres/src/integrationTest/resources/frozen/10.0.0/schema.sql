@@ -131,9 +131,9 @@ CREATE TABLE IF NOT EXISTS "wow_timer__shop__order" (
     CONSTRAINT "wow_timer__shop__order__pkey" PRIMARY KEY (aggregate_tenant_id, aggregate_id, key)
 );
 
-CREATE INDEX IF NOT EXISTS "wow_timer__shop__order__due" ON "wow_timer__shop__order" (partition, due_at, timer_id) WHERE status IN ('pending', 'firing');
+CREATE INDEX IF NOT EXISTS "wow_timer__shop__order__due" ON "wow_timer__shop__order" (partition, due_at, timer_id) WHERE status IN ('pending', 'firing', 'parking');
 
-CREATE INDEX IF NOT EXISTS "wow_timer__shop__order__parked" ON "wow_timer__shop__order" (target_context, target_aggregate, target_tenant_id, target_id) WHERE status = 'parked';
+CREATE INDEX IF NOT EXISTS "wow_timer__shop__order__parked" ON "wow_timer__shop__order" (target_context, target_aggregate, target_tenant_id, target_id) WHERE status IN ('parking', 'parked');
 
 CREATE TABLE IF NOT EXISTS "wow_reservation__shop__order" (
     tenant_id text COLLATE "C" NOT NULL,

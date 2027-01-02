@@ -299,6 +299,7 @@ me.ahoo.wow.spi.subscription.FailureClass.SYSTEMIC=systemic
 me.ahoo.wow.spi.subscription.FailureClass.BACKPRESSURE=backpressure
 me.ahoo.wow.spi.timer.TimerStatus.PENDING=pending
 me.ahoo.wow.spi.timer.TimerStatus.FIRING=firing
+me.ahoo.wow.spi.timer.TimerStatus.PARKING=parking
 me.ahoo.wow.spi.timer.TimerStatus.FIRED=fired
 me.ahoo.wow.spi.timer.TimerStatus.CANCELLED=cancelled
 me.ahoo.wow.spi.timer.TimerStatus.PARKED=parked

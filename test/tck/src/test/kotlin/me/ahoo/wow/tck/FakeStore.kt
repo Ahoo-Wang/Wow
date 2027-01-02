@@ -319,10 +319,13 @@ internal class FakeStore(
             }
 
             override suspend fun due(partitions: Set<Int>, until: Long, perPartition: Int): List<Timer> =
-                across().filter { it.status == TimerStatus.PENDING && it.dueAt <= until }
+                across().filter {
+                    it.status in setOf(TimerStatus.PENDING, TimerStatus.FIRING, TimerStatus.PARKING) &&
+                        it.dueAt <= until
+                }
 
             override suspend fun parked(target: AggregateRef): List<Timer> =
-                across().filter { it.status == TimerStatus.PARKED && it.target == target }
+                across().filter { it.status in setOf(TimerStatus.PARKING, TimerStatus.PARKED) && it.target == target }
         },
     )
 

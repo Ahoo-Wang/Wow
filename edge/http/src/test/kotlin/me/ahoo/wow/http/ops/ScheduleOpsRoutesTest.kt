@@ -380,6 +380,42 @@ class ScheduleOpsRoutesTest {
     }
 
     @Test
+    fun `fire-timer route should report parked with timerStatus parking for a PARKING timer`(): Unit = runBlocking {
+        val (node, timers) = startNode()
+        val orderRef = orderType.ref(Caller.DEFAULT_TENANT, "o-parking")
+        node.context("shop").coordinator.execute(
+            model,
+            Command(
+                "c-parking",
+                "r-parking",
+                orderRef,
+                CreateOrder(50),
+                operator = Operator("admin", Caller.DEFAULT_TENANT),
+                wait = WaitPlan.COMMITTED,
+            ),
+        )
+        awaitUntil { timers.find(orderRef, "payment-grace-period")?.status == TimerStatus.PENDING }
+        val loaded = checkNotNull(timers.find(orderRef, "payment-grace-period"))
+        timers.settle(
+            listOf(
+                me.ahoo.wow.spi.timer.TimerChange.of(
+                    loaded,
+                    loaded.copyWith(status = TimerStatus.PARKING, attempts = 3, outcome = "down"),
+                ),
+            ),
+        ).single().assert().isTrue()
+
+        val response = client(node).postOps(
+            "${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}",
+            """{"context":"shop","aggregate":"order","id":"o-parking","key":"payment-grace-period"}""",
+            tenant = Caller.DEFAULT_TENANT,
+        )
+        response.status.assert().isEqualTo(200)
+        response.body!!["status"].asString().assert().isEqualTo("parked")
+        response.body!!["timerStatus"].asString().assert().isEqualTo("parking")
+    }
+
+    @Test
     fun `run-job route should authorize operationally and return structured JSON results`(): Unit = runBlocking {
         val (node, _) = startNode()
         val orderRef = orderType.ref(Caller.DEFAULT_TENANT, "o-1")

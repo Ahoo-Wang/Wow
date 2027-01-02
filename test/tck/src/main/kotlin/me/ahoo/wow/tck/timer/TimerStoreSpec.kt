@@ -616,20 +616,36 @@ abstract class TimerStoreSpec {
     fun `parked timers are found by their target and leave the due ones`(): Unit = runBlocking {
         val first = timer(key = "first", dueAt = DUE + 1)
         val second = timer(key = "second", dueAt = DUE)
+        val third = timer(key = "third", dueAt = DUE + 2)
         val other = timer(key = "other", target = target.type.ref("tenant", "other-$run"))
-        listOf(first, second, other).forEach { store.put(it) }
+        listOf(first, second, third, other).forEach { store.put(it) }
         val parkedFirst = first.copyWith(status = TimerStatus.PARKED, attempts = 3, outcome = "down")
         val parkedSecond = second.copyWith(status = TimerStatus.PARKED, attempts = 3, outcome = "down")
+        val parkingThird = third.copyWith(
+            status = TimerStatus.PARKING,
+            attempts = 3,
+            outcome = "down",
+            dueAt = DUE + CLAIM,
+        )
         settle(first, parkedFirst).assert().isTrue()
         settle(second, parkedSecond).assert().isTrue()
-        store.parked(target).assert().containsExactly(parkedSecond, parkedFirst)
-        store.due(partitions, DUE + 10, LIMIT).assert().containsExactly(other)
+        settle(third, parkingThird).assert().isTrue()
+        // parked(target) includes both PARKING and PARKED, ordered earliest dueAt first.
+        store.parked(target).assert().containsExactly(parkedSecond, parkedFirst, parkingThird)
+        // PARKING leaves due before its claim deadline and returns once its claim lapses, reclaimable to PARKING/PARKED.
+        store.due(partitions, DUE + CLAIM - 1, LIMIT).assert().containsExactly(other)
+        store.due(partitions, DUE + CLAIM, LIMIT).assert().containsExactly(other, parkingThird)
+        val reclaimed = parkingThird.copyWith(dueAt = DUE + 2 * CLAIM)
+        settle(parkingThird, reclaimed).assert().isTrue()
+        store.due(partitions, DUE + 2 * CLAIM - 1, LIMIT).assert().containsExactly(other)
         // Retrying puts one back.
-        val retried = parkedSecond.copyWith(status = TimerStatus.PENDING, attempts = 0)
-        settle(parkedSecond, retried).assert().isTrue()
-        store.parked(target).assert().containsExactly(parkedFirst)
-        // A cancel takes a parked timer too.
+        settle(parkedSecond, parkedSecond.copyWith(status = TimerStatus.PENDING, attempts = 0)).assert().isTrue()
+        store.parked(target).assert().containsExactly(parkedFirst, reclaimed)
+        // cancel and cancelAll take both PARKED and PARKING timers.
         store.cancel(owner, "first", 1).assert().isTrue()
+        store.parked(target).assert().containsExactly(reclaimed)
+        store.cancelAll(owner, 1).assert().isEqualTo(3)
+        store.find(owner, "third")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
         store.parked(target).assert().isEmpty()
     }
 

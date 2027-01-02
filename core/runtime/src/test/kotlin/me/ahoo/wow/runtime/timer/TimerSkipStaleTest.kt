@@ -182,6 +182,55 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         parkedAt().assert().isEqualTo(f2)
     }
 
+    @Test
+    fun `a skip that read PARKING held before settle while retry re-parks at F2 cancels nothing and answers STALE`():
+        Unit = runTimerTest {
+        // Hold the first PARKED transition so the timer stays PARKING with its ledger entry P1 already recorded.
+        val atParked = CompletableDeferred<Unit>()
+        val releaseParked = CompletableDeferred<Unit>()
+        var heldFirstParked = false
+        val parkingGatedStore = object : TimerStore by gatedStore {
+            override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+                if (!heldFirstParked && changes.any { it.next.status == TimerStatus.PARKED }) {
+                    heldFirstParked = true
+                    atParked.complete(Unit)
+                    releaseParked.await()
+                }
+                return gatedStore.settle(changes)
+            }
+        }
+        answers["pay"] = IllegalStateException("down")
+        store.put(timer("pay"))
+        val runner = TimerRunner(SHOP, parkingGatedStore, gated, firer, loop(maxAttempts = 1)).also { runners += it }
+        runner.startPartition(0)
+        withTimeout(10.seconds) { atParked.await() }
+        status("pay").status.assert().isEqualTo(TimerStatus.PARKING)
+        val f1 = parkedAt()!!
+        val p1 = parkingId()
+
+        // Hold the skip after it reads the PARKING row and passes the P1 fence, right before store.settle.
+        armSettle.set(true)
+        val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
+        val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), p1) }
+        withTimeout(10.seconds) { settleHeld.await() }
+
+        // Operator Y retries: settles PARKING -> PENDING, resolves P1; loop re-fires, fails, and parks anew under P2.
+        clock.advance(1.seconds)
+        runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
+        releaseParked.complete(Unit)
+        awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() == f1 + 1_000 }
+        val f2 = parkedAt()!!
+        val p2 = parkingId()
+        p2.assert().isNotEqualTo(p1)
+
+        // Operator X resumes: first settle fails, second pass re-checks P1 != P2 and must NOT cancel the P2 timer!
+        settleProceed.complete(Unit)
+        skipping.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
+        status("pay").status.assert().isEqualTo(TimerStatus.PARKED)
+        parkingId().assert().isEqualTo(p2)
+        parkedAt().assert().isEqualTo(f2)
+    }
+
     /** How the operator is left without the answer of a resolve that reached the ledger, and what the next calls meet. */
     enum class Lost { BROKEN_CONNECTION, CALLER_GONE, OUTAGE }
 

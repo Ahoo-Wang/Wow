@@ -57,6 +57,9 @@ class ScheduledTimer internal constructor(
         /** Claimed while sending its slot. */
         FIRING,
 
+        /** Claimed while finishing parking after exhausting its attempts. */
+        PARKING,
+
         /** Its last slot is sent, and settled by its target. */
         FIRED,
 
@@ -88,6 +91,7 @@ internal fun Timer.toScheduledTimer(): ScheduledTimer = ScheduledTimer(
     status = when (status) {
         TimerStatus.PENDING -> ScheduledTimer.Status.PENDING
         TimerStatus.FIRING -> ScheduledTimer.Status.FIRING
+        TimerStatus.PARKING -> ScheduledTimer.Status.PARKING
         TimerStatus.FIRED -> ScheduledTimer.Status.FIRED
         TimerStatus.CANCELLED -> ScheduledTimer.Status.CANCELLED
         TimerStatus.PARKED -> ScheduledTimer.Status.PARKED

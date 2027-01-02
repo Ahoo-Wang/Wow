@@ -75,8 +75,8 @@ import kotlin.time.Duration
  * [conditionalUpsert]) whose filter admits only another timer at the same or a later version; a cancel is a
  * conditional update; a settle is one unordered bulk write of conditional updates per collection, each on the document
  * as it was loaded. The due read first checks the registry for unseen collections of this context, then reads each
- * known collection directly over its partial index on `(partition, due_at, timer_id)` of the PENDING and FIRING
- * (claimed) timers, ordered by `(partition, due_at, timer_id)` with no `$unionWith` and no blocking `SORT`
+ * known collection directly over its partial index on `(partition, due_at, timer_id)` of the PENDING, FIRING and
+ * PARKING (claimed) timers, ordered by `(partition, due_at, timer_id)` with no `$unionWith` and no blocking `SORT`
  * (`scanAndOrder`). Under empty or normal load each collection takes one bounded `find`; if a probe saturates, the
  * store advances past every completed partition so a backlog in one partition never starves another, then merges and
  * caps each partition to `perPartition` in memory ([MongoTimerMerge]). A timer whose rule this version cannot read
@@ -461,7 +461,7 @@ class MongoTimerStore(
             Filters.eq(TARGET_AGGREGATE, target.type.name),
             Filters.eq(TARGET_TENANT_ID, target.tenantId),
             Filters.eq(TARGET_ID, target.id),
-            Filters.eq(STATUS, WireNames.of(TimerStatus.PARKED)),
+            Filters.`in`(STATUS, PARKED_STATUSES),
         )
         val rows = currentCollections().flatMap { collection ->
             collection.timers.find(filter).mapClosing { dueRowOf(it, collection.aggregate) }
@@ -484,7 +484,7 @@ class MongoTimerStore(
     )
 
     private fun cancellable(version: Int): Bson = Filters.and(
-        Filters.`in`(STATUS, listOf(TimerStatus.PENDING, TimerStatus.FIRING, TimerStatus.PARKED).map(WireNames::of)),
+        Filters.`in`(STATUS, CANCELLABLE_STATUSES),
         Filters.lte(VERSION, version),
     )
 
@@ -567,7 +567,10 @@ class MongoTimerStore(
         const val TIMER_KEY = "timer_key"
         const val DUE_INDEX = "timer_due"
         const val PARKED_INDEX = "timer_parked"
-        val DUE_STATUSES = listOf(TimerStatus.PENDING, TimerStatus.FIRING).map(WireNames::of)
+        val DUE_STATUSES = listOf(TimerStatus.PENDING, TimerStatus.FIRING, TimerStatus.PARKING).map(WireNames::of)
+        val PARKED_STATUSES = listOf(TimerStatus.PARKING, TimerStatus.PARKED).map(WireNames::of)
+        val CANCELLABLE_STATUSES =
+            listOf(TimerStatus.PENDING, TimerStatus.FIRING, TimerStatus.PARKING, TimerStatus.PARKED).map(WireNames::of)
 
         /** The aggregate a timer belongs to, `{tenant_id, id}`. */
         const val OWNER = "aggregate"

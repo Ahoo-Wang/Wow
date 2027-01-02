@@ -35,9 +35,9 @@ import java.sql.Types
  * counter from 1. The target takes four columns; the body is the command's JSON as text, given back as written; the
  * causation is two nullable columns, both null or both set; the operator is three nullable columns,
  * `operator_id`, `operator_tenant_id` and `operator_acted_elsewhere`; the scope the command is sent in is two nullable
- * columns, `owner_id` and `space_id`. A partial index on `(partition, due_at, timer_id)` of the PENDING and FIRING
- * (claimed) timers serves the due read, each table's branch of it, and one on the target of the PARKED timers serves a
- * retry.
+ * columns, `owner_id` and `space_id`. A partial index on `(partition, due_at, timer_id)` of the PENDING, FIRING and
+ * PARKING (claimed) timers serves the due read, each table's branch of it, and one on the target of the PARKING and
+ * PARKED timers serves a retry or skip.
  */
 internal class PostgresTimerTables(private val context: String) {
     /** The registry's statements and the registry itself. */
@@ -118,7 +118,7 @@ internal class PostgresTimerTables(private val context: String) {
      */
     fun due(tables: List<AggregateTimerTable>): String = unioned(tables, perPartition = true) { table ->
         "SELECT due.* FROM unnest(?::integer[]) AS owned(partition) CROSS JOIN LATERAL (SELECT $COLUMNS " +
-            "FROM ${table.table} WHERE partition = owned.partition AND status IN ('pending', 'firing') " +
+            "FROM ${table.table} WHERE partition = owned.partition AND status IN ('pending', 'firing', 'parking') " +
             "AND due_at <= ? ORDER BY due_at, timer_id LIMIT ?) AS due"
     }
 
@@ -129,17 +129,17 @@ internal class PostgresTimerTables(private val context: String) {
      * the due time and the timer id read last, limit; then limit.
      */
     fun dueAfter(tables: List<AggregateTimerTable>): String = unioned(tables) { table ->
-        "SELECT $COLUMNS FROM ${table.table} WHERE partition = ? AND status IN ('pending', 'firing') AND due_at <= ? " +
-            "AND (due_at, timer_id) > (?, ?) ORDER BY due_at, timer_id LIMIT ?"
+        "SELECT $COLUMNS FROM ${table.table} WHERE partition = ? AND status IN ('pending', 'firing', 'parking') " +
+            "AND due_at <= ? AND (due_at, timer_id) > (?, ?) ORDER BY due_at, timer_id LIMIT ?"
     }
 
     /**
-     * The PARKED timers of a target across [tables], as [due] reads them. Parameters: the context, then per table the
-     * target's context, aggregate, tenant and id; then the limit.
+     * The PARKING and PARKED timers of a target across [tables], as [due] reads them. Parameters: the context, then
+     * per table the target's context, aggregate, tenant and id; then the limit.
      */
     fun parked(tables: List<AggregateTimerTable>): String = unioned(tables) { table ->
         "SELECT $COLUMNS FROM ${table.table} WHERE target_context = ? AND target_aggregate = ? " +
-            "AND target_tenant_id = ? AND target_id = ? AND status = 'parked'"
+            "AND target_tenant_id = ? AND target_id = ? AND status IN ('parking', 'parked')"
     }
 
     /**
@@ -241,9 +241,9 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
         )
         """.trimIndent(),
         "CREATE INDEX IF NOT EXISTS \"$dueIndex\" ON $table (partition, due_at, timer_id) " +
-            "WHERE status IN ('pending', 'firing')",
+            "WHERE status IN ('pending', 'firing', 'parking')",
         "CREATE INDEX IF NOT EXISTS \"$parkedIndex\" ON $table " +
-            "(target_context, target_aggregate, target_tenant_id, target_id) WHERE status = 'parked'",
+            "(target_context, target_aggregate, target_tenant_id, target_id) WHERE status IN ('parking', 'parked')",
     )
 
     /**
@@ -272,11 +272,12 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
 
     /** Parameters: version, the owner's two columns, key, version. */
     val cancel = "UPDATE $table SET status = 'cancelled', version = greatest(version, ?) " +
-        "WHERE ${PostgresTimerTables.OWNER} AND key = ? AND status IN ('pending', 'firing', 'parked') AND version <= ?"
+        "WHERE ${PostgresTimerTables.OWNER} AND key = ? AND status IN ('pending', 'firing', 'parking', 'parked') " +
+        "AND version <= ?"
 
     /** Parameters: version, the owner's two columns, version. */
     val cancelAll = "UPDATE $table SET status = 'cancelled', version = greatest(version, ?) " +
-        "WHERE ${PostgresTimerTables.OWNER} AND status IN ('pending', 'firing', 'parked') AND version <= ?"
+        "WHERE ${PostgresTimerTables.OWNER} AND status IN ('pending', 'firing', 'parking', 'parked') AND version <= ?"
 
     /** Parameters: the owner's two columns, key. */
     val find = "SELECT ${PostgresTimerTables.COLUMNS} FROM $table WHERE ${PostgresTimerTables.OWNER} AND key = ?"
