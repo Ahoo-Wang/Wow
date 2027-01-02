@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.mongo.query.MongoMatchCompiler
 import me.ahoo.wow.mongo.query.MongoSnapshotDocuments
+import me.ahoo.wow.mongo.query.scoped
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.schema.QueryViolation
 import org.bson.Document
@@ -53,7 +54,7 @@ internal object MongoAggregationCompiler {
         val query = admitted.query
         val tieBreakers = admitted.aggregationTieKey.map { MongoSnapshotDocuments.checked(it.path) }
         requireNoMetricAliasedGroupKey(query)
-        add(Aggregates.match(MongoMatchCompiler.compile(query.filter, admitted, scope = scope)))
+        add(Aggregates.match(scoped(MongoMatchCompiler.compile(query.filter, admitted), scope)))
 
         query.elements.forEach { element ->
             val path = admitted.path(element.path)
@@ -85,14 +86,11 @@ internal object MongoAggregationCompiler {
         edgeCandidates(query, admitted)?.let(::add)
         add(group(query, groupId, admitted, tieBreakers))
         add(project(query))
-        val windows = MongoWindows(query)
-        addAll(windows.stages())
         query.metrics.forEach { metric ->
             if (metric is AggregationMetric.Derived) {
-                add(derivedProject(query, metric, windows))
+                add(derivedProject(query, metric))
             }
         }
-        if (windows.windows.isNotEmpty()) add(windows.unset())
         addAll(postGroupStages(query, limit))
     }
 

@@ -30,7 +30,6 @@ import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.HavingExpression
-import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NorFilter
@@ -247,27 +246,9 @@ class MongoQueryCorrectnessIntegrationTest {
                     ),
                 ),
             )
-            // Stored out-of-double-range 1e400 read by an expression must refuse rather than drop the record.
+            // Stored out-of-double-range 1e400 read by a metric expression refuses rather than dropping the record.
             assertThrows<QueryExecutionException> {
                 hugeBackend.aggregate(QueryAdmission.Trusted.aggregate(exprQuery, hugeSchema)).toList()
-            }.message.assert().contains("must be finite")
-            assertThrows<QueryExecutionException> {
-                hugeBackend.countBounded(
-                    QueryAdmission.Trusted.count(
-                        CountQuery(
-                            ExpressionFilter(
-                                AggregationExpression.Binary(
-                                    AggregationExpressionOperator.MULTIPLY,
-                                    AggregationExpression.Field(QueryField("state.amount")),
-                                    AggregationExpression.Constant(2.0),
-                                ),
-                                ComparisonOperator.GT,
-                                0.0,
-                            ),
-                        ),
-                        hugeSchema,
-                    ),
-                )
             }.message.assert().contains("must be finite")
 
             // Computed arithmetic overflow from finite stored inputs (1e308 * 2) is omitted per omitsComputedOverflow.
@@ -565,22 +546,59 @@ class MongoQueryCorrectnessIntegrationTest {
             mongoBackend.aggregate(QueryAdmission.Trusted.aggregate(filtSumQuery, mongoSchema))
                 .toList().single().path("s").doubleValue().assert().isEqualTo(20.0)
 
-            // Sibling decimal predicate AND(amount < 0, amount * 2 > 0) must still refuse stored 1e400 in both orders.
-            val hugeIncluded = listOf("h1" to """{"status":"OK","name":"X","amount":1e400}""")
-            val (hType, hMongo, hMongoSchema) = setupMongo("it_mg_dec_and", hugeIncluded)
-            val (hMem, hMemSchema) = setupMemory(hType, hugeIncluded)
-            val decMiss = LessThanFilter(QueryField("state.amount"), 0)
-            listOf(
-                AndFilter(listOf(decMiss, exprFilter)),
-                AndFilter(listOf(exprFilter, decMiss)),
-            ).forEach { filter ->
-                val metricQuery = AggregationQuery(metrics = listOf(AggregationMetric.Count("n", filter = filter)))
-                assertThrows<QueryExecutionException> {
-                    hMongo.aggregate(QueryAdmission.Trusted.aggregate(metricQuery, hMongoSchema)).toList()
-                }.message.assert().contains("must be finite")
-                assertThrows<QueryExecutionException> {
-                    hMem.aggregate(QueryAdmission.Trusted.aggregate(metricQuery, hMemSchema)).toList()
-                }
+            // Array-field OR beside ExpressionFilter keeps native array-element semantics.
+            val arrayDocs = listOf(
+                "arr-1" to """{"status":"OK","keywords":["x","y"],"amount":10.5}""",
+                "arr-2" to """{"status":"OK","keywords":["z"],"amount":10.5}""",
+            )
+            val (arrType, arrMongo, arrMongoSchema) = setupMongo("it_mg_arr_or", arrayDocs)
+            val (arrMem, arrMemSchema) = setupMemory(arrType, arrayDocs)
+            val arrOrExpr = OrFilter(
+                listOf(
+                    EqualFilter(QueryField("state.keywords"), "x"),
+                    ExpressionFilter(
+                        AggregationExpression.Binary(
+                            AggregationExpressionOperator.MULTIPLY,
+                            AggregationExpression.Field(QueryField("state.amount")),
+                            AggregationExpression.Constant(2.0),
+                        ),
+                        ComparisonOperator.GT,
+                        1000.0,
+                    ),
+                ),
+            )
+            arrMongo.count(QueryAdmission.Trusted.count(CountQuery(arrOrExpr), arrMongoSchema))
+                .assert().isEqualTo(1L)
+                .isEqualTo(arrMem.count(QueryAdmission.Trusted.count(CountQuery(arrOrExpr), arrMemSchema)))
+
+            // Consistent RANK semantics around 2^53: RANK alone and RANK alongside TOTAL both tie at 1, matching memory.
+            val rankDocs = listOf(
+                "k1" to """{"status":"A","amount":9007199254740992}""",
+                "k2" to """{"status":"B","amount":9007199254740993}""",
+            )
+            val (rType, rMongo, rMongoSchema) = setupMongo("it_mg_rank_53", rankDocs)
+            val (rMem, rMemSchema) = setupMemory(rType, rankDocs)
+            val rankOnly = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Field(QueryField("state.amount")),
+                        "total",
+                    ),
+                    AggregationMetric.Derived("rank", DerivedExpression.Rank("total", direction = Sort.Direction.DESC)),
+                ),
+                sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC)),
+            )
+            val rankWithTotal = rankOnly.copy(
+                metrics = rankOnly.metrics + AggregationMetric.Derived("grand", DerivedExpression.Total("total")),
+            )
+            listOf(rankOnly, rankWithTotal).forEach { q ->
+                val mongoRanks = rMongo.aggregate(QueryAdmission.Trusted.aggregate(q, rMongoSchema))
+                    .toList().map { it.path("rank").doubleValue() }
+                val memRanks = rMem.aggregate(QueryAdmission.Trusted.aggregate(q, rMemSchema))
+                    .toList().map { it.path("rank").doubleValue() }
+                mongoRanks.assert().isEqualTo(listOf(1.0, 1.0)).isEqualTo(memRanks)
             }
         }
 }

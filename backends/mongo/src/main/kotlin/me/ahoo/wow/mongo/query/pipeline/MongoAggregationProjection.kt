@@ -19,6 +19,7 @@ import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.query.error.QueryExecutionException
 import org.bson.Document
 import org.bson.conversions.Bson
 
@@ -152,13 +153,12 @@ internal fun project(query: AggregationQuery): Bson {
  * Compiles [derived] into its own `$project` stage: computed fields of one `$project`
  * document cannot reference each other, so declaration order becomes evaluation order
  * by staging every derived metric after the metrics it references. The stage carries
- * the group aliases, every other declared metric alias and the [windows]' fields forward —
+ * the group aliases and every other declared metric alias forward —
  * inclusion-mode `$project` drops unlisted fields, and later stages never restore them.
  */
 internal fun derivedProject(
     query: AggregationQuery,
     derived: AggregationMetric.Derived,
-    windows: MongoWindows = MongoWindows(query),
 ): Bson {
     val projections = buildList {
         add(Projections.excludeId())
@@ -166,13 +166,12 @@ internal fun derivedProject(
         query.metrics.forEach { metric ->
             add(
                 if (metric === derived) {
-                    Projections.computed(metric.alias, metric.expression.toDerivedDocument(windows))
+                    Projections.computed(metric.alias, metric.expression.toDerivedDocument())
                 } else {
                     Projections.include(metric.alias)
                 },
             )
         }
-        windows.fields.forEach { add(Projections.include(it)) }
     }
     return Aggregates.project(Projections.fields(projections))
 }
@@ -182,7 +181,7 @@ internal fun derivedProject(
  * shared through [nullSafeBinary]: referenced metrics have already been projected to their guarded final values by
  * [project] or an earlier [derivedProject] stage.
  */
-private fun DerivedExpression.toDerivedDocument(windows: MongoWindows): Any = when (this) {
+private fun DerivedExpression.toDerivedDocument(): Any = when (this) {
     // In double space like the core's: an exact metric (a sum of decimals, an average) is a Decimal128 here (#7590).
     // In-range underflows (e.g. 1e-330) become 0.0; values beyond Double's range become null while preserving the
     // original exact Decimal128 metric.
@@ -194,8 +193,7 @@ private fun DerivedExpression.toDerivedDocument(windows: MongoWindows): Any = wh
      */
     is DerivedExpression.Constant -> Document("\$literal", value)
     is DerivedExpression.Binary ->
-        nullSafeBinary(operator, left.toDerivedDocument(windows), right.toDerivedDocument(windows))
+        nullSafeBinary(operator, left.toDerivedDocument(), right.toDerivedDocument())
 
-    // A window's number, in double space like the core's (keeping ±Infinity for standalone window refusal).
-    is DerivedExpression.Window -> convert("\$${windows.field(this)}", "double")
+    is DerivedExpression.Window -> throw QueryExecutionException("Windows are computed by the core.")
 }

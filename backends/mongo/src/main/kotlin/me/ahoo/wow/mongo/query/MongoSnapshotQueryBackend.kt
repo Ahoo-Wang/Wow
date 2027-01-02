@@ -195,8 +195,10 @@ class MongoSnapshotQueryBackend internal constructor(
     }
 
     /** [filter], of [query], within the documents' [MongoQueryDocuments.scope]. */
-    private fun match(filter: FilterExpression, query: AdmittedQuery<*>): Bson =
-        MongoMatchCompiler.compile(filter, query, scope = scopeOf(filter, query.pinnedTenant))
+    private fun match(filter: FilterExpression, query: AdmittedQuery<*>): Bson = scoped(
+        MongoMatchCompiler.compile(filter, query),
+        scopeOf(filter, query.pinnedTenant),
+    )
 
     /**
      * The documents' [MongoQueryDocuments.scope] and, under a [pinned][AdmittedQuery.pinnedTenant] [tenant], that

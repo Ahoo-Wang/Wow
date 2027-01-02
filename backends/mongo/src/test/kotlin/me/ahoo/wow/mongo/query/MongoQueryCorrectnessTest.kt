@@ -32,12 +32,15 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.HavingExpression
-import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.IsEmptyFilter
+import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.PagedQuery
@@ -170,10 +173,6 @@ class MongoQueryCorrectnessTest {
                     "total",
                 ),
                 AggregationMetric.Derived("copy", DerivedExpression.MetricRef("total")),
-                AggregationMetric.Derived(
-                    "rank",
-                    DerivedExpression.Rank("total", direction = me.ahoo.wow.api.query.Sort.Direction.DESC),
-                ),
             ),
         )
         val compiled = MongoAggregationCompiler.compile(QueryAdmission.Trusted.aggregate(query, schema), 10)
@@ -188,7 +187,7 @@ class MongoQueryCorrectnessTest {
     }
 
     @Test
-    fun `AND filters guard ExpressionFilter via cond with ordinary predicates while keeping decimal siblings checked`() {
+    fun `compiled record filters never emit throwing toDouble across expression, IS_EMPTY, CONTAINS_ALL and ELEMENT_MATCH`() {
         val exprFilter = ExpressionFilter(
             AggregationExpression.Binary(
                 AggregationExpressionOperator.MULTIPLY,
@@ -199,21 +198,34 @@ class MongoQueryCorrectnessTest {
             0.0,
         )
         val statusFilter = EqualFilter(QueryField("state.status"), "OK")
-        val orExpr = OrFilter(listOf(EqualFilter(QueryField("state.name"), "X"), exprFilter))
-        val query = AggregationQuery(
-            filter = AndFilter(listOf(orExpr, statusFilter)),
-            metrics = listOf(
-                AggregationMetric.Count("n", filter = AndFilter(listOf(exprFilter, statusFilter))),
-                AggregationMetric.Count(
-                    "dec",
-                    filter = AndFilter(listOf(LessThanFilter(QueryField("state.amount"), 0), exprFilter)),
+        val filters = listOf(
+            exprFilter,
+            AndFilter(listOf(statusFilter, OrFilter(listOf(IsEmptyFilter(QueryField("state.keywords")), exprFilter)))),
+            AndFilter(
+                listOf(
+                    statusFilter,
+                    OrFilter(listOf(ContainsAllFilter(QueryField("state.keywords"), listOf("x")), exprFilter)),
+                ),
+            ),
+            AndFilter(
+                listOf(
+                    statusFilter,
+                    OrFilter(
+                        listOf(
+                            ElementMatchFilter(
+                                QueryField("state.lines"),
+                                EqualFilter(QueryField("sku"), "X"),
+                            ),
+                            exprFilter,
+                        ),
+                    ),
                 ),
             ),
         )
-        val compiled = MongoAggregationCompiler.compile(QueryAdmission.Trusted.aggregate(query, schema), 10)
-        val matchJson = compiled.first().toBsonDocument().toJson()
-        matchJson.assert().contains("\"\$cond\"").contains("\"state.status\"")
-        val groupJson = compiled.first { it.toBsonDocument().containsKey("\$group") }.toBsonDocument().toJson()
-        groupJson.assert().contains("\"\$cond\"")
+        filters.forEach { filter ->
+            val admitted = QueryAdmission.Trusted.list(ListQuery(filter), schema)
+            val compiled = MongoMatchCompiler.compile(admitted.query.filter, admitted).toBsonDocument().toJson()
+            compiled.assert().doesNotContain("\"\$toDouble\"")
+        }
     }
 }

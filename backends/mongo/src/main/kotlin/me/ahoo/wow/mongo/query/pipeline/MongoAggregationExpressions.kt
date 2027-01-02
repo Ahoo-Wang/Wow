@@ -45,26 +45,37 @@ internal fun distinctCountInput(expression: AggregationExpression, admitted: Adm
         expression.toMongoExpression(admitted)
     }
 
-/** This expression as a MongoDB aggregation expression: a finite double, or `null` when it has no value. */
-internal fun AggregationExpression.toMongoExpression(admitted: AdmittedQuery<*>): Any = when (this) {
-    is AggregationExpression.Field -> {
-        val fieldReference = "\$${admitted.path(field)}"
-        // Stored numbers already non-finite or beyond Double's range must refuse the query rather than silently
-        // dropping the record (StorageSupport.omitsComputedOverflow); in-range Decimal128 underflows become 0.0.
-        convertDouble(
-            numericInput(fieldReference),
-            onOutOfRange = Document(
-                "\$toDouble",
-                Document("\$concat", listOf("non-finite:", Document("\$type", "\$\$value"))),
-            ),
+/**
+ * This expression as a MongoDB aggregation expression: a finite double, or `null` when it has no value.
+ *
+ * When [refuse] is `true` (metrics and groups, which run after `$match`), stored numbers beyond Double's range or
+ * already non-finite raise conversion failure (code 241) rather than silently dropping the record. When [refuse] is
+ * `false` (`$match` filters, where MongoDB gives no evaluation-order guarantee), out-of-range operands yield `null`
+ * without throwing.
+ */
+internal fun AggregationExpression.toMongoExpression(admitted: AdmittedQuery<*>, refuse: Boolean = true): Any =
+    when (this) {
+        is AggregationExpression.Field -> {
+            val fieldReference = "\$${admitted.path(field)}"
+            convertDouble(
+                numericInput(fieldReference),
+                onOutOfRange = if (refuse) STORED_OUT_OF_RANGE else null,
+            )
+        }
+
+        is AggregationExpression.Constant -> value
+        is AggregationExpression.DateDiff -> toMongoDateDiff(admitted)
+        is AggregationExpression.Binary -> nullSafeBinary(
+            operator,
+            left.toMongoExpression(admitted, refuse),
+            right.toMongoExpression(admitted, refuse),
         )
     }
 
-    is AggregationExpression.Constant -> value
-    is AggregationExpression.DateDiff -> toMongoDateDiff(admitted)
-    is AggregationExpression.Binary ->
-        nullSafeBinary(operator, left.toMongoExpression(admitted), right.toMongoExpression(admitted))
-}
+private val STORED_OUT_OF_RANGE: Document = Document(
+    "\$toDouble",
+    Document("\$concat", listOf("non-finite:", Document("\$type", "\$\$value"))),
+)
 
 /**
  * Converts [input] to a double using MongoDB's IEEE-754 `$convert` rounding, matching core's `nearestDouble()` /
@@ -150,10 +161,6 @@ internal fun nullSafeBinary(operator: AggregationExpressionOperator, left: Any, 
     val conditions = mutableListOf<Any>(
         Document("\$ne", listOf("\$\$left", null)),
         Document("\$ne", listOf("\$\$right", null)),
-        Document("\$gte", listOf("\$\$left", -Double.MAX_VALUE)),
-        Document("\$lte", listOf("\$\$left", Double.MAX_VALUE)),
-        Document("\$gte", listOf("\$\$right", -Double.MAX_VALUE)),
-        Document("\$lte", listOf("\$\$right", Double.MAX_VALUE)),
     )
     if (operator == AggregationExpressionOperator.DIVIDE) {
         conditions += Document("\$ne", listOf("\$\$right", 0.0))

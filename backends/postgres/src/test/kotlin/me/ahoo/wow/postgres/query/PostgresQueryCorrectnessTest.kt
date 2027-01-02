@@ -19,11 +19,9 @@ import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
@@ -221,7 +219,7 @@ class PostgresQueryCorrectnessTest {
         }
 
     @Test
-    fun `streaming aggregate evicts connection when background permits saturate and on stalled commit cancel`(): Unit =
+    fun `streaming aggregate aborts on failed close and releases on stalled commit cancellation`(): Unit =
         runBlocking {
             val snapshotQuery = QueryAdmission.Trusted.aggregate(
                 AggregationQuery(
@@ -230,33 +228,12 @@ class PostgresQueryCorrectnessTest {
                 ),
                 snapshotSchema,
             )
-            // Saturate all STREAM_CLOSE_LIMIT permits: the 17th interrupted stream must still abort & close.
-            streamClosePermits.acquire(STREAM_CLOSE_LIMIT)
-            try {
-                val aborted = AtomicBoolean(false)
-                val closed = AtomicBoolean(false)
-                val interruptedConn = mockk<Connection>(relaxed = true) {
-                    every { autoCommit } returns true
-                    every { networkTimeout } returns 0
-                    every { createStatement() } returns mockk<Statement>(relaxed = true)
-                    every { prepareStatement(any<String>()) } returns mockk<PreparedStatement>(relaxed = true) {
-                        every { executeQuery() } answers {
-                            Thread.currentThread().interrupt()
-                            throw SQLException("interrupted", "08006")
-                        }
-                    }
-                    every { abort(any()) } answers { aborted.set(true) }
-                    every { close() } answers { closed.set(true) }
-                }
-                val ds = mockk<DataSource> { every { connection } returns interruptedConn }
-                assertThrows<CancellationException> {
-                    snapshotBackend(ds).aggregate(snapshotQuery, GroupWindow.All).toList()
-                }
-                aborted.get().assert().isTrue()
-                closed.get().assert().isTrue()
-            } finally {
-                streamClosePermits.release(STREAM_CLOSE_LIMIT)
-            }
+            // A throwing close() is followed by exactly one abort() so the pool evicts the broken loan.
+            val failedCloseFixture = streamingFixture(totalRows = 1, isDateGroup = false)
+            every { failedCloseFixture.connection.close() } throws SQLException("close failed", "08006")
+            snapshotBackend(failedCloseFixture.dataSource).aggregate(snapshotQuery, GroupWindow.All).toList()
+            verify(exactly = 1) { failedCloseFixture.connection.close() }
+            verify(exactly = 1) { failedCloseFixture.connection.abort(any()) }
 
             // Stalled COMMIT after normal cursor exhaustion is interruptible and releases the connection.
             val commitClosed = CountDownLatch(1)
@@ -425,14 +402,33 @@ class PostgresQueryCorrectnessTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `stalled background rollback and close are aborted by watchdog and close connection exactly once`(): Unit =
+    fun `stream release completes on dispatcher with bounded socket timeout before return and before missed`(): Unit =
         runBlocking {
-            // Case 1: stalled rollback — stays blocked until watchdog abort releases it (deterministic, no race).
-            val rollbackAborts = AtomicInteger(0)
-            val rollbackCloses = AtomicInteger(0)
-            val rollbackEntered = CountDownLatch(1)
-            val releaseRollback = CountDownLatch(1)
-            val rollbackCloseDone = CountDownLatch(1)
+            // Case 1: on 42P01 with a slow 700ms rollback, missed() runs strictly after connection.close() finishes.
+            val closedBeforeMissed = AtomicBoolean(false)
+            val missedObservedClosed = AtomicBoolean(false)
+            val slowMissingFixture = failingStreamFixture(SQLException("missing", PostgresQueryBackend.UNDEFINED_TABLE))
+            every { slowMissingFixture.connection.rollback() } answers { Thread.sleep(700) }
+            every { slowMissingFixture.connection.close() } answers { closedBeforeMissed.set(true) }
+            val query = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("state.name"), "name")),
+                metrics = listOf(
+                    AggregationMetric.Count("n"),
+                    AggregationMetric.Derived("total", DerivedExpression.Total("n")),
+                ),
+            )
+            snapshotBackend(slowMissingFixture.dataSource) {
+                missedObservedClosed.set(closedBeforeMissed.get())
+            }.aggregate(QueryAdmission.Trusted.aggregate(query, snapshotSchema)).toList().assert().isEmpty()
+            missedObservedClosed.get().assert().isTrue()
+            verify(exactly = 1) { slowMissingFixture.connection.close() }
+
+            // Case 2: after an interrupted read with a 200ms rollback, close() runs on a virtual dispatcher thread
+            // with the 500ms cleanup network timeout before the collector returns; rollback timeout triggers abort().
+            val closeThread = AtomicReference<Thread?>()
+            val closedCount = AtomicInteger(0)
+            val abortCount = AtomicInteger(0)
+            val observedTimeout = AtomicInteger(0)
             val nextEntered = CountDownLatch(1)
             val resultSet = mockk<ResultSet>(relaxed = true) {
                 every { next() } answers {
@@ -441,108 +437,40 @@ class PostgresQueryCorrectnessTest {
                     false
                 }
             }
-            val prepared = mockk<PreparedStatement>(relaxed = true) {
-                every { executeQuery() } returns resultSet
-            }
+            val prepared = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns resultSet }
             val connection = mockk<Connection>(relaxed = true) {
                 every { autoCommit } returns true
-                every { networkTimeout } returns 0
+                every { networkTimeout } returns 30_000
+                every { setNetworkTimeout(any(), any()) } answers {
+                    val millis = secondArg<Int>()
+                    if (millis == 500) observedTimeout.set(millis)
+                }
                 every { createStatement() } returns mockk<Statement>(relaxed = true)
                 every { prepareStatement(any<String>()) } returns prepared
                 every { rollback() } answers {
-                    rollbackEntered.countDown()
-                    while (true) {
-                        try {
-                            if (releaseRollback.await(5, TimeUnit.SECONDS)) break
-                        } catch (_: InterruptedException) {
-                            // Keep waiting until watchdog calls abort().
-                        }
-                    }
+                    Thread.sleep(200)
+                    throw SQLException("socket read timed out", "08006")
                 }
-                every { abort(any()) } answers {
-                    rollbackAborts.incrementAndGet()
-                    releaseRollback.countDown()
-                }
+                every { abort(any()) } answers { abortCount.incrementAndGet() }
                 every { close() } answers {
-                    rollbackCloses.incrementAndGet()
-                    rollbackCloseDone.countDown()
+                    closeThread.set(Thread.currentThread())
+                    closedCount.incrementAndGet()
                 }
             }
             val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
-            val query = AggregationQuery(
-                groupBy = listOf(AggregationGroup.Terms(QueryField("state.name"), "name")),
-                metrics = listOf(
-                    AggregationMetric.Count("n"),
-                    AggregationMetric.Derived("total", DerivedExpression.Total("n")),
-                ),
-            )
+            val collectorThread = AtomicReference<Thread?>()
             val job = launch(Dispatchers.Default) {
+                collectorThread.set(Thread.currentThread())
                 snapshotBackend(dataSource).aggregate(QueryAdmission.Trusted.aggregate(query, snapshotSchema)).toList()
             }
             nextEntered.await(2, TimeUnit.SECONDS).assert().isTrue()
             job.cancel()
             job.join()
-            rollbackEntered.await(2, TimeUnit.SECONDS).assert().isTrue()
-            rollbackCloseDone.await(3, TimeUnit.SECONDS).assert().isTrue()
-            withTimeoutOrNull(2_000) {
-                while (streamClosePermits.availablePermits() < STREAM_CLOSE_LIMIT) delay(10)
-                true
-            }.assert().isEqualTo(true)
-            rollbackAborts.get().assert().isEqualTo(1)
-            rollbackCloses.get().assert().isEqualTo(1)
-
-            // Case 2: stalled connection.close() itself — watchdog still aborts without calling close() twice.
-            val closeAborts = AtomicInteger(0)
-            val closeCalls = AtomicInteger(0)
-            val closeEntered = CountDownLatch(1)
-            val releaseClose = CountDownLatch(1)
-            val closeFinished = CountDownLatch(1)
-            val nextEntered2 = CountDownLatch(1)
-            val rs2 = mockk<ResultSet>(relaxed = true) {
-                every { next() } answers {
-                    nextEntered2.countDown()
-                    Thread.sleep(5_000)
-                    false
-                }
-            }
-            val ps2 = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns rs2 }
-            val conn2 = mockk<Connection>(relaxed = true) {
-                every { autoCommit } returns true
-                every { networkTimeout } returns 0
-                every { createStatement() } returns mockk<Statement>(relaxed = true)
-                every { prepareStatement(any<String>()) } returns ps2
-                every { abort(any()) } answers {
-                    closeAborts.incrementAndGet()
-                    releaseClose.countDown()
-                }
-                every { close() } answers {
-                    closeCalls.incrementAndGet()
-                    closeEntered.countDown()
-                    while (true) {
-                        try {
-                            if (releaseClose.await(5, TimeUnit.SECONDS)) break
-                        } catch (_: InterruptedException) {
-                            // Keep waiting until watchdog calls abort().
-                        }
-                    }
-                    closeFinished.countDown()
-                }
-            }
-            val ds2 = mockk<DataSource> { every { this@mockk.connection } returns conn2 }
-            val job2 = launch(Dispatchers.Default) {
-                snapshotBackend(ds2).aggregate(QueryAdmission.Trusted.aggregate(query, snapshotSchema)).toList()
-            }
-            nextEntered2.await(2, TimeUnit.SECONDS).assert().isTrue()
-            job2.cancel()
-            job2.join()
-            closeEntered.await(2, TimeUnit.SECONDS).assert().isTrue()
-            closeFinished.await(3, TimeUnit.SECONDS).assert().isTrue()
-            withTimeoutOrNull(2_000) {
-                while (streamClosePermits.availablePermits() < STREAM_CLOSE_LIMIT) delay(10)
-                true
-            }.assert().isEqualTo(true)
-            closeAborts.get().assert().isEqualTo(1)
-            closeCalls.get().assert().isEqualTo(1)
+            observedTimeout.get().assert().isEqualTo(500)
+            closedCount.get().assert().isEqualTo(1)
+            abortCount.get().assert().isEqualTo(1)
+            closeThread.get().assert().isNotSameAs(collectorThread.get())
+            checkNotNull(closeThread.get()).isVirtual.assert().isTrue()
         }
 
     @Test

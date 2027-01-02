@@ -212,20 +212,18 @@ class MongoAggregationCompilerTest {
     }
 
     @Test
-    fun `metrics, derived metrics, windows and HAVING compile in order`() {
+    fun `metrics, derived metrics and HAVING compile in order`() {
         val stages = pipeline(WINDOWED, limit = 3)
         stages.map { it.toBsonDocument().firstKey }.assert().containsExactly(
             "\$match", "\$set", "\$group", "\$project",
-            "\$set", "\$setWindowFields", "\$set",
-            "\$project", "\$project",
-            "\$unset", "\$match", "\$set", "\$sort", "\$limit", "\$unset",
+            "\$project",
+            "\$match", "\$set", "\$sort", "\$limit", "\$unset",
         )
         val compiled = stages.joinToString("\n") { it.toBsonDocument().toJson() }
         compiled.assert().contains(""""${'$'}percentile": {"input": """)
         compiled.assert().contains(""""method": "approximate"""")
         compiled.assert().contains(""""${'$'}stdDevPop"""")
         compiled.assert().contains(""""${'$'}addToSet"""")
-        compiled.assert().contains(""""${'$'}unset": ["__wow_w0", "__wow_w0_k"]""")
         compiled.assert().contains(""""${'$'}limit": 3""")
     }
 
@@ -477,7 +475,7 @@ class MongoAggregationCompilerTest {
         val QUANTITY = QueryField("state.quantity")
         val CREATED = QueryField("state.createdAt")
 
-        /** Every metric kind, a derived metric over each native window, and every HAVING form. */
+        /** Every metric kind, a derived metric, and every HAVING form. */
         val WINDOWED = AggregationQuery(
             groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
             metrics = listOf(
@@ -495,7 +493,6 @@ class MongoAggregationCompilerTest {
                     InFilter(STATUS, listOf("A"))
                 ),
                 AggregationMetric.Any(NAME, "anyName", ContainsFilter(NAME, "a")),
-                AggregationMetric.Derived("rank", DerivedExpression.Rank("total", direction = Sort.Direction.DESC)),
                 AggregationMetric.Derived("constant", DerivedExpression.Constant(1.0)),
             ),
             having = HavingExpression.And(
@@ -504,7 +501,6 @@ class MongoAggregationCompilerTest {
                     HavingExpression.Between.of("total", 1.0, 2.0),
                     HavingExpression.In.of("count", listOf(1.0)),
                     HavingExpression.IsNull("constant", negated = true),
-                    HavingExpression.IsNull("rank"),
                 ),
             ),
             sort = listOf(Sort(QueryField("total"), Sort.Direction.DESC)),

@@ -30,11 +30,12 @@ import org.bson.conversions.Bson
  */
 internal fun Bson.toGuardCondition(): Any = toGuardCondition(toBsonDocument())
 
-private fun toGuardCondition(document: BsonDocument): Any = when (document.size) {
-    0 -> Document("\$literal", true)
-    1 -> toGuardCondition(document.entries.single())
-    else -> Document("\$and", document.entries.map(::toGuardCondition))
-}
+private fun toGuardCondition(document: BsonDocument): Any =
+    if (document.size == 0) {
+        Document("\$literal", true)
+    } else {
+        toGuardCondition(document.entries.single())
+    }
 
 private fun toGuardCondition(entry: Map.Entry<String, BsonValue>): Any {
     val path = entry.key
@@ -70,8 +71,7 @@ private fun toGuardCondition(path: String, condition: BsonValue): Any {
     if (!condition.isDocument) {
         return Document("\$eq", listOf(fieldRef(path), condition.literalOperand()))
     }
-    val parts = condition.asDocument().entries.map { (operator, value) -> toGuardCondition(path, operator, value) }
-    return parts.singleOrNull() ?: Document("\$and", parts)
+    return condition.asDocument().entries.single().let { (operator, value) -> toGuardCondition(path, operator, value) }
 }
 
 private fun toGuardCondition(path: String, operator: String, value: BsonValue): Any = when (operator) {
@@ -154,23 +154,3 @@ private fun fieldRef(path: String): String = "\$$path"
 private fun typeOf(path: String): Document = Document("\$type", fieldRef(path))
 
 private fun isPresent(path: String): Document = Document("\$ne", listOf(typeOf(path), "missing"))
-
-/** Whether [document] uses only operators that [toGuardCondition] can faithfully translate into an aggregation expression. */
-internal fun isGuardable(document: BsonDocument): Boolean {
-    if (document.isEmpty()) return true
-    return document.entries.all { (key, value) ->
-        when (key) {
-            "\$and", "\$or", "\$nor" ->
-                value.isArray && value.asArray().all { it.isDocument && isGuardable(it.asDocument()) }
-            "\$expr" -> true
-            else -> !key.startsWith("$") && isGuardableFieldCondition(value)
-        }
-    }
-}
-
-private fun isGuardableFieldCondition(condition: BsonValue): Boolean = when {
-    condition.isNull || condition.isRegularExpression || !condition.isDocument -> true
-    else -> condition.asDocument().entries.all { (op, _) -> op in GUARDABLE_FIELD_OPERATORS }
-}
-
-private val GUARDABLE_FIELD_OPERATORS = setOf("\$ne", "\$gt", "\$gte", "\$lt", "\$lte", "\$in", "\$nin", "\$exists")
