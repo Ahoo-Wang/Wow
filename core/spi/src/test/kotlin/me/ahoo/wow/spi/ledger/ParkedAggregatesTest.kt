@@ -188,6 +188,46 @@ class ParkedAggregatesTest {
     }
 
     @Test
+    fun `repark marks unrecoverable in one replace when asked and preserves concurrent operator recoverable otherwise`():
+        Unit = runBlocking {
+        val next = entry.copyWith(parkingId = "park-2", fromVersion = 2, reason = "failed again", failedAt = 200)
+
+        listOf(
+            entry.copyWith(recoverable = Recoverable.RECOVERABLE),
+            entry.copyWith(unknownRecoverable = "later-mark"),
+        ).forEach { prior ->
+            val unrecoverableLedger = ScriptedLedger(stored = prior)
+            val marked = ParkedAggregates(unrecoverableLedger).repark(entry.token, next, unrecoverable = true)
+            unrecoverableLedger.reads.assert().isEqualTo(1)
+            unrecoverableLedger.replaces.assert().isEqualTo(1)
+            marked.afterOrNull.assert().isEqualTo(unrecoverableLedger.stored)
+            unrecoverableLedger.stored!!.let {
+                it.parkingId.assert().isEqualTo("park-2")
+                it.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+                it.unknownRecoverable.assert().isNull()
+                it.revision.assert().isEqualTo(1L)
+            }
+        }
+
+        val concurrentLedger = ScriptedLedger(stored = entry)
+        concurrentLedger.onRead = { count ->
+            if (count == 1) {
+                concurrentLedger.stored = concurrentLedger.stored!!.markedRecoverable(Recoverable.RECOVERABLE)
+            }
+        }
+        val staleIncoming = next.copyWith(recoverable = Recoverable.UNRECOVERABLE)
+        val preserved = ParkedAggregates(concurrentLedger).repark(entry.token, staleIncoming, unrecoverable = false)
+        concurrentLedger.reads.assert().isEqualTo(2)
+        concurrentLedger.replaces.assert().isEqualTo(2)
+        preserved.afterOrNull.assert().isEqualTo(concurrentLedger.stored)
+        concurrentLedger.stored!!.let {
+            it.parkingId.assert().isEqualTo("park-2")
+            it.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
+            it.revision.assert().isEqualTo(2L)
+        }
+    }
+
+    @Test
     fun `exhausted CAS retries throw StorageBusyException`() {
         val contended = ScriptedLedger(stored = entry, onReplace = { _, _ -> false })
         assertThrownBy<StorageBusyException> {

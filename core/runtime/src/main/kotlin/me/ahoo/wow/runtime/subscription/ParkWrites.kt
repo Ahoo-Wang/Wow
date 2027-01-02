@@ -29,7 +29,6 @@ import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.Parking
 import me.ahoo.wow.spi.ledger.ParkingToken
 import me.ahoo.wow.spi.ledger.placedAs
-import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.FailureClass
@@ -372,20 +371,12 @@ internal class ParkWrites(
             reason = reason,
             failedAt = clock.millis(),
             fromPosition = fromPosition,
+            recoverable = if (unrecoverable) Recoverable.UNRECOVERABLE else Recoverable.UNKNOWN,
             fromIncarnation = source.incarnation,
         )
-        val standing = standing(entry, target)
-        val own = standing.parkingId == entry.parkingId
-        if (!unrecoverable || !own) {
-            return standing to own
-        }
-        // A repark keeps the entry's recoverability ([ParkedAggregates.repark]); a failure no retry changes is marked as a
-        // park marks it, so the parked retries leave it to an operator (#9784). Fenced by this repark's parkingId:
-        // a parking another writer made since is left as it is.
-        val marked = retryForever(readRetry, { "mark ${entry.ref} unrecoverable for $subscription" }) {
-            entries.markRecoverable(standing.token, Recoverable.UNRECOVERABLE).afterOrNull
-        }
-        return (marked ?: standing) to true
+        // An unrecoverable failure is marked in the same CAS replace as the repark, with no window in between (#9784).
+        val standing = standing(entry, target, unrecoverable)
+        return standing to (standing.parkingId == entry.parkingId)
     }
 
     /** Human-readable description of what led to parking [failure], used in the park's warning log. */
@@ -487,17 +478,22 @@ internal class ParkWrites(
     }
 
     /**
-     * Writes [entry] in place of [target]; returns [entry], or, when the ledger holds another parking of the aggregate
-     * in [target]'s partition (parked anew by another writer meanwhile), that one.
+     * Writes [entry] in place of [target] (marking it [Recoverable.UNRECOVERABLE] in the same write when
+     * [unrecoverable]); returns the stored row (including when an earlier try's answer was lost), or, when the ledger
+     * holds another parking of the aggregate in [target]'s partition (parked anew by another writer meanwhile), that
+     * one.
      */
-    private suspend fun standing(entry: ParkedAggregate, target: ParkingToken): ParkedAggregate {
+    private suspend fun standing(
+        entry: ParkedAggregate,
+        target: ParkingToken,
+        unrecoverable: Boolean = false,
+    ): ParkedAggregate {
         pause.awaitRunning()
         return retryForever(readRetry, { "repark ${entry.ref} for $subscription" }) {
-            when (val outcome = entries.repark(target, entry)) {
+            when (val outcome = entries.repark(target, entry, unrecoverable)) {
                 is Parking.Changed -> outcome.after ?: entry
                 Parking.Absent -> entry
-                is Parking.Refused ->
-                    outcome.held.takeIf { it.partition == target.partition && it.parkingId != entry.parkingId } ?: entry
+                is Parking.Refused -> outcome.held.takeIf { it.partition == target.partition } ?: entry
             }
         }
     }

@@ -25,6 +25,8 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -32,6 +34,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -49,9 +52,15 @@ class ReparkRecoverabilityTest {
     private val answerLost = AtomicBoolean(false)
     private var readToo = false
     private val readFails = AtomicBoolean(false)
+    private val replaces = AtomicInteger()
+    private val replacedAfter = CopyOnWriteArrayList<ParkedAggregate?>()
     private val ledger = object : FailureLedger by inner {
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
-            inner.replace(before, after).also {
+            inner.replace(before, after).also { changed ->
+                if (changed) {
+                    replaces.incrementAndGet()
+                    replacedAfter += after
+                }
                 if (before != null && after != null && answerLost.getAndSet(false)) {
                     readFails.set(readToo)
                     error("The connection broke before the answer.")
@@ -141,6 +150,54 @@ class ReparkRecoverabilityTest {
         }
         reparkedAfter(runtime(subscription), ID, IllegalStateException("x-2 is still broken"))
             .assert().isNotEqualTo(Recoverable.UNRECOVERABLE)
+    }
+
+    @Test
+    fun `an unrecoverable retry failure persists UNRECOVERABLE in a single replace with no intermediate window`():
+        Unit = runBlocking {
+        val subscription = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
+            failingAtTwo(entry.ref, entry.version)
+        }
+        val runtime = runtime(subscription)
+        repeat(3) { appender.append("x") }
+        runtime.start(setOf(0))
+        eventually { ledger.parked(ID, cart("x")) != null }
+        val initial = checkNotNull(ledger.parked(ID, cart("x")))
+        ParkedAggregates(inner).markRecoverable(initial.token, Recoverable.RECOVERABLE).changed.assert().isTrue()
+
+        replaces.set(0)
+        replacedAfter.clear()
+        failure.set(StorageRefusedException("The store refuses the value."))
+        runtime.retry(ID.name, cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
+
+        replaces.get().assert().isEqualTo(1)
+        replacedAfter.single()!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+        ledger.parked(ID, cart("x"))!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+    }
+
+    @Test
+    fun `a transient retry failure preserves an operator's concurrent recoverable change on the standing entry`():
+        Unit = runBlocking {
+        val markedConcurrently = AtomicBoolean(false)
+        val subscription = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
+            if (entry.ref.id == "x" && entry.version == 2 && markedConcurrently.get()) {
+                val standing = checkNotNull(inner.parked(ID, cart("x")))
+                ParkedAggregates(inner).markRecoverable(standing.token, Recoverable.RECOVERABLE)
+                    .changed.assert().isTrue()
+            }
+            failingAtTwo(entry.ref, entry.version)
+        }
+        val runtime = runtime(subscription)
+        repeat(3) { appender.append("x") }
+        runtime.start(setOf(0))
+        eventually { ledger.parked(ID, cart("x")) != null }
+        ledger.parked(ID, cart("x"))!!.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+
+        markedConcurrently.set(true)
+        failure.set(IllegalStateException("x-2 fails transiently while operator marks RECOVERABLE"))
+        runtime.retry(ID.name, cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
+
+        ledger.parked(ID, cart("x"))!!.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
     }
 
     private companion object {
