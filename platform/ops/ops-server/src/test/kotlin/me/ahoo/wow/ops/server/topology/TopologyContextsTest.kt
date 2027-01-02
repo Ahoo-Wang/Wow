@@ -147,7 +147,7 @@ class TopologyContextsTest {
 
         baselines.forEach { file ->
             val raw = WowJson.mapper.readValue(file.readBytes(), Map::class.java)
-            val manifest = ManifestTree.read(raw) {}
+            val manifest = ManifestTree.read(raw, ManifestTree.ReadMode.Lenient {})
             val commands = TopologyContexts.syncCommands(manifest, 1_700_000_000_000L)
             commands.assert().isNotEmpty()
             commands.forEach { cmd ->

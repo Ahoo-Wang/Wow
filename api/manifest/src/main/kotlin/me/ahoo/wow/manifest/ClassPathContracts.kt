@@ -27,19 +27,19 @@ import java.net.URL
 object ClassPathContracts {
     /**
      * The contracts on [classLoader], each parsed by [parse]; a [ContractException] listing every contract that cannot
-     * be read, is not JSON ([parse] throws) or does not read as a Manifest. A contract of a peer newer than this reader
-     * may hold values it does not know: they are read leniently ([ManifestTree.read]) and told to [warn], which the
-     * caller logs.
+     * be read, is not JSON ([parse] throws) or does not read as a Manifest. Each contract is read with [mode]
+     * ([ManifestTree.ReadMode.Lenient] for peer contracts that may be newer than this reader, prefixing each warning
+     * with the contract resource; [ManifestTree.ReadMode.Strict] to refuse unknown values and extensions).
      */
     @JvmStatic
     fun load(
         classLoader: ClassLoader,
-        warn: (String) -> Unit,
+        mode: ManifestTree.ReadMode,
         parse: (ByteArray) -> Any?,
     ): List<ManifestFragment> {
         val problems = mutableListOf<String>()
         val contracts = classLoader.getResources(PeerContracts.RESOURCE).toList().mapNotNull {
-            read(it, parse, problems, warn)
+            read(it, parse, problems, mode)
         }
         if (problems.isNotEmpty()) {
             throw ContractException(problems)
@@ -52,7 +52,7 @@ object ClassPathContracts {
         resource: URL,
         parse: (ByteArray) -> Any?,
         problems: MutableList<String>,
-        warn: (String) -> Unit,
+        mode: ManifestTree.ReadMode,
     ): ManifestFragment? {
         val bytes = try {
             resource.openStream().use { it.readBytes() }
@@ -66,10 +66,15 @@ object ClassPathContracts {
             problems += "contract $resource is not JSON: ${malformed.message}"
             return null
         }
+        val entryMode = when (mode) {
+            ManifestTree.ReadMode.Strict -> ManifestTree.ReadMode.Strict
+            is ManifestTree.ReadMode.Lenient -> ManifestTree.ReadMode.Lenient { mode.warn("contract $resource: $it") }
+        }
         return try {
             val manifest = ManifestTree.read(
-                tree as? Map<*, *> ?: emptyMap<String, Any?>()
-            ) { warn("contract $resource: $it") }
+                tree as? Map<*, *> ?: emptyMap<String, Any?>(),
+                entryMode,
+            )
             ManifestFragment(resource.toString(), manifest)
         } catch (invalid: IllegalArgumentException) {
             problems += "contract $resource is not a Manifest: ${invalid.message}"

@@ -163,7 +163,7 @@ import me.ahoo.wow.kernel.KernelOptions
     private fun fragment(compilation: KotlinCompilation): Manifest {
         val file = compilation.workingDir.walkTopDown()
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
-        return ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
+        return ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java))
     }
 
     private val expectedRun = "journal.journal.EntryAdded{size=1}@[a] | " +

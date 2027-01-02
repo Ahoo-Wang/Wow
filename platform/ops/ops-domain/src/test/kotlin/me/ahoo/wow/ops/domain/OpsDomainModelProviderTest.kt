@@ -49,7 +49,7 @@ class OpsDomainModelProviderTest {
     fun `the fragment should name the records' commands and the members the runtime sends`() {
         val tree = checkNotNull(javaClass.classLoader.getResourceAsStream(provider.fragment))
             .use { JsonMapper.builder().build().readValue(it, Map::class.java) }
-        val context = ManifestTree.read(tree, ManifestTree.REFUSE).contexts.single()
+        val context = ManifestTree.read(tree, ManifestTree.ReadMode.Strict).contexts.single()
         context.published.assert().isEmpty()
         val aggregates = context.aggregates
         val parked = aggregates.single { it.name == Ledger.PARKED }

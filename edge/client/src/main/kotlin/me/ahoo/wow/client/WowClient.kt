@@ -23,6 +23,7 @@ import me.ahoo.wow.manifest.ClassPathContracts
 import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
+import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.WowJson
@@ -199,7 +200,7 @@ class WowClient private constructor(
             // The class path's contracts through :manifest's one reader, named by its one rule.
             val loaded = contracts ?: ClassPathContracts.load(
                 options.classLoader ?: Thread.currentThread().contextClassLoader,
-                { clientLogger.warn { it } },
+                ManifestTree.ReadMode.Lenient { clientLogger.warn { it } },
             ) { bytes -> WowJson.mapper.readValue(bytes, Map::class.java) }
             val manifests = loaded.map { it.manifest }
             val names = CommandIndex(manifests)

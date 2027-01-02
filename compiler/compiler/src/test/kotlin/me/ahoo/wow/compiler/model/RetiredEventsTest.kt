@@ -98,11 +98,11 @@ class RetiredEventsTest {
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val manifest = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
         manifest.contexts.single().aggregates.single().retired
             .assert().containsExactly("Withdrawn", "legacy.ledger.Closed")
-        ManifestTree.read(ManifestTree.write(manifest), ManifestTree.REFUSE).assert().isEqualTo(manifest)
+        ManifestTree.read(ManifestTree.write(manifest)).assert().isEqualTo(manifest)
     }
 
     @Test

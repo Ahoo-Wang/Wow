@@ -119,7 +119,7 @@ class ManifestAndSnapshotFieldFixturesTest {
     @Test
     fun `snapshotFieldsOf exposes temporal semantics, titles, deprecation, and refuses disabled snapshots`() {
         val tree = WowJson.mapper.readValue(RICH_MANIFEST_JSON, Map::class.java)
-        val manifest = ManifestTree.read(tree, ManifestTree.REFUSE)
+        val manifest = ManifestTree.read(tree, ManifestTree.ReadMode.Strict)
         val orderType = AggregateType("sales", "order")
 
         val createdAt = snapshotFieldOf(manifest, orderType, "state.createdAt")

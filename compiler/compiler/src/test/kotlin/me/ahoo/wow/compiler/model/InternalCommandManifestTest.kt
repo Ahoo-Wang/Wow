@@ -87,7 +87,7 @@ class InternalCommandManifestTest {
         val tree = jacksonObjectMapper().readValue(fragment, Map::class.java)
         val commands = ManifestTree.read(
             tree,
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         ).contexts.single().aggregates.single().commands.associateBy {
             it.name
         }
@@ -161,7 +161,7 @@ class InternalCommandManifestTest {
             .single()
         val commands = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE,
+            ManifestTree.ReadMode.Strict,
         ).contexts.single().aggregates.single().commands
         commands.filter { it.internal }.map { it.name }.assert()
             .containsExactlyInAnyOrder("ConfirmPayment", "GatewayCallback")

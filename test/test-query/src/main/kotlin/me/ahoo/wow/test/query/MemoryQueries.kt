@@ -39,6 +39,7 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.ManifestMerger
+import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.SchemaWalk
 import me.ahoo.wow.manifest.copyWith
@@ -387,7 +388,7 @@ class MemoryQueries @InternalWowApi constructor(
             var peerIndex = 0
             return ClassPathContracts.load(
                 classLoader,
-                {},
+                ManifestTree.ReadMode.Lenient {},
             ) { bytes -> WowJson.mapper.readValue(bytes, Map::class.java) }.mapNotNull { fragment ->
                 val kept = fragment.manifest.contexts
                     .filter { seenContexts.add(it.name) }

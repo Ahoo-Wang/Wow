@@ -122,7 +122,7 @@ class SwaggerSchemaDescriptionTest {
         val file = compilation.workingDir.walkTopDown()
             .filter { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             .single()
-        val fragment = ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
+        val fragment = ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java))
         return fragment.contexts.single().aggregates.single()
     }
 

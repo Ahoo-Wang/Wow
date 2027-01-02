@@ -19,7 +19,7 @@ import org.junit.jupiter.api.assertThrows
 
 /** The form the format holds a state's, a command's and an event's `schema` to: `#/$defs/<key>`. */
 class SchemaRefFormTest {
-    private fun read(tree: Map<*, *>): Manifest = ManifestTree.read(tree, ManifestTree.REFUSE)
+    private fun read(tree: Map<*, *>): Manifest = ManifestTree.read(tree, ManifestTree.ReadMode.Strict)
 
     @Test
     fun `reading should refuse a state's, a command's or an event's schema that is no reference into $defs, naming it`() {

@@ -358,7 +358,7 @@ internal fun readManifests(paths: List<String>): Manifest {
         // The service's own Manifest, which the migration must read whole.
         ManifestTree.read(
             WowJson.mapper.readValue(Files.readString(Path.of(path)), Map::class.java),
-            ManifestTree.REFUSE,
+            ManifestTree.ReadMode.Strict,
         )
     }
     val contexts: List<ContextManifest> = manifests.flatMap { it.contexts }

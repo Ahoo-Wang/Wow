@@ -158,7 +158,7 @@ class SharedSagaSubscriptionTest {
         )
         val manifest = ManifestTree.read(
             jacksonObjectMapper().readValue(fragmentFile.readBytes(), Map::class.java),
-            ManifestTree.REFUSE,
+            ManifestTree.ReadMode.Strict,
         )
         val subscription = manifest.contexts.single().subscriptions.first { it.name == "OrderSaga.stock" }
         subscription.start.assert().isEqualTo(SubscriptionStart.BEGINNING)

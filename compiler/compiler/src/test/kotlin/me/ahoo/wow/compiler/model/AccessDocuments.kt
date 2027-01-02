@@ -77,7 +77,7 @@ internal class Compiled(val compilation: KotlinCompilation, val result: JvmCompi
         val file = compilation.workingDir.walkTopDown()
             .filter { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             .single()
-        return ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
+        return ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java))
     }
 }
 

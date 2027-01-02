@@ -289,7 +289,7 @@ class ProducedEventsTest {
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val aggregate = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
             .contexts.single().aggregates.single()
         aggregate.events.map { it.name }.assert().containsExactly("Bumped", "Cleared", "Created")

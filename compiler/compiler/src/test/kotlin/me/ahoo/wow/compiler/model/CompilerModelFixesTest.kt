@@ -74,7 +74,7 @@ class CompilerModelFixesTest {
         val json = generated(compilation, "shop-domain.json")
 
         @Suppress("UNCHECKED_CAST")
-        val manifest = ManifestTree.read(mapper.readValue(json, Map::class.java) as Map<String, Any?>) {}
+        val manifest = ManifestTree.read(mapper.readValue(json, Map::class.java) as Map<String, Any?>)
         val subscription = manifest.contexts.single().subscriptions.single()
         subscription.source.assert().isEqualTo(
             SubscriptionSource(context = "shop", aggregates = listOf("alpha_ledger", "zebra_ledger")),

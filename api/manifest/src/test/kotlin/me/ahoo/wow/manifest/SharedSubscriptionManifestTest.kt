@@ -67,7 +67,7 @@ class SharedSubscriptionManifestTest {
         )
         val tree = ManifestTree.write(manifest)
         tree.containsKey("requires").assert().isFalse()
-        val read = ManifestTree.read(tree, ManifestTree.REFUSE)
+        val read = ManifestTree.read(tree, ManifestTree.ReadMode.Strict)
         read.contexts.single().subscriptions.single().assert().isEqualTo(subscription)
         read.requires.assert().isEmpty()
 
@@ -80,7 +80,7 @@ class SharedSubscriptionManifestTest {
         @Suppress("UNCHECKED_CAST")
         val subJson = ((standaloneTree["contexts"] as List<Map<String, Any?>>).single()["subscriptions"] as List<Map<String, Any?>>).single()
         subJson.containsKey("handlers").assert().isFalse()
-        ManifestTree.read(standaloneTree, ManifestTree.REFUSE).contexts.single().subscriptions.single().handlers
+        ManifestTree.read(standaloneTree).contexts.single().subscriptions.single().handlers
             .assert().isEmpty()
     }
 

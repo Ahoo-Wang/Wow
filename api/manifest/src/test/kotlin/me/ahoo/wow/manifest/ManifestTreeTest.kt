@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.manifest.ManifestTree.ReadMode.Lenient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -28,7 +29,7 @@ class ManifestTreeTest {
     private val mapper = jacksonObjectMapper()
 
     /** A Manifest this reader wrote: never newer than its reader. */
-    private fun read(tree: Map<*, *>): Manifest = ManifestTree.read(tree, ManifestTree.REFUSE)
+    private fun read(tree: Map<*, *>): Manifest = ManifestTree.read(tree, ManifestTree.ReadMode.Strict)
 
     private val manifest = Manifests.fragment().copyWith(
         service = ServiceInfo("shop-service", "1.0.0"),
@@ -312,7 +313,7 @@ class ManifestTreeTest {
             }
             tree + ("contexts" to contexts)
         }
-        val read = ManifestTree.read(unknown) { warnings += it }.contexts.single()
+        val read = ManifestTree.read(unknown, Lenient { warnings += it }).contexts.single()
         read.aggregates.assert().isEmpty()
         read.subscriptions.assert().isEqualTo(manifest.contexts.single().subscriptions)
         warnings.assert().anyMatch { it.contains("idSource: LEASED is unknown to this reader") }
@@ -458,7 +459,8 @@ class ManifestTreeTest {
                 "\"creation\":\"${WireNames.of(cart.commands.first().creation)}\"" to "\"creation\":\"SOMETIMES\"",
                 "\"kind\":\"${WireNames.of(manifest.contexts.single().subscriptions.first().kind)}\"" to "\"kind\":\"WORKFLOW\"",
             ),
-        ) { warnings += it }
+            Lenient { warnings += it },
+        )
         val context = read.contexts.single()
         // The command of an unknown creation is left out, as is the subscription of an unknown kind; the rest is read.
         context.aggregates.first().commands.map { it.name }.assert().isEqualTo(cart.commands.drop(1).map { it.name })
@@ -475,7 +477,7 @@ class ManifestTreeTest {
             }
             tree + ("contexts" to contexts)
         }
-        val left = ManifestTree.read(unknown) { warnings += it }.contexts.single()
+        val left = ManifestTree.read(unknown, Lenient { warnings += it }).contexts.single()
         left.aggregates.assert().isEmpty()
         left.subscriptions.assert().isEmpty()
         warnings.assert().anyMatch { it.contains("(${cart.name}) is left out") }
@@ -656,7 +658,8 @@ class ManifestTreeTest {
         // A parameter read from where this reader knows nothing of leaves its route out, told.
         val warnings = mutableListOf<String>()
         val unknown = json.replace("\"in\":\"query\"", "\"in\":\"cookie\"")
-        ManifestTree.read(mapper.readValue(unknown, Map::class.java), warnings::add).contexts.single().routes
+        val unknownTree = mapper.readValue(unknown, Map::class.java)
+        ManifestTree.read(unknownTree, Lenient(warnings::add)).contexts.single().routes
             .map { it.name }.assert().containsExactly("ping")
         warnings.assert().isNotEmpty()
     }

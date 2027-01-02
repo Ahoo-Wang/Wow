@@ -173,7 +173,7 @@ class SchemaDialectEnforcementTest {
         if ("shop.OrderState" !in row.json) {
             ManifestTools.completeFragment(skeleton, completedOut, overrides)
         }
-        ManifestTree.read(tree, ManifestTree.REFUSE)
+        ManifestTree.read(tree, ManifestTree.ReadMode.Strict)
         ManifestTools.merge(
             listOf(entry),
             mapOf(entry.path to "project ':shop-domain'"),
@@ -228,7 +228,7 @@ class SchemaDialectEnforcementTest {
 
         // Door 4: strict read (as ManifestLoader uses at node start).
         assertThrows<IllegalArgumentException> {
-            ManifestTree.read(tree, ManifestTree.REFUSE)
+            ManifestTree.read(tree, ManifestTree.ReadMode.Strict)
         }.message.assert().describedAs("strict read: ${row.name}").contains(reason)
     }
 
@@ -345,7 +345,7 @@ class SchemaDialectEnforcementTest {
         )
         val tree = ManifestTree.write(base)
         assertThrows<IllegalArgumentException> {
-            ManifestTree.read(tree, ManifestTree.REFUSE)
+            ManifestTree.read(tree, ManifestTree.ReadMode.Strict)
         }.message.assert().contains(
             "contexts[shop].routes[summary].parameters[day].schema.type",
             "contexts[shop].routes[summary].request.requird",

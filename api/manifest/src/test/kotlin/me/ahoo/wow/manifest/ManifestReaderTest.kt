@@ -19,9 +19,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * What a reader does with what it would leave out is its caller's to say: a peer's Manifest logs it, one never newer
- * than its reader refuses it ([ManifestTree.REFUSE]); the format gate takes a whole number only; and a name that is an
- * entry's identity, a context's or an aggregate's in its context, is listed once.
+ * What a reader does with what it would leave out is its caller's to say: a peer's Manifest logs it
+ * ([ManifestTree.ReadMode.Lenient]), one never newer than its reader refuses it ([ManifestTree.ReadMode.Strict]); the
+ * format gate takes a whole number only; and a name that is an entry's identity, a context's or an aggregate's in its
+ * context, is listed once.
  */
 class ManifestReaderTest {
     private val manifest = Manifests.fragment()
@@ -43,27 +44,41 @@ class ManifestReaderTest {
     @Test
     fun `a Manifest never newer than its reader refuses what a lenient read would leave out, naming it`() {
         val refused = assertThrows<IllegalArgumentException> {
-            ManifestTree.read(withCreation("sometimes"), ManifestTree.REFUSE)
+            ManifestTree.read(withCreation("sometimes"), ManifestTree.ReadMode.Strict)
         }
         refused.message.assert().contains("creation: sometimes is unknown to this reader").contains("refused")
-        // A peer's Manifest, read with a sink of its own, leaves the commands out and is told.
+        // A peer's Manifest, read leniently, leaves the commands out and is told.
         val warnings = mutableListOf<String>()
-        ManifestTree.read(withCreation("sometimes")) { warnings += it }
+        ManifestTree.read(withCreation("sometimes"), ManifestTree.ReadMode.Lenient { warnings += it })
             .contexts.single().aggregates.flatMap { it.commands }.assert().isEmpty()
         warnings.assert().anyMatch { it.contains("is left out") }
+    }
+
+    @Test
+    fun `strict and lenient read modes control forward-compatible x-wow schema extensions explicitly`() {
+        val tree = ManifestTree.write(manifest) + (
+            "\$defs" to (manifest.defs + ("shop.Extra" to mapOf("type" to "object", "x-wow-future" to true)))
+            )
+        assertThrows<IllegalArgumentException> { ManifestTree.read(tree) }.message.assert()
+            .contains("The Manifest holds schemas outside Wow's schema dialect")
+            .contains("x-wow-future")
+
+        val warnings = mutableListOf<String>()
+        ManifestTree.read(tree, ManifestTree.ReadMode.Lenient { warnings += it })
+            .defs.assert().containsKey("shop.Extra")
+        warnings.assert().anyMatch { it.contains("x-wow-future") }
     }
 
     @Test
     fun `a format that is not a whole number an Int holds is refused, not truncated`() {
         listOf(1.5, 4_294_967_297L).forEach { format ->
             assertThrows<IllegalArgumentException> {
-                ManifestTree.read(ManifestTree.write(manifest) + ("format" to format), ManifestTree.REFUSE)
+                ManifestTree.read(ManifestTree.write(manifest) + ("format" to format))
             }.message.assert().contains("format is not a whole number an Int holds: $format")
         }
         // A whole number written as a decimal is the format.
         ManifestTree.read(
             ManifestTree.write(manifest) + ("format" to 1.0),
-            ManifestTree.REFUSE
         ).assert().isEqualTo(manifest)
     }
 
@@ -91,7 +106,10 @@ class ManifestReaderTest {
     fun `an error entry of a retry the reader does not know is left out and told, in both tables`() {
         // A newer writer's advice, "retry elsewhere" say, is not "never retry": the reader does not guess it (#7260).
         val warnings = mutableListOf<String>()
-        val read = ManifestTree.read(withRetry("elsewhere", busy.code, contended.code)) { warnings += it }
+        val read = ManifestTree.read(
+            withRetry("elsewhere", busy.code, contended.code),
+            ManifestTree.ReadMode.Lenient { warnings += it },
+        )
         read.contexts.single().errors.assert().containsExactly(full)
         read.errors.map { it.code }.assert().containsExactly("wow.command.invalid")
         warnings.assert().containsExactly(
@@ -101,19 +119,19 @@ class ManifestReaderTest {
             "manifest.errors[0] (wow.command.contended) is left out: a value of it is unknown to this reader.",
         )
         // The advice it knows, written or left out for none, is read as before, and nothing is told.
-        ManifestTree.read(ManifestTree.write(tables), ManifestTree.REFUSE).assert().isEqualTo(tables)
-        ManifestTree.read(withRetry("none", full.code), ManifestTree.REFUSE).assert().isEqualTo(tables)
+        ManifestTree.read(ManifestTree.write(tables)).assert().isEqualTo(tables)
+        ManifestTree.read(withRetry("none", full.code)).assert().isEqualTo(tables)
         // A Retry-After beside no retry is not read, as before.
         val stray = ManifestTree.write(tables).let { tree ->
             tree + ("errors" to (tree["errors"] as List<*>).map { (it as Map<*, *>) - "retry" })
         }
-        ManifestTree.read(stray, ManifestTree.REFUSE).errors.map { it.retryAfter }.assert().containsOnlyNulls()
+        ManifestTree.read(stray).errors.map { it.retryAfter }.assert().containsOnlyNulls()
     }
 
     @Test
     fun `a Manifest never newer than its reader is refused for a retry the reader does not know`() {
         assertThrows<IllegalArgumentException> {
-            ManifestTree.read(withRetry("elsewhere", busy.code), ManifestTree.REFUSE)
+            ManifestTree.read(withRetry("elsewhere", busy.code))
         }.message.assert().contains("manifest.contexts[0].errors[1].retry: elsewhere is unknown to this reader")
             .contains("refused")
     }
@@ -130,8 +148,8 @@ class ManifestReaderTest {
     @Test
     fun `a context listed twice is refused, naming both places, whoever reads it`() {
         val tree = treeOf("shop" to listOf("cart"), "sales" to listOf("cart"), "shop" to listOf("order"))
-        listOf<(String) -> Unit>(ManifestTree.REFUSE, {}).forEach { warn ->
-            assertThrows<IllegalArgumentException> { ManifestTree.read(tree, warn) }.message.assert().isEqualTo(
+        listOf(ManifestTree.ReadMode.Strict, ManifestTree.ReadMode.Lenient {}).forEach { mode ->
+            assertThrows<IllegalArgumentException> { ManifestTree.read(tree, mode) }.message.assert().isEqualTo(
                 "manifest.contexts[2].name: the context shop is listed twice, first at manifest.contexts[0].",
             )
         }
@@ -148,7 +166,9 @@ class ManifestReaderTest {
             }
             tree + ("contexts" to listOf(context + ("aggregates" to aggregates)))
         }
-        assertThrows<IllegalArgumentException> { ManifestTree.read(tree) {} }.message.assert().isEqualTo(
+        assertThrows<IllegalArgumentException> {
+            ManifestTree.read(tree, ManifestTree.ReadMode.Lenient {})
+        }.message.assert().isEqualTo(
             "manifest.contexts[0].aggregates[2].name: the aggregate shop.cart is listed twice (sample.CartState), " +
                 "first at manifest.contexts[0].aggregates[0] (sample.CartState).",
         )
@@ -172,7 +192,7 @@ class ManifestReaderTest {
                 "shop.cart.Second" to mapOf("type" to "object", "x-wow-class" to "com.example.shop.SecondCartState"),
             ),
         )
-        assertThrows<IllegalArgumentException> { ManifestTree.read(tree, ManifestTree.REFUSE) }.message.assert()
+        assertThrows<IllegalArgumentException> { ManifestTree.read(tree) }.message.assert()
             .isEqualTo(
                 "manifest.contexts[0].aggregates[1].name: the aggregate shop.cart is listed twice " +
                     "(com.example.shop.SecondCartState), first at manifest.contexts[0].aggregates[0] " +
@@ -194,7 +214,7 @@ class ManifestReaderTest {
                 ),
             ),
         )
-        assertThrows<IllegalArgumentException> { ManifestTree.read(noState, ManifestTree.REFUSE) }.message.assert()
+        assertThrows<IllegalArgumentException> { ManifestTree.read(noState) }.message.assert()
             .isEqualTo(
                 "manifest.contexts[0].aggregates[1].name: the aggregate shop.cart is listed twice (raw.Cart), " +
                     "first at manifest.contexts[0].aggregates[0].",
@@ -212,7 +232,7 @@ class ManifestReaderTest {
                 ),
             ),
         )
-        assertThrows<IllegalArgumentException> { ManifestTree.read(missingSchema, ManifestTree.REFUSE) }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(missingSchema) }
             .message.assert()
             .isEqualTo(
                 "manifest.contexts[0].aggregates[1].name: the aggregate shop.cart is listed twice, " +
@@ -223,7 +243,7 @@ class ManifestReaderTest {
     @Test
     fun `one aggregate name in two contexts is two aggregates`() {
         val tree = treeOf("shop" to listOf("cart"), "sales" to listOf("cart"))
-        ManifestTree.read(tree, ManifestTree.REFUSE).contexts
+        ManifestTree.read(tree).contexts
             .flatMap { context -> context.aggregates.map { "${context.name}.${it.name}" } }
             .assert().containsExactly("shop.cart", "sales.cart")
     }
@@ -234,7 +254,7 @@ class ManifestReaderTest {
             "access",
             listOf(mapOf("name" to "owner", "type" to "string")),
         )
-        assertThrows<IllegalArgumentException> { ManifestTree.read(badAccess, ManifestTree.REFUSE) }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(badAccess) }
             .message.assert().startsWith("manifest.contexts[0].aggregates[0].access[0].name: ")
 
         val duplicateAccess = ManifestTree.write(manifest).withAggregateField(
@@ -244,14 +264,14 @@ class ManifestReaderTest {
                 mapOf("name" to "Region", "type" to "string"),
             ),
         )
-        assertThrows<IllegalArgumentException> { ManifestTree.read(duplicateAccess, ManifestTree.REFUSE) }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(duplicateAccess) }
             .message.assert().startsWith("manifest.contexts[0].aggregates[0].access[1].name: ")
 
         val badSnapshot = ManifestTree.write(manifest).withAggregateField(
             "snapshot",
             mapOf("enabled" to true, "stateRevision" to 0),
         )
-        assertThrows<IllegalArgumentException> { ManifestTree.read(badSnapshot, ManifestTree.REFUSE) }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(badSnapshot) }
             .message.assert().startsWith("manifest.contexts[0].aggregates[0].snapshot.stateRevision: ")
     }
 
@@ -263,7 +283,7 @@ class ManifestReaderTest {
             }
             tree + ("errors" to errors)
         }
-        assertThrows<IllegalArgumentException> { ManifestTree.read(badRetryAfterZero, ManifestTree.REFUSE) }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(badRetryAfterZero) }
             .message.assert().startsWith("manifest.errors[0].retryAfter: ")
 
         val badRetryAfterOnNone = ManifestTree.write(tables).let { tree ->
@@ -272,7 +292,7 @@ class ManifestReaderTest {
             }
             tree + ("errors" to errors)
         }
-        assertThrows<IllegalArgumentException> { ManifestTree.read(badRetryAfterOnNone, ManifestTree.REFUSE) }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(badRetryAfterOnNone) }
             .message.assert().startsWith("manifest.errors[0].retryAfter: ")
 
         val badPathParam = ManifestTree.write(manifest).let { tree ->
@@ -291,7 +311,7 @@ class ManifestReaderTest {
             )
             tree + ("contexts" to listOf(context + ("routes" to listOf(route))))
         }
-        assertThrows<IllegalArgumentException> { ManifestTree.read(badPathParam, ManifestTree.REFUSE) }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(badPathParam) }
             .message.assert().startsWith("manifest.contexts[0].routes[0].parameters[0].required: ")
     }
 

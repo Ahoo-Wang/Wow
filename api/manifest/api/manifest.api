@@ -202,9 +202,24 @@ public final class me/ahoo/wow/manifest/ManifestSchema {
 
 public final class me/ahoo/wow/manifest/ManifestTree {
 	public static final field INSTANCE Lme/ahoo/wow/manifest/ManifestTree;
-	public final fun getREFUSE ()Lkotlin/jvm/functions/Function1;
-	public final fun read (Ljava/util/Map;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/manifest/Manifest;
+	public final fun read (Ljava/util/Map;Lme/ahoo/wow/manifest/ManifestTree$ReadMode;)Lme/ahoo/wow/manifest/Manifest;
+	public static synthetic fun read$default (Lme/ahoo/wow/manifest/ManifestTree;Ljava/util/Map;Lme/ahoo/wow/manifest/ManifestTree$ReadMode;ILjava/lang/Object;)Lme/ahoo/wow/manifest/Manifest;
 	public final fun write (Lme/ahoo/wow/manifest/Manifest;)Ljava/util/Map;
+}
+
+public abstract interface class me/ahoo/wow/manifest/ManifestTree$ReadMode {
+}
+
+public final class me/ahoo/wow/manifest/ManifestTree$ReadMode$Lenient : me/ahoo/wow/manifest/ManifestTree$ReadMode {
+	public fun <init> (Lkotlin/jvm/functions/Function1;)V
+	public final fun getWarn ()Lkotlin/jvm/functions/Function1;
+}
+
+public final class me/ahoo/wow/manifest/ManifestTree$ReadMode$Strict : me/ahoo/wow/manifest/ManifestTree$ReadMode {
+	public static final field INSTANCE Lme/ahoo/wow/manifest/ManifestTree$ReadMode$Strict;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/manifest/PeerContracts {

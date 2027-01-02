@@ -45,10 +45,25 @@ object ManifestTree {
     private const val DEFS = "\$defs"
 
     /**
-     * The `warn` of [read] for a Manifest never newer than its reader, as a node's own or a build's output is: it
-     * refuses, an [IllegalArgumentException], what [read] would leave out.
+     * How [read] handles values from a newer writer: [Strict] refuses unknown enumeration values and
+     * forward-compatible `x-wow-*` schema extensions (for a node's own fragment or a build output), while [Lenient]
+     * leaves out unknown enumeration entries and accepts forward-compatible `x-wow-*` extensions, telling
+     * [Lenient.warn] about each (for a peer's contract or fetched Manifest).
+     *
+     * No case is added within 10.x, so a `when` over it may name every case.
      */
-    val REFUSE: (String) -> Unit = {
+    sealed interface ReadMode {
+        /** Refuses unknown enumeration values and forward-compatible `x-wow-*` schema extensions. */
+        data object Strict : ReadMode
+
+        /**
+         * Leaves out entries whose enumeration value this reader does not know and accepts forward-compatible
+         * `x-wow-*` schema extensions, telling [warn] about each.
+         */
+        class Lenient(val warn: (String) -> Unit) : ReadMode
+    }
+
+    private val STRICT_WARN: (String) -> Unit = {
         throw IllegalArgumentException("$it This Manifest is never newer than its reader, so it is refused.")
     }
 
@@ -229,16 +244,23 @@ object ManifestTree {
      * ref that is not `#/$defs/<key>` ([Manifest.isSchemaRef]), or a `$defs` / inline route schema outside
      * [SchemaDialect] (#10490).
      *
-     * Unknown enumeration values from a newer writer leave out what they belong to and tell [warn]; unknown `x-wow-*`
-     * schema keywords and forward-compatible `x-wow-*` values/members warn when [warn] is not [REFUSE], and are refused
-     * when [warn] is [REFUSE].
+     * Under [ReadMode.Strict] (the default), unknown enumeration values and unknown or forward-compatible `x-wow-*`
+     * schema extensions are refused. Under [ReadMode.Lenient], unknown enumeration values from a newer writer leave
+     * out what they belong to and forward-compatible `x-wow-*` schema keywords/values/members are accepted, each
+     * told to [ReadMode.Lenient.warn].
      */
-    fun read(tree: Map<*, *>, warn: (String) -> Unit): Manifest =
-        readRecorded(tree, warn).also { SchemaDialect.requireValid(it, warn.takeUnless { it === REFUSE }) }
+    fun read(tree: Map<*, *>, mode: ReadMode = ReadMode.Strict): Manifest =
+        readRecorded(tree, mode).also {
+            SchemaDialect.requireValid(it, (mode as? ReadMode.Lenient)?.warn)
+        }
 
     /** Reads [tree] without enforcing [SchemaDialect]: for committed baselines so updates can repair them (#10490). */
     @InternalWowApi
-    fun readRecorded(tree: Map<*, *>, warn: (String) -> Unit): Manifest {
+    fun readRecorded(tree: Map<*, *>, mode: ReadMode = ReadMode.Strict): Manifest {
+        val warn = when (mode) {
+            ReadMode.Strict -> STRICT_WARN
+            is ReadMode.Lenient -> mode.warn
+        }
         val root = Node(tree, "manifest", warn)
         val format = root.int("format")
         require(format == Manifest.FORMAT) {

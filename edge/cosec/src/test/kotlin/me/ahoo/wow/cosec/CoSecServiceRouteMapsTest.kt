@@ -47,7 +47,7 @@ class CoSecServiceRouteMapsTest {
     fun `the payment service's map holds its mounted callback under its command action`() {
         val path = "examples/eshop/payment/payment-server/manifest/baseline.json"
         val root = File(requireNotNull(System.getProperty(ROOT)) { "System property $ROOT is not set." })
-        val manifest = ManifestTree.read(json.readValue(File(root, path), Map::class.java), ManifestTree.REFUSE)
+        val manifest = ManifestTree.read(json.readValue(File(root, path), Map::class.java))
         val mapped = RouteMap.of(CoSecActions.routes(manifest).routes.map { RouteMap.Located(it, path) })
         fun decided(path: String): String {
             val resolved = mapped.resolve("POST", path) as RouteResolution.Mapped
@@ -74,7 +74,7 @@ class CoSecServiceRouteMapsTest {
             .contains("platform/ops/ops-server/manifest/baseline.json")
         return baselines.map { (path, file) ->
             DynamicTest.dynamicTest(path) {
-                val manifest = ManifestTree.read(json.readValue(file, Map::class.java), ManifestTree.REFUSE)
+                val manifest = ManifestTree.read(json.readValue(file, Map::class.java))
                 val routes = CoSecActions.routes(manifest).routes
                 routes.assert().isNotEmpty()
                 check(path, routes)

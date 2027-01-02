@@ -75,7 +75,7 @@ class DecisionAndProducesValidationTest {
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val commands = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE,
+            ManifestTree.ReadMode.Strict,
         ).contexts.single().aggregates.single().domainCommands.associate { it.name to it.produces }
         commands.assert().isEqualTo(
             mapOf(

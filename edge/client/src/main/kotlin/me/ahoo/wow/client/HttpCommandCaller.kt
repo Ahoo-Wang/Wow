@@ -33,6 +33,7 @@ import me.ahoo.wow.manifest.ClassPathContracts
 import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.call.SourceConflictCallException
@@ -256,7 +257,10 @@ class HttpCommandCaller internal constructor(
         /** The contracts of the peers' api jars on the thread's context class loader. */
         @JvmStatic
         fun classPathContracts(): List<Manifest> =
-            ClassPathContracts.load(Thread.currentThread().contextClassLoader, { callerLogger.warn { it } }) { bytes ->
+            ClassPathContracts.load(
+                Thread.currentThread().contextClassLoader,
+                ManifestTree.ReadMode.Lenient { callerLogger.warn { it } },
+            ) { bytes ->
                 WowJson.mapper.readValue(bytes, Map::class.java)
             }.map { it.manifest }
 

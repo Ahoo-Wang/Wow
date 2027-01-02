@@ -37,6 +37,7 @@ import me.ahoo.wow.manifest.ClassPathContracts
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
@@ -287,7 +288,10 @@ class FakePeer internal constructor(
         /** The contract on [classLoader] that declares [context]; refused when none does. */
         fun contractOf(context: String, classLoader: ClassLoader): Manifest {
             // A peer's api jar is built by the peer's Wow, which may be a minor ahead: what it holds unknown is logged.
-            val contracts = ClassPathContracts.load(classLoader, { contractsLogger.warn(it) }) {
+            val contracts = ClassPathContracts.load(
+                classLoader,
+                ManifestTree.ReadMode.Lenient { contractsLogger.warn(it) },
+            ) {
                 WowJson.mapper.readValue(it, Map::class.java)
             }
             return checkNotNull(contracts.map { it.manifest }.firstOrNull { it.contexts.any { it.name == context } }) {

@@ -49,7 +49,7 @@ class InternalCommandTreeTest {
         json.indexOf("\"internal\"").assert().isEqualTo(json.lastIndexOf("\"internal\""))
         ManifestTree.read(
             mapper.readValue(json, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         ).contexts.single().aggregates.single().commands
             .assert().containsExactly(confirm, CommandManifest("Refund", schema = "#/\$defs/R"))
     }

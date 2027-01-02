@@ -126,7 +126,7 @@ class ViewHistoryTest {
             .use { JsonMapper.builder().build().readValue(it, Map::class.java) }
         val view = ManifestTree.read(
             tree,
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         ).contexts.single().aggregates.single { it.name == ViewStoreContract.View.NAME }
         view.events.map { it.name }.assert().contains("ViewAudienceChanged")
         view.events.single { it.name == "ViewCreated" }.revision.assert().isEqualTo(2)

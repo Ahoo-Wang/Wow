@@ -96,7 +96,7 @@ class HostClientsTest {
     /** The bank's contract as its api jar would carry it, resolving classes via `x-wow-class`. */
     private val contracts: ContractDirectory = run {
         val text = javaClass.getResource("/META-INF/wow/manifest/host-test-bank.json")!!.readText()
-        val manifest = ManifestTree.read(WowJson.mapper.readValue(text, Map::class.java), ManifestTree.REFUSE)
+        val manifest = ManifestTree.read(WowJson.mapper.readValue(text, Map::class.java), ManifestTree.ReadMode.Strict)
         ContractDirectory(Manifest(service = ServiceInfo(SERVICE)), listOf(ManifestFragment("bank-api", manifest)))
     }
 

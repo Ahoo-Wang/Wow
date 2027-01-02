@@ -26,6 +26,7 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ContractException
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
+import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.ServiceBuild
@@ -458,7 +459,11 @@ class ContractDirectory @InternalWowApi constructor(
         ): ContractDirectory {
             val parse: (ByteArray) -> Any? = { bytes -> mapper.readValue(bytes, Map::class.java) }
             requireBuilt(local, ServiceBuild.load(classLoader, parse), serviceKey)
-            val contracts = ClassPathContracts.load(classLoader, { contractLogger.warn { it } }, parse)
+            val contracts = ClassPathContracts.load(
+                classLoader,
+                ManifestTree.ReadMode.Lenient { contractLogger.warn { it } },
+                parse,
+            )
             requireHosted(local, contracts, serviceKey)
             return ContractDirectory(local, contracts)
         }

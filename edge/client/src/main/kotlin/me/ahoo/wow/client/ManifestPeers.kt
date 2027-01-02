@@ -133,7 +133,7 @@ internal class ManifestPeers(
         val raw = requireNotNull(ClientJson.mapper.readValue(body, Map::class.java)) {
             "The answer holds null, not a Manifest."
         }
-        ManifestTree.read(raw) { peersLogger.warn { "The Manifest of $context: $it" } }
+        ManifestTree.read(raw, ManifestTree.ReadMode.Lenient { peersLogger.warn { "The Manifest of $context: $it" } })
     } catch (invalid: JacksonException) {
         throw unreadableManifest(context, invalid, requestId)
     } catch (invalid: IllegalArgumentException) {
