@@ -18,20 +18,61 @@
  * keeps time.
  */
 
-import { filter, FilterOperator } from '../../../src/dsl.js';
+import { filter, FilterOperator, PeriodUnit } from '../../../src/dsl.js';
 import { describe, expect, it } from 'vitest';
 
 describe('filter', () => {
   it.each([
-    ['yesterday', filter.yesterday, FilterOperator.YESTERDAY],
-    ['next month', filter.nextMonth, FilterOperator.NEXT_MONTH],
-    ['last year', filter.lastYear, FilterOperator.LAST_YEAR],
-    ['this year', filter.thisYear, FilterOperator.THIS_YEAR],
-    ['next year', filter.nextYear, FilterOperator.NEXT_YEAR],
-  ] as const)('builds %s filters', (_name, create, op) => {
+    ['yesterday', filter.yesterday, PeriodUnit.DAY, -1],
+    ['today', filter.today, PeriodUnit.DAY, 0],
+    ['tomorrow', filter.tomorrow, PeriodUnit.DAY, 1],
+    ['last week', filter.lastWeek, PeriodUnit.WEEK, -1],
+    ['this week', filter.thisWeek, PeriodUnit.WEEK, 0],
+    ['next week', filter.nextWeek, PeriodUnit.WEEK, 1],
+    ['last month', filter.lastMonth, PeriodUnit.MONTH, -1],
+    ['this month', filter.thisMonth, PeriodUnit.MONTH, 0],
+    ['next month', filter.nextMonth, PeriodUnit.MONTH, 1],
+    ['last year', filter.lastYear, PeriodUnit.YEAR, -1],
+    ['this year', filter.thisYear, PeriodUnit.YEAR, 0],
+    ['next year', filter.nextYear, PeriodUnit.YEAR, 1],
+  ] as const)('builds %s filters', (_name, create, unit, offset) => {
     expect(create('createdAt')).toEqual({
-      op,
+      op: FilterOperator.PERIOD,
       field: 'createdAt',
+      unit,
+      offset,
+    });
+  });
+
+  it('builds generic period filters with default and explicit offsets', () => {
+    expect(filter.period('createdAt', PeriodUnit.DAY)).toEqual({
+      op: FilterOperator.PERIOD,
+      field: 'createdAt',
+      unit: PeriodUnit.DAY,
+      offset: 0,
+    });
+    expect(
+      filter.period('createdAt', PeriodUnit.MONTH, -2, {
+        timeZone: 'Asia/Shanghai',
+      }),
+    ).toEqual({
+      op: FilterOperator.PERIOD,
+      field: 'createdAt',
+      unit: PeriodUnit.MONTH,
+      offset: -2,
+      timeZone: 'Asia/Shanghai',
+    });
+    expect(filter.period('createdAt', PeriodUnit.YEAR, 1000)).toEqual({
+      op: FilterOperator.PERIOD,
+      field: 'createdAt',
+      unit: PeriodUnit.YEAR,
+      offset: 1000,
+    });
+    expect(filter.period('createdAt', PeriodUnit.YEAR, -1000)).toEqual({
+      op: FilterOperator.PERIOD,
+      field: 'createdAt',
+      unit: PeriodUnit.YEAR,
+      offset: -1000,
     });
   });
 
@@ -42,8 +83,10 @@ describe('filter', () => {
       timeUnit: 'seconds',
     } as never;
     expect(filter.today('createdAt', options)).toEqual({
-      op: FilterOperator.TODAY,
+      op: FilterOperator.PERIOD,
       field: 'createdAt',
+      unit: PeriodUnit.DAY,
+      offset: 0,
       timeZone: 'UTC',
     });
   });
@@ -57,16 +100,20 @@ describe('filter', () => {
       name: 'today',
       create: () => filter.today('createdAt'),
       expected: {
-        op: FilterOperator.TODAY,
+        op: FilterOperator.PERIOD,
         field: 'createdAt',
+        unit: PeriodUnit.DAY,
+        offset: 0,
       },
     },
     {
       name: 'today at the JVM boundary offset',
       create: () => filter.today('createdAt', { timeZone: '+18:00' }),
       expected: {
-        op: FilterOperator.TODAY,
+        op: FilterOperator.PERIOD,
         field: 'createdAt',
+        unit: PeriodUnit.DAY,
+        offset: 0,
         timeZone: '+18:00',
       },
     },
@@ -79,54 +126,6 @@ describe('filter', () => {
         field: 'createdAt',
         time: '09:30',
         timeZone: 'UTC+05:30',
-      },
-    },
-    {
-      name: 'tomorrow',
-      create: () => filter.tomorrow('createdAt'),
-      expected: {
-        op: FilterOperator.TOMORROW,
-        field: 'createdAt',
-      },
-    },
-    {
-      name: 'this week',
-      create: () => filter.thisWeek('createdAt'),
-      expected: {
-        op: FilterOperator.THIS_WEEK,
-        field: 'createdAt',
-      },
-    },
-    {
-      name: 'next week',
-      create: () => filter.nextWeek('createdAt'),
-      expected: {
-        op: FilterOperator.NEXT_WEEK,
-        field: 'createdAt',
-      },
-    },
-    {
-      name: 'last week',
-      create: () => filter.lastWeek('createdAt'),
-      expected: {
-        op: FilterOperator.LAST_WEEK,
-        field: 'createdAt',
-      },
-    },
-    {
-      name: 'this month',
-      create: () => filter.thisMonth('createdAt'),
-      expected: {
-        op: FilterOperator.THIS_MONTH,
-        field: 'createdAt',
-      },
-    },
-    {
-      name: 'last month',
-      create: () => filter.lastMonth('createdAt'),
-      expected: {
-        op: FilterOperator.LAST_MONTH,
-        field: 'createdAt',
       },
     },
     {
@@ -213,8 +212,10 @@ describe('filter', () => {
     'accepts the JVM zone ID %s',
     timeZone => {
       expect(filter.today('createdAt', { timeZone })).toEqual({
-        op: FilterOperator.TODAY,
+        op: FilterOperator.PERIOD,
         field: 'createdAt',
+        unit: PeriodUnit.DAY,
+        offset: 0,
         timeZone,
       });
     },
@@ -225,25 +226,28 @@ describe('filter', () => {
       timeZone: 'UTC',
       op: FilterOperator.MATCH_NONE,
       field: 'ignored',
+      unit: PeriodUnit.YEAR,
       time: '00:00',
       days: 99,
       offset: 'P9D',
     };
     const calendarFilters = [
-      [FilterOperator.TODAY, filter.today('createdAt', options)],
-      [FilterOperator.TOMORROW, filter.tomorrow('createdAt', options)],
-      [FilterOperator.THIS_WEEK, filter.thisWeek('createdAt', options)],
-      [FilterOperator.NEXT_WEEK, filter.nextWeek('createdAt', options)],
-      [FilterOperator.LAST_WEEK, filter.lastWeek('createdAt', options)],
-      [FilterOperator.THIS_MONTH, filter.thisMonth('createdAt', options)],
-      [FilterOperator.LAST_MONTH, filter.lastMonth('createdAt', options)],
+      [PeriodUnit.DAY, 0, filter.today('createdAt', options)],
+      [PeriodUnit.DAY, 1, filter.tomorrow('createdAt', options)],
+      [PeriodUnit.WEEK, 0, filter.thisWeek('createdAt', options)],
+      [PeriodUnit.WEEK, 1, filter.nextWeek('createdAt', options)],
+      [PeriodUnit.WEEK, -1, filter.lastWeek('createdAt', options)],
+      [PeriodUnit.MONTH, 0, filter.thisMonth('createdAt', options)],
+      [PeriodUnit.MONTH, -1, filter.lastMonth('createdAt', options)],
     ] as const;
 
-    calendarFilters.forEach(([op, expression]) => {
+    calendarFilters.forEach(([unit, offset, expression]) => {
       expect(expression).toEqual({
         timeZone: 'UTC',
-        op,
+        op: FilterOperator.PERIOD,
         field: 'createdAt',
+        unit,
+        offset,
       });
     });
     expect(filter.beforeToday('createdAt', '09:30', options)).toEqual({
@@ -279,6 +283,22 @@ describe('filter', () => {
   });
 
   it.each([
+    [
+      'invalid period unit',
+      () => filter.period('createdAt', 'quarter' as PeriodUnit, 0),
+    ],
+    [
+      'period offset above bound',
+      () => filter.period('createdAt', PeriodUnit.DAY, 1001),
+    ],
+    [
+      'period offset below bound',
+      () => filter.period('createdAt', PeriodUnit.DAY, -1001),
+    ],
+    [
+      'fractional period offset',
+      () => filter.period('createdAt', PeriodUnit.DAY, 1.5),
+    ],
     [
       'invalid before-today time',
       () => filter.beforeToday('createdAt', '25:00'),

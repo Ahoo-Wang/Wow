@@ -18,6 +18,7 @@ import type {
 import type { DeletionState } from '../deletionState.js';
 import type {
   FilterOperator,
+  PeriodUnit,
   SearchMode,
   StringComparison,
 } from './operator.js';
@@ -256,25 +257,17 @@ export interface RelativeTimeFilterOptions {
 }
 
 /**
- * Matches times in a calendar window relative to now: `[start, end)` in the
- * configured time zone. Weeks start on Monday.
+ * Matches times in a calendar period relative to today: `[start, end)` in the
+ * configured time zone. `offset` shifts from the current period (`0` is
+ * current, `-1` previous, `1` next) within `[-1000, 1000]`. Weeks start on
+ * Monday.
  */
-export type CalendarFilter<FIELDS extends string = string> =
+export type PeriodFilter<FIELDS extends string = string> =
   RelativeTimeFilterOptions & {
-    op:
-      | typeof FilterOperator.TODAY
-      | typeof FilterOperator.TOMORROW
-      | typeof FilterOperator.THIS_WEEK
-      | typeof FilterOperator.NEXT_WEEK
-      | typeof FilterOperator.LAST_WEEK
-      | typeof FilterOperator.THIS_MONTH
-      | typeof FilterOperator.LAST_MONTH
-      | typeof FilterOperator.YESTERDAY
-      | typeof FilterOperator.NEXT_MONTH
-      | typeof FilterOperator.LAST_YEAR
-      | typeof FilterOperator.THIS_YEAR
-      | typeof FilterOperator.NEXT_YEAR;
+    op: typeof FilterOperator.PERIOD;
     field: QueryField<FIELDS>;
+    unit: PeriodUnit;
+    offset: number;
   };
 
 /**
@@ -332,7 +325,7 @@ export type ElementFilterExpression<FIELDS extends string = string> =
   | BetweenFilter<FIELDS>
   | FieldPresenceFilter<FIELDS>
   | ElementMatchFilter<FIELDS>
-  | CalendarFilter<FIELDS>
+  | PeriodFilter<FIELDS>
   | BeforeTodayFilter<FIELDS>
   | DaysFilter<FIELDS>
   | NowFilter<FIELDS>
@@ -377,7 +370,7 @@ export type FilterExpression<FIELDS extends string = string> =
   | DeletionFilter
   | ElementMatchFilter<FIELDS>
   | SearchFilter<FIELDS>
-  | CalendarFilter<FIELDS>
+  | PeriodFilter<FIELDS>
   | BeforeTodayFilter<FIELDS>
   | DaysFilter<FIELDS>
   | NowFilter<FIELDS>

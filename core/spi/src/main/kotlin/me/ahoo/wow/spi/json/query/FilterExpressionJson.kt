@@ -46,33 +46,22 @@ import me.ahoo.wow.api.query.IsEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
-import me.ahoo.wow.api.query.LastMonthFilter
-import me.ahoo.wow.api.query.LastWeekFilter
-import me.ahoo.wow.api.query.LastYearFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
-import me.ahoo.wow.api.query.NextMonthFilter
-import me.ahoo.wow.api.query.NextWeekFilter
-import me.ahoo.wow.api.query.NextYearFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.PeriodFilter
 import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.ThisMonthFilter
-import me.ahoo.wow.api.query.ThisWeekFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
-import me.ahoo.wow.api.query.TomorrowFilter
-import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.api.wire.WireNames
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.BeanProperty
@@ -132,21 +121,10 @@ internal fun FilterOperator.filterType(): Class<out FilterExpression> = when (th
     FilterOperator.DELETION -> DeletionFilter::class.java
     FilterOperator.ELEMENT_MATCH -> ElementMatchFilter::class.java
     FilterOperator.SEARCH -> SearchFilter::class.java
-    FilterOperator.TODAY -> TodayFilter::class.java
+    FilterOperator.PERIOD -> PeriodFilter::class.java
     FilterOperator.BEFORE_TODAY -> BeforeTodayFilter::class.java
-    FilterOperator.TOMORROW -> TomorrowFilter::class.java
-    FilterOperator.THIS_WEEK -> ThisWeekFilter::class.java
-    FilterOperator.NEXT_WEEK -> NextWeekFilter::class.java
-    FilterOperator.LAST_WEEK -> LastWeekFilter::class.java
-    FilterOperator.THIS_MONTH -> ThisMonthFilter::class.java
-    FilterOperator.LAST_MONTH -> LastMonthFilter::class.java
     FilterOperator.RECENT_DAYS -> RecentDaysFilter::class.java
     FilterOperator.EARLIER_DAYS -> EarlierDaysFilter::class.java
-    FilterOperator.YESTERDAY -> YesterdayFilter::class.java
-    FilterOperator.NEXT_MONTH -> NextMonthFilter::class.java
-    FilterOperator.LAST_YEAR -> LastYearFilter::class.java
-    FilterOperator.THIS_YEAR -> ThisYearFilter::class.java
-    FilterOperator.NEXT_YEAR -> NextYearFilter::class.java
     FilterOperator.BEFORE_NOW -> BeforeNowFilter::class.java
     FilterOperator.AFTER_NOW -> AfterNowFilter::class.java
     FilterOperator.EXPRESSION -> ExpressionFilter::class.java

@@ -16,6 +16,7 @@ package me.ahoo.wow.openapi
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.PeriodFilter
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
@@ -104,7 +105,8 @@ class QuerySchemasTest {
             """{"op":"deletion","state":"all"}""",
             """{"op":"element-match","field":"state.items","predicate":{"op":"eq","field":"sku","value":"s1"}}""",
             """{"op":"search","query":"milk","fields":["state.name"],"mode":"phrase"}""",
-            """{"op":"today","field":"lastEventTime","timeZone":"Asia/Shanghai"}""",
+            """{"op":"period","field":"lastEventTime","unit":"day","offset":0,"timeZone":"Asia/Shanghai"}""",
+            """{"op":"period","field":"lastEventTime","unit":"week"}""",
             """{"op":"before-today","field":"lastEventTime","time":"09:00"}""",
             """{"op":"recent-days","field":"lastEventTime","days":7}""",
             """{"op":"before-now","field":"lastEventTime"}""",
@@ -122,6 +124,9 @@ class QuerySchemasTest {
             """{"op":"and","operands":[]}""",
             """{"op":"in","field":"state.status","values":[]}""",
             """{"op":"recent-days","field":"lastEventTime","days":0}""",
+            """{"op":"period","field":"lastEventTime","unit":"day","offset":${PeriodFilter.MAX_OFFSET + 1}}""",
+            """{"op":"period","field":"lastEventTime","unit":"day","offset":${-PeriodFilter.MAX_OFFSET - 1}}""",
+            """{"op":"today","field":"lastEventTime"}""",
             """{"op":"match-all","extra":1}""",
             """{"op":"nope"}""",
         ).forEach { filter ->
@@ -467,7 +472,7 @@ class QuerySchemasTest {
             "fields":[
                 {"path":"aggregateId","role":"identity","types":["string"],"kind":"scalar","nullable":false,"project":true,"filter":{"operators":["eq","in"]},"sort":{"paged":true,"cursor":true,"indexed":true},"aliases":[]},
                 {"path":"state.total","types":["decimal"],"kind":"scalar","nullable":false,"semantic":{"type":"money","currency":"CNY","scale":2},"title":"Total","description":"Order total","project":true,"filter":{"operators":["eq","gt"]},"sort":{"paged":true,"cursor":false},"aggregate":{"groups":["histogram"],"missingKey":false,"functions":["sum","avg"],"distinctCount":false,"percentile":true,"any":true,"firstLast":true,"expressionInput":true,"inMetricFilter":true},"deprecated":{"message":"Use state.grandTotal"},"aliases":["state.amount"]},
-                {"path":"state.createdDate","types":["string"],"kind":"scalar","nullable":false,"semantic":{"type":"temporal-date"},"project":true,"filter":{"operators":["today"]},"sort":{"paged":true,"cursor":false},"aliases":[]},
+                {"path":"state.createdDate","types":["string"],"kind":"scalar","nullable":false,"semantic":{"type":"temporal-date"},"project":true,"filter":{"operators":["period"]},"sort":{"paged":true,"cursor":false},"aliases":[]},
                 {"path":"state.createdAt","types":["integer"],"kind":"scalar","nullable":false,"semantic":{"type":"temporal-epoch","timeUnit":"milliseconds"},"project":true,"filter":{"operators":["recent-days"]},"sort":{"paged":true,"cursor":false},"aliases":[]},
                 {"path":"state.labelDate","types":["string"],"kind":"scalar","nullable":true,"semantic":{"type":"temporal-formatted","pattern":"yyyy-MM-dd"},"project":true,"filter":{"operators":["eq"]},"sort":{"paged":true,"cursor":false},"aliases":[]},
                 {"path":"state.rate","types":["decimal"],"kind":"scalar","nullable":false,"semantic":{"type":"decimal","scale":4},"project":true,"filter":{"operators":["eq"]},"sort":{"paged":true,"cursor":false},"aliases":[]},

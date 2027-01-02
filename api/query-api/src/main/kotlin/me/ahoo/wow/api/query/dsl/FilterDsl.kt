@@ -43,22 +43,18 @@ import me.ahoo.wow.api.query.IsEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
-import me.ahoo.wow.api.query.LastMonthFilter
-import me.ahoo.wow.api.query.LastWeekFilter
-import me.ahoo.wow.api.query.LastYearFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
-import me.ahoo.wow.api.query.NextMonthFilter
-import me.ahoo.wow.api.query.NextWeekFilter
-import me.ahoo.wow.api.query.NextYearFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.SearchFilter
@@ -67,12 +63,6 @@ import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.ThisMonthFilter
-import me.ahoo.wow.api.query.ThisWeekFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
-import me.ahoo.wow.api.query.TomorrowFilter
-import me.ahoo.wow.api.query.YesterdayFilter
 import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.time.Duration
@@ -297,13 +287,20 @@ class FilterDsl internal constructor(
 
     infix fun QueryField<*>.search(query: String) = search(query, SearchMode.TERMS, this)
 
-    fun String.today(timeZone: ZoneId? = null) = add(TodayFilter(at(), timeZone?.id))
+    /** `PERIOD`: within the calendar [unit] shifted by [offset] from today (`0` is current, `-1` previous, `1` next). */
+    fun String.period(unit: PeriodUnit, offset: Int = 0, timeZone: ZoneId? = null) =
+        add(PeriodFilter(at(), unit, offset, timeZone?.id))
 
-    fun QueryField<*>.today(timeZone: ZoneId? = null) = add(TodayFilter(at(), timeZone?.id))
+    fun QueryField<*>.period(unit: PeriodUnit, offset: Int = 0, timeZone: ZoneId? = null) =
+        add(PeriodFilter(at(), unit, offset, timeZone?.id))
 
-    fun String.yesterday(timeZone: ZoneId? = null) = add(YesterdayFilter(at(), timeZone?.id))
+    fun String.today(timeZone: ZoneId? = null) = period(PeriodUnit.DAY, 0, timeZone)
 
-    fun QueryField<*>.yesterday(timeZone: ZoneId? = null) = add(YesterdayFilter(at(), timeZone?.id))
+    fun QueryField<*>.today(timeZone: ZoneId? = null) = period(PeriodUnit.DAY, 0, timeZone)
+
+    fun String.yesterday(timeZone: ZoneId? = null) = period(PeriodUnit.DAY, -1, timeZone)
+
+    fun QueryField<*>.yesterday(timeZone: ZoneId? = null) = period(PeriodUnit.DAY, -1, timeZone)
 
     /** `BEFORE_TODAY`: before [time] of today. */
     fun String.beforeToday(
@@ -316,45 +313,45 @@ class FilterDsl internal constructor(
         timeZone: ZoneId? = null,
     ) = add(BeforeTodayFilter(at(), time.toString(), timeZone?.id))
 
-    fun String.tomorrow(timeZone: ZoneId? = null) = add(TomorrowFilter(at(), timeZone?.id))
+    fun String.tomorrow(timeZone: ZoneId? = null) = period(PeriodUnit.DAY, 1, timeZone)
 
-    fun QueryField<*>.tomorrow(timeZone: ZoneId? = null) = add(TomorrowFilter(at(), timeZone?.id))
+    fun QueryField<*>.tomorrow(timeZone: ZoneId? = null) = period(PeriodUnit.DAY, 1, timeZone)
 
-    fun String.thisWeek(timeZone: ZoneId? = null) = add(ThisWeekFilter(at(), timeZone?.id))
+    fun String.thisWeek(timeZone: ZoneId? = null) = period(PeriodUnit.WEEK, 0, timeZone)
 
-    fun QueryField<*>.thisWeek(timeZone: ZoneId? = null) = add(ThisWeekFilter(at(), timeZone?.id))
+    fun QueryField<*>.thisWeek(timeZone: ZoneId? = null) = period(PeriodUnit.WEEK, 0, timeZone)
 
-    fun String.nextWeek(timeZone: ZoneId? = null) = add(NextWeekFilter(at(), timeZone?.id))
+    fun String.nextWeek(timeZone: ZoneId? = null) = period(PeriodUnit.WEEK, 1, timeZone)
 
-    fun QueryField<*>.nextWeek(timeZone: ZoneId? = null) = add(NextWeekFilter(at(), timeZone?.id))
+    fun QueryField<*>.nextWeek(timeZone: ZoneId? = null) = period(PeriodUnit.WEEK, 1, timeZone)
 
-    fun String.lastWeek(timeZone: ZoneId? = null) = add(LastWeekFilter(at(), timeZone?.id))
+    fun String.lastWeek(timeZone: ZoneId? = null) = period(PeriodUnit.WEEK, -1, timeZone)
 
-    fun QueryField<*>.lastWeek(timeZone: ZoneId? = null) = add(LastWeekFilter(at(), timeZone?.id))
+    fun QueryField<*>.lastWeek(timeZone: ZoneId? = null) = period(PeriodUnit.WEEK, -1, timeZone)
 
-    fun String.thisMonth(timeZone: ZoneId? = null) = add(ThisMonthFilter(at(), timeZone?.id))
+    fun String.thisMonth(timeZone: ZoneId? = null) = period(PeriodUnit.MONTH, 0, timeZone)
 
-    fun QueryField<*>.thisMonth(timeZone: ZoneId? = null) = add(ThisMonthFilter(at(), timeZone?.id))
+    fun QueryField<*>.thisMonth(timeZone: ZoneId? = null) = period(PeriodUnit.MONTH, 0, timeZone)
 
-    fun String.lastMonth(timeZone: ZoneId? = null) = add(LastMonthFilter(at(), timeZone?.id))
+    fun String.lastMonth(timeZone: ZoneId? = null) = period(PeriodUnit.MONTH, -1, timeZone)
 
-    fun QueryField<*>.lastMonth(timeZone: ZoneId? = null) = add(LastMonthFilter(at(), timeZone?.id))
+    fun QueryField<*>.lastMonth(timeZone: ZoneId? = null) = period(PeriodUnit.MONTH, -1, timeZone)
 
-    fun String.nextMonth(timeZone: ZoneId? = null) = add(NextMonthFilter(at(), timeZone?.id))
+    fun String.nextMonth(timeZone: ZoneId? = null) = period(PeriodUnit.MONTH, 1, timeZone)
 
-    fun QueryField<*>.nextMonth(timeZone: ZoneId? = null) = add(NextMonthFilter(at(), timeZone?.id))
+    fun QueryField<*>.nextMonth(timeZone: ZoneId? = null) = period(PeriodUnit.MONTH, 1, timeZone)
 
-    fun String.lastYear(timeZone: ZoneId? = null) = add(LastYearFilter(at(), timeZone?.id))
+    fun String.lastYear(timeZone: ZoneId? = null) = period(PeriodUnit.YEAR, -1, timeZone)
 
-    fun QueryField<*>.lastYear(timeZone: ZoneId? = null) = add(LastYearFilter(at(), timeZone?.id))
+    fun QueryField<*>.lastYear(timeZone: ZoneId? = null) = period(PeriodUnit.YEAR, -1, timeZone)
 
-    fun String.thisYear(timeZone: ZoneId? = null) = add(ThisYearFilter(at(), timeZone?.id))
+    fun String.thisYear(timeZone: ZoneId? = null) = period(PeriodUnit.YEAR, 0, timeZone)
 
-    fun QueryField<*>.thisYear(timeZone: ZoneId? = null) = add(ThisYearFilter(at(), timeZone?.id))
+    fun QueryField<*>.thisYear(timeZone: ZoneId? = null) = period(PeriodUnit.YEAR, 0, timeZone)
 
-    fun String.nextYear(timeZone: ZoneId? = null) = add(NextYearFilter(at(), timeZone?.id))
+    fun String.nextYear(timeZone: ZoneId? = null) = period(PeriodUnit.YEAR, 1, timeZone)
 
-    fun QueryField<*>.nextYear(timeZone: ZoneId? = null) = add(NextYearFilter(at(), timeZone?.id))
+    fun QueryField<*>.nextYear(timeZone: ZoneId? = null) = period(PeriodUnit.YEAR, 1, timeZone)
 
     /** `RECENT_DAYS`: within the last [days] days, today included. */
     fun String.recentDays(days: Int, timeZone: ZoneId? = null) = add(RecentDaysFilter(at(), days, timeZone?.id))

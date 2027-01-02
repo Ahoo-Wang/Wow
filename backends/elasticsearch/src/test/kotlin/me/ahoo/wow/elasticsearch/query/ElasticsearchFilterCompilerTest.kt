@@ -295,7 +295,9 @@ class ElasticsearchFilterCompilerTest {
 
     @Test
     fun `relative time filter should normalize before compilation`() {
-        ElasticsearchFilterCompiler.compileAdmitted(TodayFilter(QueryField("state.time")))._kind().assert()
+        ElasticsearchFilterCompiler.compileAdmitted(
+            PeriodFilter(QueryField("state.time"), PeriodUnit.DAY),
+        )._kind().assert()
             .isEqualTo(Query.Kind.Bool)
     }
 

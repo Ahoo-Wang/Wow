@@ -50,6 +50,8 @@ import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SearchFilter
@@ -57,7 +59,6 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
@@ -186,7 +187,7 @@ internal class InMemoryReferenceSemanticsTest : InMemoryReferenceFixtures() {
     @Test
     fun `what admission keeps from a backend fails as an execution error`() {
         assertThrows<QueryExecutionException> { direct(SearchFilter("alpha")) }
-        assertThrows<QueryExecutionException> { direct(TodayFilter(DAY)) }
+        assertThrows<QueryExecutionException> { direct(PeriodFilter(DAY, PeriodUnit.DAY)) }
     }
 
     // Sort and pages

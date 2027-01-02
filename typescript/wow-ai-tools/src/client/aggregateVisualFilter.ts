@@ -22,25 +22,9 @@ import {
   TimeUnit,
 } from '@ahoo-wang/wow-client/dsl';
 import type { ModelField } from '@ahoo-wang/wow-client/spi';
-import { ownValue } from '../core/ownKeys.js';
 import { isZeroDuration } from '../core/zeroDuration.js';
 import type { FieldLookup } from './descriptorValidation.js';
 import { resolveScopedField } from './fieldLookup.js';
-
-const CALENDAR_OP_TO_PRESET: Readonly<Record<string, string>> = {
-  [FilterOperator.TODAY]: 'today',
-  [FilterOperator.YESTERDAY]: 'yesterday',
-  [FilterOperator.TOMORROW]: 'tomorrow',
-  [FilterOperator.THIS_WEEK]: 'thisWeek',
-  [FilterOperator.LAST_WEEK]: 'lastWeek',
-  [FilterOperator.NEXT_WEEK]: 'nextWeek',
-  [FilterOperator.THIS_MONTH]: 'thisMonth',
-  [FilterOperator.LAST_MONTH]: 'lastMonth',
-  [FilterOperator.NEXT_MONTH]: 'nextMonth',
-  [FilterOperator.THIS_YEAR]: 'thisYear',
-  [FilterOperator.LAST_YEAR]: 'lastYear',
-  [FilterOperator.NEXT_YEAR]: 'nextYear',
-};
 
 const PRESENCE_FILTER_OPS: ReadonlySet<string> = new Set([
   FilterOperator.IS_NULL,
@@ -282,7 +266,7 @@ function convertFilterNode(
   // A calendar window or recent days is read in the query's zone, or UTC,
   // and a view's window in the viewer's: no view value holds the zone.
   if (
-    ownValue(CALENDAR_OP_TO_PRESET, expr.op) !== undefined ||
+    expr.op === FilterOperator.PERIOD ||
     expr.op === FilterOperator.RECENT_DAYS
   ) {
     return null;

@@ -37,13 +37,14 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.query.admission.QueryAdmission
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -110,7 +111,7 @@ class QueryFieldAliasesTest {
                     EqualFilter(QueryField("state.customer.name"), "Ann"),
                     ElementMatchFilter(QueryField("state.lines"), EqualFilter(QueryField("code"), "A1")),
                     SearchFilter("x", setOf(QueryField("state.customer.name"))),
-                    TodayFilter(QueryField("state.placedAt")),
+                    PeriodFilter(QueryField("state.placedAt"), PeriodUnit.DAY),
                 ),
             ),
             projection = Projection(include = listOf(QueryField("state.total"))),

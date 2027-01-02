@@ -79,7 +79,7 @@ class QueryFieldCapabilitiesTest {
         name.operators.assert().doesNotContain(
             FilterOperator.CONTAINS_ALL,
             FilterOperator.IS_EMPTY,
-            FilterOperator.TODAY,
+            FilterOperator.PERIOD,
             FilterOperator.ELEMENT_MATCH,
             FilterOperator.ID,
             FilterOperator.SEARCH,
@@ -94,14 +94,14 @@ class QueryFieldCapabilitiesTest {
         val createdAt = effective("createdAt")
         createdAt.temporal.assert().isEqualTo(Temporal.Epoch(TimeUnit.MILLISECONDS))
         createdAt.instant.assert().isTrue()
-        createdAt.operators.assert().contains(FilterOperator.TODAY, FilterOperator.BETWEEN)
+        createdAt.operators.assert().contains(FilterOperator.PERIOD, FilterOperator.BETWEEN)
         createdAt.groups.assert().containsExactlyElementsOf(GroupSpec.entries)
         createdAt.missingKey.assert().isFalse()
 
         val placedOn = effective("placedOn")
         placedOn.temporal.assert().isEqualTo(Temporal.Formatted("yyyy-MM-dd"))
         placedOn.instant.assert().isFalse()
-        placedOn.operators.assert().contains(FilterOperator.TODAY)
+        placedOn.operators.assert().contains(FilterOperator.PERIOD)
         // The compiled schema drops temporal aggregation from a value that holds no instant.
         placedOn.granted.assert().doesNotContain(QueryCapability.AGGREGATE_TEMPORAL)
         placedOn.groups.assert().doesNotContain(GroupSpec.DATE_HISTOGRAM, GroupSpec.DATE_PART)

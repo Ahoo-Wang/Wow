@@ -742,7 +742,13 @@ const KEPT: readonly [string, unknown, FilterExpression][] = [
   ],
   [
     'a calendar day in no named zone',
-    { op: 'today', field: 'createdAt', timeZone: null },
+    {
+      op: 'period',
+      field: 'createdAt',
+      unit: 'day',
+      offset: 0,
+      timeZone: null,
+    },
     dsl.between('createdAt', Date.UTC(2026, 8, 16), Date.UTC(2026, 8, 17) - 1),
   ],
   [
@@ -1271,7 +1277,13 @@ describe('view_query, a filter written as conditions', () => {
       'a calendar day in a time zone',
       {
         conditions: [
-          { field: 'createdAt', operator: 'today', timeZone: '+08:00' },
+          {
+            field: 'createdAt',
+            operator: 'period',
+            unit: 'day',
+            offset: 0,
+            timeZone: '+08:00',
+          },
         ],
       },
       'timeZone',
@@ -1280,10 +1292,30 @@ describe('view_query, a filter written as conditions', () => {
       'a day beside a calendar operator',
       {
         conditions: [
-          { field: 'createdAt', operator: 'today', value: '2026-09-01' },
+          {
+            field: 'createdAt',
+            operator: 'period',
+            unit: 'day',
+            offset: 0,
+            value: '2026-09-01',
+          },
         ],
       },
       'value',
+    ],
+    [
+      'a period offset with no calendar preset',
+      {
+        conditions: [
+          {
+            field: 'createdAt',
+            operator: 'period',
+            unit: 'month',
+            offset: -3,
+          },
+        ],
+      },
+      'offset',
     ],
     [
       'match-all under or',

@@ -54,13 +54,14 @@ import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SpaceIdFilter
-import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryOperation
@@ -358,9 +359,9 @@ class QueryResolverTest {
 
     @Test
     fun `relative time needs the field to store time`() {
-        rejection { count(TodayFilter(QueryField("count"))) }
+        rejection { count(PeriodFilter(QueryField("count"), PeriodUnit.DAY)) }
             .assert().isEqualTo(QueryViolation.TemporalRepresentationRequired(QueryField("count")))
-        val today = count(TodayFilter(QueryField("at"), "UTC")) as AndFilter
+        val today = count(PeriodFilter(QueryField("at"), PeriodUnit.DAY, 0, "UTC")) as AndFilter
         (today.operands.first() as GreaterThanOrEqualFilter).value.assert().isInstanceOf(Number::class.java)
     }
 

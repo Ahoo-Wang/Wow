@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:da52832f0009e0f94ada751cd8b7d83abc9c167402a71ee266984f5dcb92e792",
+  "version" : "sha256:23e8691a7f224f2d68748a79128214f6486117746899be3ffb65b19584af12f7",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -154,7 +154,7 @@ Files from the user's project, shown inline:
     },
     "project" : true,
     "filter" : {
-      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists", "today", "before-today", "tomorrow", "this-week", "next-week", "last-week", "this-month", "last-month", "recent-days", "earlier-days", "yesterday", "next-month", "last-year", "this-year", "next-year", "before-now", "after-now" ]
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists", "period", "before-today", "recent-days", "earlier-days", "before-now", "after-now" ]
     },
     "sort" : {
       "paged" : true,
@@ -273,7 +273,7 @@ Files from the user's project, shown inline:
     },
     "project" : true,
     "filter" : {
-      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists", "today", "before-today", "tomorrow", "this-week", "next-week", "last-week", "this-month", "last-month", "recent-days", "earlier-days", "yesterday", "next-month", "last-year", "this-year", "next-year", "before-now", "after-now" ]
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists", "period", "before-today", "recent-days", "earlier-days", "before-now", "after-now" ]
     },
     "sort" : {
       "paged" : true,
@@ -560,7 +560,7 @@ Files from the user's project, shown inline:
       "timeUnit" : "milliseconds"
     },
     "filter" : {
-      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists", "today", "before-today", "tomorrow", "this-week", "next-week", "last-week", "this-month", "last-month", "recent-days", "earlier-days", "yesterday", "next-month", "last-year", "this-year", "next-year", "before-now", "after-now" ]
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists", "period", "before-today", "recent-days", "earlier-days", "before-now", "after-now" ]
     },
     "sort" : {
       "paged" : true,

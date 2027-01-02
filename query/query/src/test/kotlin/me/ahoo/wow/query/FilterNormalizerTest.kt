@@ -90,7 +90,7 @@ class FilterNormalizerTest {
         )
         val schema = boundSchemaFixture(definition.root)
         val instant = Instant.parse("2026-01-01T12:00:00Z")
-        val filter = TodayFilter(QueryField("createdAt"), "UTC")
+        val filter = PeriodFilter(QueryField("createdAt"), PeriodUnit.DAY, 0, "UTC")
         // Admission's resolution pass normalizes against one moment, root and element filters alike.
         val root = QueryResolver(schema, instant).filter(filter) as AndFilter
         val scoped = (
@@ -106,7 +106,9 @@ class FilterNormalizerTest {
 
     @Test
     fun `should expand today without injecting deletion scope`() {
-        val normalized = normalizer.normalize(TodayFilter(QueryField("createdAt"), "UTC")) as AndFilter
+        val normalized = normalizer.normalize(
+            PeriodFilter(QueryField("createdAt"), PeriodUnit.DAY, 0, "UTC")
+        ) as AndFilter
 
         normalized.operands.assert().hasSize(2)
         (normalized.operands[0] as GreaterThanOrEqualFilter).value.assert()
@@ -124,16 +126,16 @@ class FilterNormalizerTest {
         val times = QueryField("times")
         val start = Instant.parse("2026-08-22T00:00:00Z")
         val end = Instant.parse("2026-08-23T00:00:00Z")
-        window(TodayFilter(times), millis).assert()
+        window(PeriodFilter(times, PeriodUnit.DAY), millis).assert()
             .isEqualTo(BetweenFilter(times, start.toEpochMilli(), end.toEpochMilli() - 1))
-        window(TodayFilter(times), Temporal.Epoch(TimeUnit.SECONDS)).assert()
+        window(PeriodFilter(times, PeriodUnit.DAY), Temporal.Epoch(TimeUnit.SECONDS)).assert()
             .isEqualTo(BetweenFilter(times, start.epochSecond, end.epochSecond - 1))
-        window(TodayFilter(times), Temporal.Formatted("yyyy-MM-dd")).assert()
+        window(PeriodFilter(times, PeriodUnit.DAY), Temporal.Formatted("yyyy-MM-dd")).assert()
             .isEqualTo(BetweenFilter(times, "2026-08-22", "2026-08-22"))
-        window(ThisMonthFilter(times), Temporal.Formatted("yyyy-MM-dd HH:mm")).assert()
+        window(PeriodFilter(times, PeriodUnit.MONTH), Temporal.Formatted("yyyy-MM-dd HH:mm")).assert()
             .isEqualTo(BetweenFilter(times, "2026-08-01 00:00", "2026-08-31 23:59"))
         // A date string holds a time to the nanosecond, so its last moment is a text that does too.
-        window(TodayFilter(times), Temporal.Date).assert()
+        window(PeriodFilter(times, PeriodUnit.DAY), Temporal.Date).assert()
             .isEqualTo(BetweenFilter(times, start.toEpochMilli(), "2026-08-22T23:59:59.999999999Z"))
         // A filter of one bound asks one element already.
         window(EarlierDaysFilter(times, 1), millis).assert().isEqualTo(LessThanFilter(times, start.toEpochMilli()))
@@ -150,13 +152,13 @@ class FilterNormalizerTest {
             .map(Temporal::Formatted)
         val filters = listOf("UTC", "Asia/Shanghai", "America/Sao_Paulo").flatMap { zone ->
             listOf(
-                YesterdayFilter(times, zone),
-                TodayFilter(times, zone),
-                TomorrowFilter(times, zone),
-                ThisWeekFilter(times, zone),
-                LastMonthFilter(times, zone),
-                ThisMonthFilter(times, zone),
-                NextYearFilter(times, zone),
+                PeriodFilter(times, PeriodUnit.DAY, -1, zone),
+                PeriodFilter(times, PeriodUnit.DAY, 0, zone),
+                PeriodFilter(times, PeriodUnit.DAY, 1, zone),
+                PeriodFilter(times, PeriodUnit.WEEK, 0, zone),
+                PeriodFilter(times, PeriodUnit.MONTH, -1, zone),
+                PeriodFilter(times, PeriodUnit.MONTH, 0, zone),
+                PeriodFilter(times, PeriodUnit.YEAR, 1, zone),
                 RecentDaysFilter(times, 40, zone),
             )
         }
@@ -213,7 +215,7 @@ class FilterNormalizerTest {
     @Test
     fun `a field kept as text is given its window in its pattern`() {
         val normalized = normalizer.normalize(
-            TodayFilter(QueryField("createdAt")),
+            PeriodFilter(QueryField("createdAt"), PeriodUnit.DAY),
             Temporal.Formatted("yyyy-MM-dd HH:mm:ss"),
         ) as AndFilter
 
@@ -223,7 +225,10 @@ class FilterNormalizerTest {
 
     @Test
     fun `a date field is given its window in epoch milliseconds`() {
-        val normalized = normalizer.normalize(TodayFilter(QueryField("createdAt")), Temporal.Date) as AndFilter
+        val normalized = normalizer.normalize(
+            PeriodFilter(QueryField("createdAt"), PeriodUnit.DAY),
+            Temporal.Date
+        ) as AndFilter
 
         (normalized.operands[0] as GreaterThanOrEqualFilter).value.assert()
             .isEqualTo(Instant.parse("2026-08-22T00:00:00Z").toEpochMilli())
@@ -232,7 +237,7 @@ class FilterNormalizerTest {
     @Test
     fun `relative time is lowered only with the field's temporal`() {
         val field = QueryField("createdAt")
-        assertThrows<IllegalStateException> { normalizer.lower(TodayFilter(field), noon, null, field) }
+        assertThrows<IllegalStateException> { normalizer.lower(PeriodFilter(field, PeriodUnit.DAY), noon, null, field) }
     }
 
     @Test
@@ -242,8 +247,10 @@ class FilterNormalizerTest {
         try {
             val defaults = FilterNormalizer()
             val evening = Instant.parse("2026-08-22T20:00:00Z")
-            defaults.normalize(TodayFilter(QueryField("createdAt")), at = evening).assert()
-                .isEqualTo(defaults.normalize(TodayFilter(QueryField("createdAt"), "UTC"), at = evening))
+            defaults.normalize(PeriodFilter(QueryField("createdAt"), PeriodUnit.DAY), at = evening).assert()
+                .isEqualTo(
+                    defaults.normalize(PeriodFilter(QueryField("createdAt"), PeriodUnit.DAY, 0, "UTC"), at = evening)
+                )
         } finally {
             java.util.TimeZone.setDefault(jvmZone)
         }
@@ -307,10 +314,10 @@ class FilterNormalizerTest {
             fun start(day: LocalDate): Instant = day.atStartOfDay(ZoneId.of(zone)).toInstant()
             val hours = Duration.ofMinutes(-90)
             val windows = mapOf<RelativeTimeFilter, (Instant) -> Boolean>(
-                TodayFilter(field, zone) to { it >= start(today) && it < start(today.plusDays(1)) },
+                PeriodFilter(field, PeriodUnit.DAY, 0, zone) to { it >= start(today) && it < start(today.plusDays(1)) },
                 RecentDaysFilter(field, 3, zone) to
                     { it >= start(today.minusDays(2)) && it < start(today.plusDays(1)) },
-                ThisYearFilter(field, zone) to
+                PeriodFilter(field, PeriodUnit.YEAR, 0, zone) to
                     { it >= start(today.withDayOfYear(1)) && it < start(today.withDayOfYear(1).plusYears(1)) },
                 EarlierDaysFilter(field, 3, zone) to { it < start(today.minusDays(2)) },
                 BeforeTodayFilter(field, "09:30:15", zone) to
@@ -355,15 +362,15 @@ class FilterNormalizerTest {
         val timeZone = "Asia/Shanghai"
         val leapDay = Instant.parse("2024-02-29T12:00:00Z")
         val cases = listOf(
-            YesterdayFilter(field, timeZone) to
+            PeriodFilter(field, PeriodUnit.DAY, -1, timeZone) to
                 (Instant.parse("2024-02-27T16:00:00Z") to Instant.parse("2024-02-28T16:00:00Z")),
-            NextMonthFilter(field, timeZone) to
+            PeriodFilter(field, PeriodUnit.MONTH, 1, timeZone) to
                 (Instant.parse("2024-02-29T16:00:00Z") to Instant.parse("2024-03-31T16:00:00Z")),
-            LastYearFilter(field, timeZone) to
+            PeriodFilter(field, PeriodUnit.YEAR, -1, timeZone) to
                 (Instant.parse("2022-12-31T16:00:00Z") to Instant.parse("2023-12-31T16:00:00Z")),
-            ThisYearFilter(field, timeZone) to
+            PeriodFilter(field, PeriodUnit.YEAR, 0, timeZone) to
                 (Instant.parse("2023-12-31T16:00:00Z") to Instant.parse("2024-12-31T16:00:00Z")),
-            NextYearFilter(field, timeZone) to
+            PeriodFilter(field, PeriodUnit.YEAR, 1, timeZone) to
                 (Instant.parse("2024-12-31T16:00:00Z") to Instant.parse("2025-12-31T16:00:00Z")),
         )
 
@@ -381,20 +388,11 @@ class FilterNormalizerTest {
     @Test
     fun `should expand every relative time filter`() {
         val field = QueryField("createdAt")
-        listOf(
-            YesterdayFilter(field, "UTC"),
-            TomorrowFilter(field, "UTC"),
-            ThisWeekFilter(field, "UTC"),
-            NextWeekFilter(field, "UTC"),
-            LastWeekFilter(field, "UTC"),
-            ThisMonthFilter(field, "UTC"),
-            LastMonthFilter(field, "UTC"),
-            NextMonthFilter(field, "UTC"),
-            LastYearFilter(field, "UTC"),
-            ThisYearFilter(field, "UTC"),
-            NextYearFilter(field, "UTC"),
-            RecentDaysFilter(field, 2, "UTC"),
-        ).forEach { relative ->
+        (
+            PeriodUnit.entries.flatMap { unit ->
+                listOf(-2, -1, 0, 1, 2).map { offset -> PeriodFilter(field, unit, offset, "UTC") }
+            } + RecentDaysFilter(field, 2, "UTC")
+            ).forEach { relative ->
             normalizer.normalize(relative).assert().isInstanceOf(AndFilter::class.java)
         }
         listOf(BeforeTodayFilter(field, "12:00", "UTC"), EarlierDaysFilter(field, 2, "UTC")).forEach { relative ->
@@ -573,14 +571,17 @@ class FilterNormalizerTest {
         val field = QueryField("day")
         val days = Temporal.Epoch(TimeUnit.DAYS)
         // 2026-08-22 in Asia/Shanghai is [2026-08-21T16:00Z, 2026-08-22T16:00Z): only UTC midnight 2026-08-22 (20687) lies in it.
-        val shanghai = normalizer.normalize(TodayFilter(field, "Asia/Shanghai"), days) as AndFilter
+        val shanghai = normalizer.normalize(PeriodFilter(field, PeriodUnit.DAY, 0, "Asia/Shanghai"), days) as AndFilter
         (shanghai.operands[0] as GreaterThanOrEqualFilter).value.assert().isEqualTo(20687L)
         (shanghai.operands[1] as LessThanFilter).value.assert().isEqualTo(20688L)
-        window(TodayFilter(field, "Asia/Shanghai"), days).assert().isEqualTo(BetweenFilter(field, 20687L, 20687L))
+        window(
+            PeriodFilter(field, PeriodUnit.DAY, 0, "Asia/Shanghai"),
+            days
+        ).assert().isEqualTo(BetweenFilter(field, 20687L, 20687L))
 
         // 1970-01-01 in Asia/Shanghai is [1969-12-31T16:00Z, 1970-01-01T16:00Z): contains epoch day 0, never empty [0, 0).
         val epochDay = normalizer.normalize(
-            TodayFilter(field, "Asia/Shanghai"),
+            PeriodFilter(field, PeriodUnit.DAY, 0, "Asia/Shanghai"),
             days,
             Instant.parse("1970-01-01T00:00:00Z"),
         ) as AndFilter
@@ -588,7 +589,7 @@ class FilterNormalizerTest {
         (epochDay.operands[1] as LessThanFilter).value.assert().isEqualTo(1L)
 
         // 2026-08-22 in America/New_York is [2026-08-22T04:00Z, 2026-08-23T04:00Z): only UTC midnight 2026-08-23 (20688).
-        val ny = normalizer.normalize(TodayFilter(field, "America/New_York"), days) as AndFilter
+        val ny = normalizer.normalize(PeriodFilter(field, PeriodUnit.DAY, 0, "America/New_York"), days) as AndFilter
         (ny.operands[0] as GreaterThanOrEqualFilter).value.assert().isEqualTo(20688L)
         (ny.operands[1] as LessThanFilter).value.assert().isEqualTo(20689L)
     }
@@ -606,5 +607,66 @@ class FilterNormalizerTest {
         // BeforeNow at -1.5ms admits millisecond -2 (-2ms < -1.5ms), so bound is < -1.
         normalizer.normalize(BeforeNowFilter(field), millis, Instant.parse("1969-12-31T23:59:59.9985Z")).assert()
             .isEqualTo(LessThanFilter(field, -1L))
+    }
+
+    @Test
+    fun `all 12 calendar DSL helpers compute exact expected time windows in UTC and Asia Shanghai`() {
+        val field = QueryField("createdAt")
+        val shanghai = ZoneId.of("Asia/Shanghai")
+        // 2026-08-22 is Saturday (week Mon 2026-08-17..24); at 20:00Z it is 2026-08-23 (Sunday) in Shanghai.
+        val instant = Instant.parse("2026-08-22T20:00:00Z")
+        val helpers: List<me.ahoo.wow.api.query.dsl.FilterDsl.(ZoneId?) -> Unit> = listOf(
+            { z -> field.yesterday(z) },
+            { z -> field.today(z) },
+            { z -> field.tomorrow(z) },
+            { z -> field.lastWeek(z) },
+            { z -> field.thisWeek(z) },
+            { z -> field.nextWeek(z) },
+            { z -> field.lastMonth(z) },
+            { z -> field.thisMonth(z) },
+            { z -> field.nextMonth(z) },
+            { z -> field.lastYear(z) },
+            { z -> field.thisYear(z) },
+            { z -> field.nextYear(z) },
+        )
+        val utcBounds = listOf(
+            "2026-08-21T00:00:00Z" to "2026-08-22T00:00:00Z",
+            "2026-08-22T00:00:00Z" to "2026-08-23T00:00:00Z",
+            "2026-08-23T00:00:00Z" to "2026-08-24T00:00:00Z",
+            "2026-08-10T00:00:00Z" to "2026-08-17T00:00:00Z",
+            "2026-08-17T00:00:00Z" to "2026-08-24T00:00:00Z",
+            "2026-08-24T00:00:00Z" to "2026-08-31T00:00:00Z",
+            "2026-07-01T00:00:00Z" to "2026-08-01T00:00:00Z",
+            "2026-08-01T00:00:00Z" to "2026-09-01T00:00:00Z",
+            "2026-09-01T00:00:00Z" to "2026-10-01T00:00:00Z",
+            "2025-01-01T00:00:00Z" to "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:00Z" to "2027-01-01T00:00:00Z",
+            "2027-01-01T00:00:00Z" to "2028-01-01T00:00:00Z",
+        )
+        val shanghaiBounds = listOf(
+            "2026-08-21T16:00:00Z" to "2026-08-22T16:00:00Z",
+            "2026-08-22T16:00:00Z" to "2026-08-23T16:00:00Z",
+            "2026-08-23T16:00:00Z" to "2026-08-24T16:00:00Z",
+            "2026-08-09T16:00:00Z" to "2026-08-16T16:00:00Z",
+            "2026-08-16T16:00:00Z" to "2026-08-23T16:00:00Z",
+            "2026-08-23T16:00:00Z" to "2026-08-30T16:00:00Z",
+            "2026-06-30T16:00:00Z" to "2026-07-31T16:00:00Z",
+            "2026-07-31T16:00:00Z" to "2026-08-31T16:00:00Z",
+            "2026-08-31T16:00:00Z" to "2026-09-30T16:00:00Z",
+            "2024-12-31T16:00:00Z" to "2025-12-31T16:00:00Z",
+            "2025-12-31T16:00:00Z" to "2026-12-31T16:00:00Z",
+            "2026-12-31T16:00:00Z" to "2027-12-31T16:00:00Z",
+        )
+        listOf(null to utcBounds, shanghai to shanghaiBounds).forEach { (zone, expected) ->
+            helpers.zip(expected).forEach { (build, bounds) ->
+                val expr = me.ahoo.wow.api.query.dsl.filter { build(zone) }
+                expr.assert().isInstanceOf(PeriodFilter::class.java)
+                val normalized = normalizer.normalize(expr, millis, instant) as AndFilter
+                normalized.operands.assert().containsExactly(
+                    GreaterThanOrEqualFilter(field, Instant.parse(bounds.first).toEpochMilli()),
+                    LessThanFilter(field, Instant.parse(bounds.second).toEpochMilli()),
+                )
+            }
+        }
     }
 }

@@ -36,6 +36,7 @@ import {
   DeletionState,
   DerivedExpressionType,
   HavingExpressionType,
+  PeriodUnit,
   SearchMode,
   StringComparison,
   aggregation,
@@ -137,6 +138,8 @@ const CASES: Record<string, () => unknown> = {
       mode: SearchMode.PHRASE,
     }),
   // filter: relative time
+  'filter.period': () =>
+    filter.period('state.createTime', PeriodUnit.MONTH, -2, zoned),
   'filter.today': () => filter.today('state.createTime'),
   'filter.today (zone)': () => filter.today('state.createTime', zoned),
   'filter.today (offset zone)': () => filter.today('state.date', offset),

@@ -12,30 +12,37 @@
  */
 
 import { queryField } from '../field.js';
-import { FilterOperator } from './operator.js';
+import { FilterOperator, PeriodUnit } from './operator.js';
 import type {
   BeforeTodayFilter,
-  CalendarFilter,
   DaysFilter,
   NowFilter,
+  PeriodFilter,
   RelativeTimeFilterOptions,
 } from './types.js';
 import {
   requireLocalTime,
   requireDuration,
   validateDays,
+  validatePeriodOffset,
+  validatePeriodUnit,
   validateRelativeTimeOptions,
 } from './validate.js';
 
-function calendar<FIELDS extends string>(
-  op: CalendarFilter['op'],
+function periodWindow<FIELDS extends string>(
   field: FIELDS,
+  unit: PeriodUnit,
+  offset: number,
   options: RelativeTimeFilterOptions,
-): CalendarFilter<FIELDS> {
+): PeriodFilter<FIELDS> {
+  validatePeriodUnit(unit);
+  validatePeriodOffset(offset);
   return {
     ...validateRelativeTimeOptions(options),
-    op,
+    op: FilterOperator.PERIOD,
     field: queryField(field),
+    unit,
+    offset,
   };
 }
 
@@ -72,12 +79,38 @@ function nowRelative<FIELDS extends string>(
 /** The filters on a time field: calendar periods, days relative to today, and instants relative to the server's now. */
 export const timeFilters = {
   /**
+   * Matches times within the calendar `unit` shifted by `offset` from today
+   * (`0` is current, `-1` previous, `1` next), as the half-open range
+   * `[start, end)` in the configured time zone. Weeks start on Monday.
+   *
+   * @param field - Query field path, e.g. `state.status`.
+   * @param unit - Calendar unit: `'day'`, `'week'`, `'month'` or `'year'`.
+   * @param offset - Integer period offset from `-1000` to `1000`; defaults to `0`.
+   * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
+   * @returns `{ op: 'period', field, unit, offset }`, plus `timeZone` when set.
+   * @throws TypeError If `unit` is not a {@link PeriodUnit}, `offset` is not an
+   *   integer between `-1000` and `1000`, `field` is not a valid query field
+   *   path, or `timeZone` is blank or an invalid UTC offset.
+   * @example
+   * ```typescript
+   * filter.period('state.createTime', PeriodUnit.MONTH, -2, { timeZone: 'Asia/Shanghai' });
+   * ```
+   */
+  period<FIELDS extends string>(
+    field: FIELDS,
+    unit: PeriodUnit,
+    offset = 0,
+    options: RelativeTimeFilterOptions = {},
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, unit, offset, options);
+  },
+  /**
    * Matches times within today, as the half-open range `[start, end)` in the
    * configured time zone.
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'today', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'day', offset: 0 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -88,8 +121,8 @@ export const timeFilters = {
   today<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.TODAY, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.DAY, 0, options);
   },
   /**
    * Matches times earlier than today at the local time `time`
@@ -127,7 +160,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'tomorrow', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'day', offset: 1 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -138,8 +171,8 @@ export const timeFilters = {
   tomorrow<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.TOMORROW, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.DAY, 1, options);
   },
   /**
    * Matches times within the current Monday-start week, as the half-open range `[start, end)` in the
@@ -147,7 +180,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'this-week', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'week', offset: 0 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -158,8 +191,8 @@ export const timeFilters = {
   thisWeek<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.THIS_WEEK, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.WEEK, 0, options);
   },
   /**
    * Matches times within the next Monday-start week, as the half-open range `[start, end)` in the
@@ -167,7 +200,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'next-week', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'week', offset: 1 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -178,8 +211,8 @@ export const timeFilters = {
   nextWeek<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.NEXT_WEEK, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.WEEK, 1, options);
   },
   /**
    * Matches times within the previous Monday-start week, as the half-open range `[start, end)` in the
@@ -187,7 +220,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'last-week', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'week', offset: -1 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -198,8 +231,8 @@ export const timeFilters = {
   lastWeek<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.LAST_WEEK, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.WEEK, -1, options);
   },
   /**
    * Matches times within the current calendar month, as the half-open range `[start, end)` in the
@@ -207,7 +240,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'this-month', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'month', offset: 0 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -218,8 +251,8 @@ export const timeFilters = {
   thisMonth<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.THIS_MONTH, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.MONTH, 0, options);
   },
   /**
    * Matches times within the previous calendar month, as the half-open range `[start, end)` in the
@@ -227,7 +260,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'last-month', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'month', offset: -1 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -238,8 +271,8 @@ export const timeFilters = {
   lastMonth<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.LAST_MONTH, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.MONTH, -1, options);
   },
   /**
    * Matches times within yesterday, as the half-open range `[start, end)` in the
@@ -247,7 +280,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'yesterday', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'day', offset: -1 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -258,8 +291,8 @@ export const timeFilters = {
   yesterday<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.YESTERDAY, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.DAY, -1, options);
   },
   /**
    * Matches times within the next calendar month, as the half-open range `[start, end)` in the
@@ -267,7 +300,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'next-month', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'month', offset: 1 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -278,8 +311,8 @@ export const timeFilters = {
   nextMonth<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.NEXT_MONTH, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.MONTH, 1, options);
   },
   /**
    * Matches times within the previous calendar year, as the half-open range `[start, end)` in the
@@ -287,7 +320,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'last-year', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'year', offset: -1 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -298,8 +331,8 @@ export const timeFilters = {
   lastYear<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.LAST_YEAR, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.YEAR, -1, options);
   },
   /**
    * Matches times within the current calendar year, as the half-open range `[start, end)` in the
@@ -307,7 +340,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'this-year', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'year', offset: 0 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -318,8 +351,8 @@ export const timeFilters = {
   thisYear<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.THIS_YEAR, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.YEAR, 0, options);
   },
   /**
    * Matches times within the next calendar year, as the half-open range `[start, end)` in the
@@ -327,7 +360,7 @@ export const timeFilters = {
    *
    * @param field - Query field path, e.g. `state.status`.
    * @param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.
-   * @returns `{ op: 'next-year', field }`, plus `timeZone` when set.
+   * @returns `{ op: 'period', field, unit: 'year', offset: 1 }`, plus `timeZone` when set.
    * @throws TypeError If `field` is not a valid query field path, or `timeZone` is
    *   blank or an invalid UTC offset.
    * @example
@@ -338,8 +371,8 @@ export const timeFilters = {
   nextYear<FIELDS extends string>(
     field: FIELDS,
     options: RelativeTimeFilterOptions = {},
-  ): CalendarFilter<FIELDS> {
-    return calendar(FilterOperator.NEXT_YEAR, field, options);
+  ): PeriodFilter<FIELDS> {
+    return periodWindow(field, PeriodUnit.YEAR, 1, options);
   },
   /**
    * Matches times from the start of the day `days - 1` days ago until the end

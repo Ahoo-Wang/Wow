@@ -51,19 +51,8 @@ export const FilterOperator = {
   DELETION: 'deletion',
   ELEMENT_MATCH: 'element-match',
   SEARCH: 'search',
-  TODAY: 'today',
+  PERIOD: 'period',
   BEFORE_TODAY: 'before-today',
-  TOMORROW: 'tomorrow',
-  THIS_WEEK: 'this-week',
-  NEXT_WEEK: 'next-week',
-  LAST_WEEK: 'last-week',
-  THIS_MONTH: 'this-month',
-  LAST_MONTH: 'last-month',
-  YESTERDAY: 'yesterday',
-  NEXT_MONTH: 'next-month',
-  LAST_YEAR: 'last-year',
-  THIS_YEAR: 'this-year',
-  NEXT_YEAR: 'next-year',
   RECENT_DAYS: 'recent-days',
   EARLIER_DAYS: 'earlier-days',
   /**
@@ -88,6 +77,19 @@ export const FilterOperator = {
 /** A {@link FilterOperator} value. */
 export type FilterOperator =
   (typeof FilterOperator)[keyof typeof FilterOperator];
+
+/**
+ * Calendar unit of a `PERIOD` filter. Weeks start on Monday.
+ */
+export const PeriodUnit = {
+  DAY: 'day',
+  WEEK: 'week',
+  MONTH: 'month',
+  YEAR: 'year',
+} as const;
+
+/** A {@link PeriodUnit} value. */
+export type PeriodUnit = (typeof PeriodUnit)[keyof typeof PeriodUnit];
 
 /**
  * Case handling for `CONTAINS`, `STARTS_WITH` and `ENDS_WITH`.

@@ -53,13 +53,14 @@ import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.SCHEMA
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.TABLE
@@ -189,7 +190,7 @@ class ClickHouseSqlCompilerTest {
             it.parameters["p0"].assert().isEqualTo("2025-01-01 00:00:00.000000000")
             it.parameters["p1"].assert().isEqualTo("2025-01-01 00:00:00.000999999")
         }
-        statement(TodayFilter(CREATED_AT)).sql.assert().isEqualTo(
+        statement(PeriodFilter(CREATED_AT, PeriodUnit.DAY)).sql.assert().isEqualTo(
             "(`created_at` >= fromUnixTimestamp64Milli({p0:Int64}, 'UTC') AND " +
                 "`created_at` < fromUnixTimestamp64Milli({p1:Int64}, 'UTC'))",
         )

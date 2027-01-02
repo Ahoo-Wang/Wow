@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "events",
-  "version" : "sha256:603b6a1c176e07bf65689475d210981cf3ce5ce554165ba3b6b8f5fe0be26029",
+  "version" : "sha256:14b89639e8450116c65a7a57a620d501f214be5708d70057555a7650691b074d",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -205,7 +205,7 @@ Files from the user's project, shown inline:
     },
     "project" : true,
     "filter" : {
-      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists", "today", "before-today", "tomorrow", "this-week", "next-week", "last-week", "this-month", "last-month", "recent-days", "earlier-days", "yesterday", "next-month", "last-year", "this-year", "next-year", "before-now", "after-now" ]
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists", "period", "before-today", "recent-days", "earlier-days", "before-now", "after-now" ]
     },
     "sort" : {
       "paged" : true,

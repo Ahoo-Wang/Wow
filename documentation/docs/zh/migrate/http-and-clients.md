@@ -83,7 +83,7 @@ V10 用标准 RFC 9457 problem（`application/problem+json`）取代 9.x 的 `Er
 
 - **错误码字符串。** 匹配旧错误码的字符串判断仍能通过编译，请全局 grep 清理所有硬编码的 9.x 错误码。
 - **精确数值改用字符串。** `Long`、`UInt`、`BigInteger`、`ULong`、`BigDecimal` 与 `Number` 在 V10 类型中均映射为 `string` 以保证精度；原有 `a + b` 等算术运算若不改造会静默变成字符串拼接。
-- **相对时间时区字段。** 相对时间过滤器的时区字段从 `zoneId` 改为 `timeZone`（继续传 `zoneId` 会因未知属性被拒绝）。省略 `timeZone` 时按 UTC 计算日期边界，不再沿用服务端时区；涉及本地自然日时请显式传入 `timeZone`。
+- **相对时间过滤器。** 12 个固定日历线上操作符（`today`、`yesterday`、`tomorrow`、`this-week`、`last-week`、`next-week`、`this-month`、`last-month`、`next-month`、`this-year`、`last-year`、`next-year`）收口为统一的 `{ "op": "period", "field": ..., "unit": "day"|"week"|"month"|"year", "offset": -1000..1000, "timeZone"?: ... }`（Kotlin 与 TypeScript DSL 里的 `today()`、`thisWeek()` 等便捷方法继续保留并构造 `period`）。同时时区字段从 `zoneId` 改为 `timeZone`（继续传 `zoneId` 会因未知属性被拒绝），省略 `timeZone` 时按 UTC 计算日期边界，不再沿用服务端时区；涉及本地自然日时请显式传入 `timeZone`。
 - **命令体指明聚合的命令。** 此类命令没有带 `{id}` 的路由；手写 `fetch` 若仍拼入 `{id}` 会收到 404，需改发往无 `{id}` 路由并在请求体中传 ID。
 - **事件名格式。** 9.x 的 `bodyType` 类名改为 `<context>.<aggregate>.<Event>` 形式的 `name`；依赖它保存的筛选条件和事件时间线界面需同步更新。
 - **跨所有者或跨空间访问。** 操作其他所有者或空间的聚合统一返回 `404 wow.aggregate.not-found`（与读操作及聚合不存在一致），不再通过 403 暴露资源存在性。仅当创建命令指定了他人聚合时返回 `403 wow.aggregate.forbidden`（[内核检查什么](../guide/ownership#what-the-kernel-checks)）。

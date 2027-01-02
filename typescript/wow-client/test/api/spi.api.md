@@ -166,12 +166,6 @@ interface BinaryAggregationExpression<FIELDS extends string = string> {
 }
 
 // @public
-type CalendarFilter<FIELDS extends string = string> = RelativeTimeFilterOptions & {
-    op: typeof FilterOperator.TODAY | typeof FilterOperator.TOMORROW | typeof FilterOperator.THIS_WEEK | typeof FilterOperator.NEXT_WEEK | typeof FilterOperator.LAST_WEEK | typeof FilterOperator.THIS_MONTH | typeof FilterOperator.LAST_MONTH | typeof FilterOperator.YESTERDAY | typeof FilterOperator.NEXT_MONTH | typeof FilterOperator.LAST_YEAR | typeof FilterOperator.THIS_YEAR | typeof FilterOperator.NEXT_YEAR;
-    field: QueryField<FIELDS>;
-};
-
-// @public
 type CollectionFilter<FIELDS extends string = string> = {
     op: typeof FilterOperator.IN | typeof FilterOperator.NOT_IN | typeof FilterOperator.CONTAINS_ALL;
     field: QueryField<FIELDS>;
@@ -384,7 +378,7 @@ interface ElementDescriptor {
 }
 
 // @public
-type ElementFilterExpression<FIELDS extends string = string> = MatchFilter | ElementLogicalFilter<FIELDS> | EqualityFilter<FIELDS> | ComparisonFilter<FIELDS> | StringFilter<FIELDS> | CollectionFilter<FIELDS> | BetweenFilter<FIELDS> | FieldPresenceFilter<FIELDS> | ElementMatchFilter<FIELDS> | CalendarFilter<FIELDS> | BeforeTodayFilter<FIELDS> | DaysFilter<FIELDS> | NowFilter<FIELDS> | ElementSearchFilter<FIELDS>;
+type ElementFilterExpression<FIELDS extends string = string> = MatchFilter | ElementLogicalFilter<FIELDS> | EqualityFilter<FIELDS> | ComparisonFilter<FIELDS> | StringFilter<FIELDS> | CollectionFilter<FIELDS> | BetweenFilter<FIELDS> | FieldPresenceFilter<FIELDS> | ElementMatchFilter<FIELDS> | PeriodFilter<FIELDS> | BeforeTodayFilter<FIELDS> | DaysFilter<FIELDS> | NowFilter<FIELDS> | ElementSearchFilter<FIELDS>;
 
 // @public
 type ElementLogicalFilter<FIELDS extends string = string> = {
@@ -508,7 +502,7 @@ interface FieldSortDescriptor {
 }
 
 // @public
-type FilterExpression<FIELDS extends string = string> = MatchFilter | MetadataFilter | LogicalFilter<FIELDS> | EqualityFilter<FIELDS> | ComparisonFilter<FIELDS> | StringFilter<FIELDS> | CollectionFilter<FIELDS> | BetweenFilter<FIELDS> | FieldPresenceFilter<FIELDS> | DeletionFilter | ElementMatchFilter<FIELDS> | SearchFilter<FIELDS> | CalendarFilter<FIELDS> | BeforeTodayFilter<FIELDS> | DaysFilter<FIELDS> | NowFilter<FIELDS> | ExpressionFilter<FIELDS>;
+type FilterExpression<FIELDS extends string = string> = MatchFilter | MetadataFilter | LogicalFilter<FIELDS> | EqualityFilter<FIELDS> | ComparisonFilter<FIELDS> | StringFilter<FIELDS> | CollectionFilter<FIELDS> | BetweenFilter<FIELDS> | FieldPresenceFilter<FIELDS> | DeletionFilter | ElementMatchFilter<FIELDS> | SearchFilter<FIELDS> | PeriodFilter<FIELDS> | BeforeTodayFilter<FIELDS> | DaysFilter<FIELDS> | NowFilter<FIELDS> | ExpressionFilter<FIELDS>;
 
 // @public
 type FilterLiteral = null | string | number | boolean;
@@ -550,19 +544,8 @@ const FilterOperator: {
     readonly DELETION: "deletion";
     readonly ELEMENT_MATCH: "element-match";
     readonly SEARCH: "search";
-    readonly TODAY: "today";
+    readonly PERIOD: "period";
     readonly BEFORE_TODAY: "before-today";
-    readonly TOMORROW: "tomorrow";
-    readonly THIS_WEEK: "this-week";
-    readonly NEXT_WEEK: "next-week";
-    readonly LAST_WEEK: "last-week";
-    readonly THIS_MONTH: "this-month";
-    readonly LAST_MONTH: "last-month";
-    readonly YESTERDAY: "yesterday";
-    readonly NEXT_MONTH: "next-month";
-    readonly LAST_YEAR: "last-year";
-    readonly THIS_YEAR: "this-year";
-    readonly NEXT_YEAR: "next-year";
     readonly RECENT_DAYS: "recent-days";
     readonly EARLIER_DAYS: "earlier-days";
     readonly BEFORE_NOW: "before-now";
@@ -705,6 +688,25 @@ interface PercentileAggregationMetric<FIELDS extends string = string> {
     // (undocumented)
     type: typeof AggregationMetricType.PERCENTILE;
 }
+
+// @public
+type PeriodFilter<FIELDS extends string = string> = RelativeTimeFilterOptions & {
+    op: typeof FilterOperator.PERIOD;
+    field: QueryField<FIELDS>;
+    unit: PeriodUnit;
+    offset: number;
+};
+
+// @public
+const PeriodUnit: {
+    readonly DAY: "day";
+    readonly WEEK: "week";
+    readonly MONTH: "month";
+    readonly YEAR: "year";
+};
+
+// @public
+type PeriodUnit = (typeof PeriodUnit)[keyof typeof PeriodUnit];
 
 // @public
 type QueryConstraintType = (typeof QueryConstraintTypes)[keyof typeof QueryConstraintTypes] | (string & {});

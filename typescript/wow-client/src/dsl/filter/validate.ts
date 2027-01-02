@@ -14,8 +14,15 @@
 // Internal: not re-exported by filter/index.ts. The argument checks the
 // filter builders share.
 import { constantName } from '../constantName.js';
-import { StringComparison, type FilterOperator } from './operator.js';
+import {
+  PeriodUnit,
+  StringComparison,
+  type FilterOperator,
+} from './operator.js';
 import type { FilterLiteral, RelativeTimeFilterOptions } from './types.js';
+
+export const MAX_PERIOD_OFFSET = 1_000;
+const PERIOD_UNITS: ReadonlySet<string> = new Set(Object.values(PeriodUnit));
 
 const LOCAL_TIME_PATTERN =
   /^([01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?$/;
@@ -106,6 +113,24 @@ export function validateRelativeTimeOptions({
     }
   }
   return timeZone === undefined ? {} : { timeZone };
+}
+
+export function validatePeriodUnit(unit: PeriodUnit): void {
+  if (typeof unit !== 'string' || !PERIOD_UNITS.has(unit)) {
+    throw new TypeError(`PERIOD unit is invalid: [${String(unit)}].`);
+  }
+}
+
+export function validatePeriodOffset(offset: number): void {
+  if (
+    !Number.isInteger(offset) ||
+    offset < -MAX_PERIOD_OFFSET ||
+    offset > MAX_PERIOD_OFFSET
+  ) {
+    throw new TypeError(
+      `PERIOD offset must be between -${MAX_PERIOD_OFFSET} and ${MAX_PERIOD_OFFSET}.`,
+    );
+  }
 }
 
 export function validateDays(operator: FilterOperator, days: number): void {

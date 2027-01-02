@@ -246,7 +246,12 @@ describe('normalizeConfig helpers (coerceDateTimeValue, normalizeFilterInput, va
               value: 'C',
             },
             { op: FilterOperator.IS_NULL, field: 'warehouse' },
-            { op: FilterOperator.THIS_MONTH, field: 'createdAt' },
+            {
+              op: FilterOperator.PERIOD,
+              field: 'createdAt',
+              unit: 'month',
+              offset: 0,
+            },
             { op: FilterOperator.RECENT_DAYS, field: 'createdAt', days: 7 },
             { op: FilterOperator.SEARCH, query: 'hello' },
             { op: FilterOperator.ID, value: 'doc-1' },
@@ -668,7 +673,12 @@ describe('normalizeConfig helpers (coerceDateTimeValue, normalizeFilterInput, va
     ]);
     expect(
       normalizeQueryCondition(
-        { field: 'createdAt', operator: FilterOperator.THIS_MONTH },
+        {
+          field: 'createdAt',
+          operator: FilterOperator.PERIOD,
+          unit: 'month',
+          offset: 0,
+        },
         FIELDS,
       ),
     ).toEqual([

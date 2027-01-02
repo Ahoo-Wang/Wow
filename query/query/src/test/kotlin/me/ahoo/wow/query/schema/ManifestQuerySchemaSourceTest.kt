@@ -19,10 +19,11 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.RecentDaysFilter
-import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.api.query.annotation.QueryDuration
 import me.ahoo.wow.api.query.annotation.QueryTemporal
 import me.ahoo.wow.api.query.annotation.SensitiveValue
@@ -109,7 +110,7 @@ class ManifestQuerySchemaSourceTest {
             schema.value("schedules.k1.epochMillis").semanticType.assert().isEqualTo(Temporal.Epoch(at.unit))
             schema.value("schedules.k1.millis").semanticType.assert().isEqualTo(TimeSpan(after.unit))
             val descriptor = schema.describe(QueryBudget.HTTP_DEFAULT, defaultListSize = null)
-            val relative = listOf(FilterOperator.TODAY, FilterOperator.RECENT_DAYS)
+            val relative = listOf(FilterOperator.PERIOD, FilterOperator.RECENT_DAYS)
             descriptor.dynamic.single { it.pattern == "schedules.{key}.epochMillis" }.run {
                 semantic.assert().isEqualTo(Temporal.Epoch(TimeUnit.MILLISECONDS))
                 filter.operators.assert().containsAll(relative)
@@ -119,7 +120,7 @@ class ManifestQuerySchemaSourceTest {
                 filter.operators.assert().doesNotContainAnyElementsOf(relative)
             }
             val due = QueryField("schedules.k1.epochMillis")
-            listOf(TodayFilter(due), RecentDaysFilter(due, 7)).forEach { filter ->
+            listOf(PeriodFilter(due, PeriodUnit.DAY), RecentDaysFilter(due, 7)).forEach { filter ->
                 // Admitted, or admission throws.
                 QueryAdmission.Trusted.list(ListQuery(filter, limit = 1), schema)
             }
@@ -167,7 +168,7 @@ class ManifestQuerySchemaSourceTest {
                         // A list element's field is reached through its element scope, a map value's directly.
                         val scope = schema.field(QueryField("$item.$time"))?.elementAncestors?.lastOrNull()?.path
                         val field = QueryField(if (scope == null) "$item.$time" else time)
-                        listOf(TodayFilter(field), RecentDaysFilter(field, 7)).forEach { predicate ->
+                        listOf(PeriodFilter(field, PeriodUnit.DAY), RecentDaysFilter(field, 7)).forEach { predicate ->
                             val filter = scope?.let { ElementMatchFilter(QueryField(it), predicate) } ?: predicate
                             // Admitted, or admission throws.
                             QueryAdmission.Trusted.list(ListQuery(filter, limit = 1), schema)
@@ -180,7 +181,7 @@ class ManifestQuerySchemaSourceTest {
                                 .run { Triple(nullable, semantic, filter.operators) }
                         nullable.assert().isEqualTo(time == "endDate")
                         semantic.assert().isEqualTo(Temporal.Epoch(TimeUnit.MILLISECONDS))
-                        operators.assert().contains(FilterOperator.TODAY, FilterOperator.RECENT_DAYS)
+                        operators.assert().contains(FilterOperator.PERIOD, FilterOperator.RECENT_DAYS)
                     }
                 }
             }
@@ -205,11 +206,11 @@ class ManifestQuerySchemaSourceTest {
                     schema.value("state.$map.k1").nullable.assert().isEqualTo(nullable)
                     pattern.nullable.assert().isEqualTo(nullable)
                     // Relative time takes a time, never a duration.
-                    val relative = listOf(FilterOperator.TODAY, FilterOperator.RECENT_DAYS)
+                    val relative = listOf(FilterOperator.PERIOD, FilterOperator.RECENT_DAYS)
                     if (semantic is Temporal) {
                         pattern.filter.operators.assert().containsAll(relative)
                         val field = QueryField("state.$map.k1")
-                        listOf(TodayFilter(field), RecentDaysFilter(field, 7)).forEach { filter ->
+                        listOf(PeriodFilter(field, PeriodUnit.DAY), RecentDaysFilter(field, 7)).forEach { filter ->
                             // Admitted, or admission throws.
                             QueryAdmission.Trusted.list(ListQuery(filter, limit = 1), schema)
                         }

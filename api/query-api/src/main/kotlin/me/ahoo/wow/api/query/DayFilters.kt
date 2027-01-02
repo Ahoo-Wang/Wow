@@ -18,30 +18,6 @@ import me.ahoo.wow.api.annotation.Poko
 import java.time.LocalTime
 
 @Poko
-class TodayFilter @InternalWowApi constructor(
-    override val field: QueryField<*>,
-    override val timeZone: String? = null,
-) : RelativeTimeFilter {
-    override val operator: FilterOperator = FilterOperator.TODAY
-
-    override fun withField(field: QueryField<*>): TodayFilter = TodayFilter(field, timeZone)
-
-    init {
-        validateConfiguration()
-    }
-
-    companion object {
-        /** A [TodayFilter] of the given values. */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            field: QueryField<*>,
-            timeZone: String? = null,
-        ): TodayFilter = TodayFilter(field, timeZone)
-    }
-}
-
-@Poko
 class BeforeTodayFilter @InternalWowApi constructor(
     override val field: QueryField<*>,
     val time: String,
@@ -69,51 +45,5 @@ class BeforeTodayFilter @InternalWowApi constructor(
             time: String,
             timeZone: String? = null,
         ): BeforeTodayFilter = BeforeTodayFilter(field, time, timeZone)
-    }
-}
-
-@Poko
-class TomorrowFilter @InternalWowApi constructor(
-    override val field: QueryField<*>,
-    override val timeZone: String? = null,
-) : RelativeTimeFilter {
-    override val operator: FilterOperator = FilterOperator.TOMORROW
-
-    override fun withField(field: QueryField<*>): TomorrowFilter = TomorrowFilter(field, timeZone)
-
-    init {
-        validateConfiguration()
-    }
-
-    companion object {
-        /** A [TomorrowFilter] of the given values. */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            field: QueryField<*>,
-            timeZone: String? = null,
-        ): TomorrowFilter = TomorrowFilter(field, timeZone)
-    }
-}
-
-@Poko
-class YesterdayFilter @InternalWowApi constructor(
-    override val field: QueryField<*>,
-    override val timeZone: String? = null,
-) : RelativeTimeFilter {
-    override val operator: FilterOperator = FilterOperator.YESTERDAY
-
-    override fun withField(field: QueryField<*>): YesterdayFilter = YesterdayFilter(field, timeZone)
-
-    init { validateConfiguration() }
-
-    companion object {
-        /** A [YesterdayFilter] of the given values. */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            field: QueryField<*>,
-            timeZone: String? = null,
-        ): YesterdayFilter = YesterdayFilter(field, timeZone)
     }
 }

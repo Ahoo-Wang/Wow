@@ -47,6 +47,8 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RecentDaysFilter
@@ -86,6 +88,8 @@ class QueryFingerprintTest {
     fun `filter values never reach the shape and never change the fingerprint`() {
         val sameShapes = listOf(
             between(1234, 5678) to between(1, 2),
+            PeriodFilter(createTime, PeriodUnit.DAY, -7, timeZone = "Asia/Shanghai") to
+                PeriodFilter(createTime, PeriodUnit.DAY, 2),
             RecentDaysFilter(createTime, 7, timeZone = "Asia/Shanghai") to RecentDaysFilter(createTime, 30),
             BeforeTodayFilter(createTime, "18:45") to BeforeTodayFilter(createTime, "09:00"),
             BeforeNowFilter(createTime, "-PT45M") to BeforeNowFilter(createTime),
@@ -113,6 +117,8 @@ class QueryFingerprintTest {
             .isNotEqualTo(count(InFilter(amount, listOf((1), (2)))))
         count(RecentDaysFilter(createTime, 7)).assert()
             .isNotEqualTo(count(RecentDaysFilter(amount, 7)))
+        count(PeriodFilter(createTime, PeriodUnit.DAY, 0)).assert()
+            .isNotEqualTo(count(PeriodFilter(createTime, PeriodUnit.MONTH, 0)))
         fingerprintOf(QueryType.LIST, ListQuery(MatchAllFilter)).assert()
             .isNotEqualTo(
                 fingerprintOf(

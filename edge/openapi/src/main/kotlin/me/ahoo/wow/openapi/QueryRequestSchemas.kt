@@ -17,6 +17,8 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.FilterOperator
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StringComparison
@@ -212,7 +214,7 @@ internal object QueryRequestSchemas {
             deletionFilter(),
             elementMatchFilter(),
             searchFilter(),
-            calendarFilter(),
+            periodFilter(),
             beforeTodayFilter(),
             daysFilter(),
             nowFilter(),
@@ -341,26 +343,19 @@ internal object QueryRequestSchemas {
         listOf("op", "query"),
     )
 
-    private fun calendarFilter(): Map<String, Any?> = closedObject(
+    private fun periodFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to ops(
-                FilterOperator.TODAY,
-                FilterOperator.YESTERDAY,
-                FilterOperator.TOMORROW,
-                FilterOperator.THIS_WEEK,
-                FilterOperator.NEXT_WEEK,
-                FilterOperator.LAST_WEEK,
-                FilterOperator.THIS_MONTH,
-                FilterOperator.NEXT_MONTH,
-                FilterOperator.LAST_MONTH,
-                FilterOperator.THIS_YEAR,
-                FilterOperator.NEXT_YEAR,
-                FilterOperator.LAST_YEAR,
-            ),
+            "op" to constString(WireNames.of(FilterOperator.PERIOD)),
             "field" to STRING,
+            "unit" to enumString(WireNames.namesOf<PeriodUnit>()),
+            "offset" to obj(
+                "type" to "integer",
+                "minimum" to -PeriodFilter.MAX_OFFSET,
+                "maximum" to PeriodFilter.MAX_OFFSET,
+            ),
             "timeZone" to NULLABLE_STRING,
         ),
-        listOf("op", "field"),
+        listOf("op", "field", "unit"),
     )
 
     private fun beforeTodayFilter(): Map<String, Any?> = closedObject(

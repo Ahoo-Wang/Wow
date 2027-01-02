@@ -59,17 +59,11 @@ import me.ahoo.wow.api.query.IsEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
-import me.ahoo.wow.api.query.LastMonthFilter
-import me.ahoo.wow.api.query.LastWeekFilter
-import me.ahoo.wow.api.query.LastYearFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
-import me.ahoo.wow.api.query.NextMonthFilter
-import me.ahoo.wow.api.query.NextWeekFilter
-import me.ahoo.wow.api.query.NextYearFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
@@ -79,6 +73,8 @@ import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.PagedList
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RecentDaysFilter
@@ -91,13 +87,7 @@ import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.ThisMonthFilter
-import me.ahoo.wow.api.query.ThisWeekFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
-import me.ahoo.wow.api.query.TomorrowFilter
 import me.ahoo.wow.api.query.TotalMode
-import me.ahoo.wow.api.query.YesterdayFilter
 import java.math.BigDecimal
 import java.math.BigInteger
 
@@ -149,21 +139,10 @@ internal object QueryJsonGoldenCases {
         "DELETION" to DeletionFilter(DeletionState.DELETED),
         "ELEMENT_MATCH" to ElementMatchFilter(items, EqualFilter(QueryField("name"), v(null))),
         "SEARCH" to SearchFilter("event sourcing", setOf(QueryField("state.description")), SearchMode.PHRASE),
-        "TODAY" to TodayFilter(created, "UTC"),
+        "PERIOD" to PeriodFilter(created, PeriodUnit.DAY, 0, "UTC"),
         "BEFORE_TODAY" to BeforeTodayFilter(created, "18:00", "Asia/Shanghai"),
-        "TOMORROW" to TomorrowFilter(created),
-        "THIS_WEEK" to ThisWeekFilter(created),
-        "NEXT_WEEK" to NextWeekFilter(created),
-        "LAST_WEEK" to LastWeekFilter(created),
-        "THIS_MONTH" to ThisMonthFilter(created),
-        "LAST_MONTH" to LastMonthFilter(created),
         "RECENT_DAYS" to RecentDaysFilter(created, 7, "UTC"),
         "EARLIER_DAYS" to EarlierDaysFilter(created, 30),
-        "YESTERDAY" to YesterdayFilter(created),
-        "NEXT_MONTH" to NextMonthFilter(created),
-        "LAST_YEAR" to LastYearFilter(created),
-        "THIS_YEAR" to ThisYearFilter(created),
-        "NEXT_YEAR" to NextYearFilter(created),
         "BEFORE_NOW" to BeforeNowFilter(created, "-PT30M"),
         "AFTER_NOW" to AfterNowFilter(created),
         "EXPRESSION" to ExpressionFilter(

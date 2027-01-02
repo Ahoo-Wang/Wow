@@ -56,13 +56,14 @@ import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.TodayFilter
 import org.junit.jupiter.api.Test
 
 class FilterComplexityTest {
@@ -104,7 +105,7 @@ class FilterComplexityTest {
             StartsWithFilter(field, "v"),
             DeletionFilter(DeletionState.ALL),
             SearchFilter("text"),
-            TodayFilter(field),
+            PeriodFilter(field, PeriodUnit.DAY),
             AndFilter(listOf(NotEqualFilter(field, value))),
             OrFilter(listOf(NotEqualFilter(field, value))),
             ElementMatchFilter(field, NotEqualFilter(field, value)),
@@ -179,7 +180,7 @@ class FilterComplexityTest {
             IsNotNullFilter(field) to 0,
             ExistsFilter(field) to 0,
             NotExistsFilter(field) to 0,
-            TodayFilter(field) to 0,
+            PeriodFilter(field, PeriodUnit.DAY) to 0,
         ).forEach { (filter, count) ->
             filter.carriedValueCount().assert().describedAs(filter.toString()).isEqualTo(count)
         }

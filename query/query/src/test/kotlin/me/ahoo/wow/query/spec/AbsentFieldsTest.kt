@@ -48,23 +48,19 @@ import me.ahoo.wow.api.query.IsEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
-import me.ahoo.wow.api.query.LastMonthFilter
-import me.ahoo.wow.api.query.LastWeekFilter
-import me.ahoo.wow.api.query.LastYearFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
-import me.ahoo.wow.api.query.NextMonthFilter
-import me.ahoo.wow.api.query.NextWeekFilter
-import me.ahoo.wow.api.query.NextYearFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RecentDaysFilter
@@ -72,12 +68,6 @@ import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.ThisMonthFilter
-import me.ahoo.wow.api.query.ThisWeekFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
-import me.ahoo.wow.api.query.TomorrowFilter
-import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
@@ -214,21 +204,10 @@ class AbsentFieldsTest {
             FilterOperator.NOT_EXISTS -> listOf(NotExistsFilter(S))
             FilterOperator.ELEMENT_MATCH -> listOf(ElementMatchFilter(E, EqualFilter(QueryField("v"), "x")))
             FilterOperator.SEARCH -> listOf(SearchFilter("x", setOf(S)))
-            FilterOperator.TODAY -> listOf(TodayFilter(D))
+            FilterOperator.PERIOD -> listOf(PeriodFilter(D, PeriodUnit.DAY))
             FilterOperator.BEFORE_TODAY -> listOf(BeforeTodayFilter(D, "10:00"))
-            FilterOperator.TOMORROW -> listOf(TomorrowFilter(D))
-            FilterOperator.THIS_WEEK -> listOf(ThisWeekFilter(D))
-            FilterOperator.NEXT_WEEK -> listOf(NextWeekFilter(D))
-            FilterOperator.LAST_WEEK -> listOf(LastWeekFilter(D))
-            FilterOperator.THIS_MONTH -> listOf(ThisMonthFilter(D))
-            FilterOperator.LAST_MONTH -> listOf(LastMonthFilter(D))
             FilterOperator.RECENT_DAYS -> listOf(RecentDaysFilter(D, 1))
             FilterOperator.EARLIER_DAYS -> listOf(EarlierDaysFilter(D, 1))
-            FilterOperator.YESTERDAY -> listOf(YesterdayFilter(D))
-            FilterOperator.NEXT_MONTH -> listOf(NextMonthFilter(D))
-            FilterOperator.LAST_YEAR -> listOf(LastYearFilter(D))
-            FilterOperator.THIS_YEAR -> listOf(ThisYearFilter(D))
-            FilterOperator.NEXT_YEAR -> listOf(NextYearFilter(D))
             FilterOperator.BEFORE_NOW -> listOf(BeforeNowFilter(D))
             FilterOperator.AFTER_NOW -> listOf(AfterNowFilter(D, "-PT30M"))
             FilterOperator.EXPRESSION -> listOf(

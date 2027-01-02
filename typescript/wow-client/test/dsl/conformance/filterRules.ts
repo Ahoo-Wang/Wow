@@ -11,7 +11,11 @@
  * limitations under the License.
  */
 
-import { filter, type ElementFilterExpression } from '../../../src/dsl';
+import {
+  filter,
+  PeriodUnit,
+  type ElementFilterExpression,
+} from '../../../src/dsl';
 import { type ConformanceRule } from './register';
 
 /**
@@ -134,6 +138,12 @@ export const filterRules: ConformanceRule[] = [
     source: 'wow-api RelativeTimeFilter.kt zoneIdOf',
     serverOnly:
       'Region IDs come from the tz database of the server’s JVM, which changes with its version. This package checks offset IDs (`+08:00`, `UTC+8`) only.',
+  },
+  {
+    wow: 'PERIOD offset must be between -$MAX_OFFSET and $MAX_OFFSET.',
+    source: 'wow-api PeriodFilter.kt PeriodFilter.init',
+    violate: () => filter.period('a', PeriodUnit.DAY, 1001),
+    throws: 'PERIOD offset must be between -1000 and 1000.',
   },
   {
     wow: 'RECENT_DAYS days must be greater than zero.',
