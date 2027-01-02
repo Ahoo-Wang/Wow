@@ -24,7 +24,11 @@ import me.ahoo.wow.architecture.ArchitectureRules.QUERY
 import me.ahoo.wow.architecture.ArchitectureRules.QUERY_API
 import me.ahoo.wow.architecture.ArchitectureRules.RUNTIME
 import me.ahoo.wow.architecture.ArchitectureRules.SPI
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.File
+import java.util.Properties
 
 /**
  * The key boundaries as positive constraints (review R5.C-10): what the core modules may import, and the 9.x names
@@ -188,7 +192,6 @@ object PositiveRules {
     fun nineXNameViolations(repositoryRoot: File): List<String> =
         NINE_X_NAMES.violations(repositoryRoot).filterNot { violation -> NINE_X_DETECTORS.any(violation::startsWith) }
 
-    private val METADATA_PROPERTY = Regex(""""name"\s*:\s*"([^"]+)"\s*,\s*"type"\s*:\s*"([^"]*)"""")
     private val OPEN_TYPE = Regex("""\b(?:Map|List|Set|Collection)\b""")
     private val CONFIG_FILE = Regex("""application[\w-]*\.(ya?ml|properties)""")
     private val INDEX = Regex("""\[[^]]*]""")
@@ -245,11 +248,7 @@ object PositiveRules {
     fun undeclaredConfigKeys(repositoryRoot: File, dirs: List<String>): List<String> {
         val properties = repositoryRoot.walkTopDown().onEnter { entered(repositoryRoot, it) }
             .filter { it.isFile && it.invariantSeparatorsPath.endsWith(MODULE_METADATA) }
-            .flatMap { file ->
-                METADATA_PROPERTY.findAll(
-                    file.readText()
-                ).map { it.groupValues[1] to it.groupValues[2] }
-            }
+            .flatMap(::metadataProperties)
             .toList()
         val known = declared(properties)
         return dirs.map { File(repositoryRoot, it) }.filter { it.isDirectory }
@@ -265,26 +264,44 @@ object PositiveRules {
             }
     }
 
+    private fun metadataProperties(file: File): List<Pair<String, String>> {
+        val entries = SourceLexer.parseJsonObject(file.readText())["properties"] as? List<*> ?: return emptyList()
+        return entries.mapNotNull { entry ->
+            val obj = entry as? Map<*, *> ?: return@mapNotNull null
+            val name = obj["name"] as? String ?: return@mapNotNull null
+            name to (obj["type"] as? String).orEmpty()
+        }
+    }
+
     /**
      * The dotted keys of a configuration file: a `.properties` file's keys, or a YAML file's mapping keys joined by
-     * their nesting (list items and scalars aside), which is all a Spring application's configuration needs here.
+     * their nesting (all documents of a multi-document file, flow syntax and sequences of mappings included).
      */
     internal fun keysOf(file: File): List<String> {
-        val lines = file.readLines().filterNot { it.isBlank() || it.trimStart().startsWith("#") }
         if (file.extension == "properties") {
-            return lines.map { it.substringBefore('=').substringBefore(':').trim() }
+            return Properties().apply { file.bufferedReader().use(::load) }.stringPropertyNames().sorted()
         }
-        val path = ArrayDeque<Pair<Int, String>>()
         val keys = ArrayList<String>()
-        lines.filterNot { it.trimStart().startsWith("- ") || it.trim() == "---" }.forEach { line ->
-            val key = YAML_KEY.matchEntire(line) ?: return@forEach
-            val indent = key.groupValues[1].length
-            while (path.isNotEmpty() && path.last().first >= indent) path.removeLast()
-            path.addLast(indent to key.groupValues[2].trim('"', '\'', '[', ']'))
-            keys += path.joinToString(".") { it.second }
+        val yaml = Yaml(SafeConstructor(LoaderOptions().apply { isAllowDuplicateKeys = false }))
+        file.bufferedReader().use { reader ->
+            for (document in yaml.loadAll(reader)) {
+                if (document is Map<*, *>) collectYamlKeys(document, "", keys)
+            }
         }
         return keys
     }
 
-    private val YAML_KEY = Regex("""^(\s*)([^\s:#][^:#]*?):(?:\s.*|$)""")
+    private fun collectYamlKeys(node: Any?, prefix: String, out: MutableList<String>) {
+        when (node) {
+            is Map<*, *> -> node.forEach { (rawKey, value) ->
+                val segment = rawKey?.toString()?.trim('[', ']').orEmpty()
+                if (segment.isNotEmpty()) {
+                    val key = if (prefix.isEmpty()) segment else "$prefix.$segment"
+                    out += key
+                    collectYamlKeys(value, key, out)
+                }
+            }
+            is Iterable<*> -> node.forEach { collectYamlKeys(it, prefix, out) }
+        }
+    }
 }
