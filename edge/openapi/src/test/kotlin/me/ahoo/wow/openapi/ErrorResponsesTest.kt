@@ -73,21 +73,73 @@ class ErrorResponsesTest {
                 .isEqualTo(ref("responses", "wow.query.409"))
         }
         codes(component("wow.query.409")).assert().containsExactly(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
-        // A dataset not served is a dataset's alone.
+        // A dataset not served is a dataset query's alone; undecided read-authorizer outages are shared by every read.
         ErrorResponses.QUERY.assert().doesNotContain(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
-        ErrorResponses.DATASET_QUERY.assert()
-            .isEqualTo(ErrorResponses.QUERY + FrameworkCodes.QUERY_DATASET_NOT_FOUND)
-        // A broken history (`wow.aggregate.history-incomplete`) and an unexpected failure: a state read and trace list both.
-        listOf("/shop/cart/{id}/state", "/shop/cart/{id}/state/trace").forEach { path ->
-            responses(operation("get", path))["500"].assert().isEqualTo(ref("responses", "wow.state.500"))
+        listOf(
+            ErrorResponses.STATE,
+            ErrorResponses.STATE_READ,
+            ErrorResponses.QUERY,
+            ErrorResponses.DESCRIPTOR,
+            ErrorResponses.DATASET_QUERY,
+            ErrorResponses.DATASET_DESCRIPTOR,
+            ErrorResponses.DATASET_LIST,
+        ).forEach { readCodes ->
+            readCodes.assert().contains(
+                FrameworkCodes.QUERY_FAILED,
+                FrameworkCodes.QUERY_BUSY,
+                FrameworkCodes.QUERY_TIMEOUT,
+                FrameworkCodes.STORAGE_UNAVAILABLE,
+                FrameworkCodes.REQUEST_RATE_LIMITED,
+                FrameworkCodes.AUTH_UNAVAILABLE,
+                FrameworkCodes.PEER_UNAVAILABLE,
+            )
         }
-        component("wow.state.500").let {
-            it["description"].toString().assert().contains(ErrorResponses.UNEXPECTED.second)
-            codes(it).assert().containsExactly(FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE)
-        }
+        // Descriptors answer decided malformed-caller denials; the dataset catalog omits refused datasets instead.
+        ErrorResponses.DESCRIPTOR.assert().contains(FrameworkCodes.QUERY_MALFORMED)
+        ErrorResponses.DATASET_DESCRIPTOR.assert().contains(FrameworkCodes.QUERY_MALFORMED)
+        ErrorResponses.DATASET_LIST.assert().doesNotContain(FrameworkCodes.QUERY_MALFORMED)
+        ErrorResponses.DATASET_QUERY.assert().isEqualTo(ErrorResponses.QUERY + FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+        ErrorResponses.DATASET_DESCRIPTOR.assert().isEqualTo(
+            ErrorResponses.DESCRIPTOR +
+                FrameworkCodes.QUERY_DATASET_UNAVAILABLE +
+                FrameworkCodes.QUERY_DATASET_NOT_FOUND,
+        )
         listOf("wow.command.500", "wow.query.500", "wow.descriptor.500").forEach { name ->
             component(name)["description"].toString().assert().describedAs(name)
                 .contains(ErrorResponses.UNEXPECTED.second)
+        }
+    }
+
+    @Test
+    fun `state and descriptor responses should carry authorizer failure codes and read-route wording`() {
+        listOf("wow.state.503", "wow.query.503", "wow.descriptor.503").forEach { name ->
+            component(name)["description"].toString().assert().describedAs(name)
+                .doesNotContain("governed dataset source", "Only CoSec's refusals carry it")
+        }
+        listOf("wow.state.403", "wow.query.403", "wow.descriptor.403").forEach { name ->
+            component(name)["description"].toString().assert().describedAs(name)
+                .contains("A read authorizer may refuse with another code instead")
+        }
+        component("wow.descriptor.400")["description"].toString().assert()
+            .contains(FrameworkCodes.QUERY_MALFORMED)
+            .doesNotContain("query body")
+        // Broken history (`wow.aggregate.history-incomplete`), authorizer/schema query failures, and timeouts.
+        listOf("/shop/cart/{id}/state", "/shop/cart/{id}/state/trace").forEach { path ->
+            responses(operation("get", path))["500"].assert().isEqualTo(ref("responses", "wow.state.500"))
+            responses(operation("get", path))["504"].assert().isEqualTo(ref("responses", "wow.state.504"))
+        }
+        component("wow.state.500").let {
+            it["description"].toString().assert().contains(ErrorResponses.UNEXPECTED.second)
+            codes(it).assert().containsExactly(
+                FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE,
+                FrameworkCodes.QUERY_FAILED,
+            )
+        }
+        listOf("wow.state.504", "wow.descriptor.504").forEach { name ->
+            val timeout = component(name)
+            codes(timeout).assert().describedAs(name).containsExactly(FrameworkCodes.QUERY_TIMEOUT)
+            timeout["description"].toString().assert().describedAs(name).doesNotContain("narrow it")
+            timeout.containsKey("headers").assert().describedAs(name).isFalse()
         }
     }
 
@@ -185,6 +237,134 @@ class ErrorResponsesTest {
                 }
             }
         }
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `dataset query, descriptor, and catalog responses should align 503, 429, and 500 codes without host filters`() {
+        val datasetPath = "/wow/dataset/{context}/{dataset}/query"
+        val doc = ManifestOpenApi.write(MANIFEST, OpenApiOptions.of(datasets = true))
+        OpenApiChecks.check(doc)
+
+        val query503 = responseOf(doc, "post", datasetPath, "503")!!
+        codes(query503).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+            FrameworkCodes.NODE_CLOSING,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+        )
+        query503["description"].toString().assert().contains("governed dataset source")
+            .doesNotContain("Only CoSec's refusals carry it")
+        (query503["headers"] as Map<String, Any?>).assert().containsKey(WowHttpContract.RETRY_AFTER_HEADER)
+        codes(responseOf(doc, "post", datasetPath, "429")!!).assert().containsExactly(
+            FrameworkCodes.QUERY_BUSY,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+        )
+
+        // GET dataset descriptor documents dataset-level authorizer/policy 503/429/504 with narrow attribution.
+        val describe503 = responseOf(doc, "get", datasetPath, "503")!!
+        codes(describe503).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+        )
+        describe503["description"].toString().assert()
+            .contains("describe this dataset")
+            .doesNotContain("governed dataset source", "Only CoSec's refusals carry it")
+        val describe429 = responseOf(doc, "get", datasetPath, "429")!!
+        codes(describe429).assert().containsExactly(FrameworkCodes.QUERY_BUSY, FrameworkCodes.REQUEST_RATE_LIMITED)
+        describe429["description"].toString().assert()
+            .contains("dataset descriptor")
+            .doesNotContain("governed source", "CoSec refused the request")
+        val describe400 = responseOf(doc, "get", datasetPath, "400")!!
+        codes(describe400).assert().contains(FrameworkCodes.QUERY_MALFORMED)
+        describe400["description"].toString().assert().doesNotContain("query body")
+        responseOf(doc, "get", datasetPath, "403")!!["description"].toString().assert()
+            .contains("A read authorizer may refuse with another code instead")
+        val describe504 = responseOf(doc, "get", datasetPath, "504")!!
+        codes(describe504).assert().containsExactly(FrameworkCodes.QUERY_TIMEOUT)
+        describe504["description"].toString().assert().doesNotContain("narrow it")
+        describe504.containsKey("headers").assert().isFalse()
+
+        assertCatalogResponses(doc)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun assertCatalogResponses(doc: Map<String, Any?>) {
+        // GET /wow/dataset documents undecided 503/429/504 and unexpected 500 catalog failures (#11752), never
+        // decided malformed-caller refusals (which omit datasets from the 200 list instead).
+        codes(responseOf(doc, "get", "/wow/dataset", "400")!!).assert()
+            .doesNotContain(FrameworkCodes.QUERY_MALFORMED)
+        responseOf(doc, "get", "/wow/dataset", "403")!!["description"].toString().assert()
+            .doesNotContain("A read authorizer may refuse with another code instead")
+        val catalog503 = responseOf(doc, "get", "/wow/dataset", "503")!!
+        codes(catalog503).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+        )
+        catalog503["description"].toString().assert().doesNotContain("Only CoSec's refusals carry it")
+        (catalog503["headers"] as Map<String, Any?>).assert().containsKey(WowHttpContract.RETRY_AFTER_HEADER)
+        val catalog429 = responseOf(doc, "get", "/wow/dataset", "429")!!
+        codes(catalog429).assert().containsExactly(FrameworkCodes.QUERY_BUSY, FrameworkCodes.REQUEST_RATE_LIMITED)
+        catalog429["description"].toString().assert().doesNotContain("CoSec refused the request")
+        (catalog429["headers"] as Map<String, Any?>).assert().containsKey(WowHttpContract.RETRY_AFTER_HEADER)
+        val catalog504 = responseOf(doc, "get", "/wow/dataset", "504")!!
+        codes(catalog504).assert().containsExactly(FrameworkCodes.QUERY_TIMEOUT)
+        catalog504["description"].toString().assert().doesNotContain("narrow it")
+        catalog504.containsKey("headers").assert().isFalse()
+        val catalog500 = responseOf(doc, "get", "/wow/dataset", "500")!!
+        codes(catalog500).assert().containsExactly(FrameworkCodes.QUERY_FAILED)
+        catalog500["description"].toString().assert().contains(ErrorResponses.UNEXPECTED.second)
+    }
+
+    @Test
+    fun `dataset responses should deduplicate host filterCodes and keep narrow descriptor attribution`() {
+        val datasetPath = "/wow/dataset/{context}/{dataset}/query"
+        val doc = ManifestOpenApi.write(
+            MANIFEST,
+            OpenApiOptions.of(
+                datasets = true,
+                filterCodes = listOf(FrameworkCodes.REQUEST_RATE_LIMITED, FrameworkCodes.AUTH_UNAVAILABLE),
+            ),
+        )
+        OpenApiChecks.check(doc)
+        codes(responseOf(doc, "post", datasetPath, "503")!!).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+            FrameworkCodes.NODE_CLOSING,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+        )
+        codes(responseOf(doc, "post", datasetPath, "429")!!).assert().containsExactly(
+            FrameworkCodes.QUERY_BUSY,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+        )
+        codes(responseOf(doc, "get", datasetPath, "503")!!).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+        )
+        codes(responseOf(doc, "get", datasetPath, "429")!!).assert().containsExactly(
+            FrameworkCodes.QUERY_BUSY,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+        )
+        codes(responseOf(doc, "get", "/wow/dataset", "503")!!).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+        )
+        codes(responseOf(doc, "get", "/wow/dataset", "429")!!).assert().containsExactly(
+            FrameworkCodes.QUERY_BUSY,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun responseOf(doc: Map<String, Any?>, method: String, path: String, status: String): Map<String, Any?>? {
+        val paths = doc["paths"] as Map<String, Map<String, Any?>>
+        val op = paths.getValue(path).getValue(method) as Map<String, Any?>
+        val ref = (responses(op)[status] as? Map<String, Any?>)?.get("\$ref") as? String ?: return null
+        return doc.components("responses").getValue(ref.substringAfterLast('/')) as Map<String, Any?>
     }
 
     @Test

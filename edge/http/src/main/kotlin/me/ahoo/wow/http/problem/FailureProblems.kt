@@ -53,14 +53,16 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * 1. What the framework knows: a [ProblemException] as its problem, a [CommandRejectedException] (a command a route
  *    sent through a `CommandClient`) as its result, a [WowProblemException] (another service's answer relayed, or the
- *    application's own) as its code, status, result and retry, a request that fails its constraints (a `@Valid`
- *    body's, a method's) as `wow.request.invalid` with its violations ([RequestViolations]), a request that cannot be read
- *    ([ServerWebInputException]: a body the codecs cannot read, a parameter missing or of the wrong type) as
- *    `wow.request.malformed` naming what does not read, any other [ResponseStatusException] as its status alone, a
- *    store that is unavailable (or a failure caused by one) as 503 `wow.storage.unavailable`, a body larger than
- *    the codecs take as 413, and a request whose connection closed before it was answered (Reactor Netty's
- *    `AbortedException`: a client that went away, a body that stalled past the read timeout, [ReadTimeouts]) as 400,
- *    logged at debug alone: no one reads that answer, and nothing failed on the server's side.
+ *    application's own) as its code, status, result and retry — except a relayed peer refusal (`401`, `403 wow.call.*`,
+ *    or `403 wow.auth.*` without a command result), which is answered as 502 with a fixed detail — a request that fails
+ *    its constraints (a `@Valid` body's, a method's) as `wow.request.invalid` with its violations ([RequestViolations]),
+ *    a request that cannot be read ([ServerWebInputException]: a body the codecs cannot read, a parameter missing or of
+ *    the wrong type) as `wow.request.malformed` naming what does not read, any other [ResponseStatusException] as its
+ *    status (with its reason for 4xx client errors; status alone for others), a store that is unavailable (or a failure
+ *    caused by one) as 503 `wow.storage.unavailable` (carrying `Retry-After` from [StorageBusyException.retryAfter]
+ *    when present), a body larger than the codecs take as 413, and a request whose connection closed before it was
+ *    answered (Reactor Netty's `AbortedException`: a client that went away, a body that stalled past the read timeout,
+ *    [ReadTimeouts]) as 400, logged at debug alone: no one reads that answer, and nothing failed on the server's side.
  * 2. Then the application's [mappers], in order, for the failure and then each of its causes, but a cause that is
  *    one of the framework's own (the kinds of 1. it answers by themselves, `frameworkOf`): a mapper never sees one,
  *    even wrapped. The first problem one gives is the answer, as the host configures its code's status, once it

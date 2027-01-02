@@ -131,7 +131,7 @@ internal class OpenApiPaths(
                         "content" to json(schemaRef(WowSchemas.DATASET_LIST)),
                     ),
                     "304" to notModified("Not Modified: the dataset list is still the one If-None-Match names."),
-                ) + errors.of("datasets", ErrorResponses.DATASET_LIST),
+                ) + errors.of("datasets", ErrorResponses.DATASET_LIST, unexpected = true),
             ),
         )
         val path = "${Http.DATASETS_PATH}/{${OpenApiParameters.DATASET_CONTEXT}}/{${OpenApiParameters.DATASET}}/" +
@@ -172,7 +172,12 @@ internal class OpenApiPaths(
             }
         }
         val base = "/$context/${aggregate.name}"
-        val record = RecordSchemas(context, aggregate, schemas.ref(aggregate.state.schema))
+        val record = RecordSchemas(
+            context,
+            aggregate,
+            schemas.ref(aggregate.state.schema),
+            schemas.projection(aggregate.state.schema),
+        )
         stateRoutes(tag, "$base/${CommandRoutes.ID}/${Http.STATE_SEGMENT}", record, byId = true)
         if (owned) {
             stateRoutes(tag, "$base/${Http.STATE_SEGMENT}", record, byId = false)
@@ -181,14 +186,16 @@ internal class OpenApiPaths(
     }
 
     /**
-     * What an aggregate's records refine of the framework's: its [state], the `access` of its declared access
-     * attributes ([WowSchemas.access]) when it declares any, and the `events` union of its declared events beside
-     * [WowSchemas.SYSTEM_EVENT] when it declares any.
+     * What an aggregate's records refine of the framework's: its full [state] (and [projectedState] for snapshot
+     * queries), the `access` of its declared access attributes ([WowSchemas.access]) when it declares any, and the
+     * `events` union of its declared events beside [WowSchemas.SYSTEM_EVENT] and rolling-upgrade masked-whole variants
+     * (unknown event names and newer revisions returned with `body: null`) when it declares any.
      */
     private inner class RecordSchemas(
         private val context: String,
         private val aggregate: AggregateManifest,
         private val state: Map<String, Any?>,
+        private val projectedState: Map<String, Any?>,
     ) {
         private val declared = aggregate.access.takeIf { it.isNotEmpty() }
         private val committedEvents: Map<String, Any?>? = aggregate.events.takeIf { it.isNotEmpty() }?.let { events ->
@@ -196,16 +203,49 @@ internal class OpenApiPaths(
                 val names = event.namesIn(context, aggregate.name)
                 val name = if (names.size == 1) constString(names.single()) else enumString(names)
                 objectSchema(
-                    linkedMapOf("name" to name, "revision" to type("integer"), "body" to schemas.ref(event.schema)),
+                    linkedMapOf(
+                        "name" to name,
+                        "revision" to obj("type" to "integer", "maximum" to event.revision),
+                        "body" to schemas.ref(event.schema),
+                    ),
                     listOf("name", "revision", "body"),
                     event.description,
                 )
             }
-            array(obj("anyOf" to (domain + schemaRef(WowSchemas.SYSTEM_EVENT))))
+            val newerRevisions = events.groupBy { it.revision }.toSortedMap().map { (revision, group) ->
+                val names = group.flatMap { it.namesIn(context, aggregate.name) }.distinct()
+                val name = if (names.size == 1) constString(names.single()) else enumString(names)
+                objectSchema(
+                    linkedMapOf(
+                        "name" to name,
+                        "revision" to obj("type" to "integer", "exclusiveMinimum" to revision),
+                        "body" to obj("type" to "null"),
+                    ),
+                    listOf("name", "revision", "body"),
+                    "A known event at a revision newer than this node's Manifest knows (written during a rolling " +
+                        "upgrade): its body is masked to `null`.",
+                )
+            }
+            val knownNames = (events.flatMap { it.namesIn(context, aggregate.name) } + WowSchemas.SYSTEM_EVENT_NAMES)
+                .distinct()
+            val unknownName = objectSchema(
+                linkedMapOf(
+                    "name" to obj("type" to "string", "not" to obj("enum" to knownNames)),
+                    "revision" to type("integer"),
+                    "body" to obj("type" to "null"),
+                ),
+                listOf("name", "revision", "body"),
+                "An event name this node's Manifest does not know (written by a newer node during a rolling " +
+                    "upgrade): its body is masked to `null`.",
+            )
+            array(obj("anyOf" to (domain + schemaRef(WowSchemas.SYSTEM_EVENT) + newerRevisions + unknownName)))
         }
 
-        /** A snapshot, as a state read and a snapshot query answer it. */
-        val snapshot: Map<String, Any?> = refined(WowSchemas.SNAPSHOT, *snapshotProperties())
+        /** A snapshot, as a state read answers it with the aggregate's full state. */
+        val snapshot: Map<String, Any?> = refined(WowSchemas.SNAPSHOT, *snapshotProperties(state))
+
+        /** A snapshot, as a snapshot query answers it: declared state field types preserved while fields may be omitted. */
+        val querySnapshot: Map<String, Any?> = refined(WowSchemas.SNAPSHOT, *snapshotProperties(projectedState))
 
         /** One commit of a trace: the event stream record plus the aggregate's state after it. */
         val commit: Map<String, Any?> = obj("properties" to obj(*commitProperties()))
@@ -215,8 +255,8 @@ internal class OpenApiPaths(
             if (props.isEmpty()) schemaRef(WowSchemas.EVENT_STREAM) else refined(WowSchemas.EVENT_STREAM, *props)
         }
 
-        private fun snapshotProperties(): Array<Pair<String, Any?>> = listOfNotNull(
-            "state" to state,
+        private fun snapshotProperties(stateSchema: Map<String, Any?>): Array<Pair<String, Any?>> = listOfNotNull(
+            "state" to stateSchema,
             declared?.let { "access" to WowSchemas.access(it, stream = false) },
         ).toTypedArray()
 
@@ -321,7 +361,7 @@ internal class OpenApiPaths(
 
     private fun queryRoutes(tag: String, query: QueryManifest, schemas: RecordSchemas) {
         val record = when (query.model) {
-            QueryRoutes.SNAPSHOT -> schemas.snapshot
+            QueryRoutes.SNAPSHOT -> schemas.querySnapshot
             QueryRoutes.EVENTS -> schemas.stream
             // A model the edge does not know is not served.
             else -> null

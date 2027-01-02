@@ -60,6 +60,16 @@ internal object WowSchemas {
     const val MANIFEST: String = "wow.Manifest"
     const val SYSTEM_EVENT: String = "wow.SystemEvent"
 
+    /** The names of every framework system event described by [SYSTEM_EVENT]. */
+    val SYSTEM_EVENT_NAMES: List<String> = listOf(
+        "wow.lifecycle.AggregateDeleted",
+        "wow.lifecycle.AggregateRestored",
+        "wow.lifecycle.OwnerTransferred",
+        "wow.lifecycle.SpaceTransferred",
+        "wow.schedule.ScheduleSet",
+        "wow.schedule.ScheduleCancelled",
+    )
+
     /** The body of a `POST` service route that takes none: `{}`, sent for the type a `POST` takes (#7331). */
     val NO_BODY: Map<String, Any?> = obj(
         "type" to "object",
@@ -228,7 +238,14 @@ internal object WowSchemas {
         ),
         COMMIT_VIEW to commitView(),
         COMMITTED_EVENT to objectSchema(
-            mapOf("name" to STRING, "revision" to INTEGER, "body" to obj("description" to "The event as the log stores it.")),
+            mapOf(
+                "name" to STRING,
+                "revision" to INTEGER,
+                "body" to obj(
+                    "description" to "The event as the log stores it, or `null` when masked whole (an unknown " +
+                        "event or a newer revision written during a rolling upgrade).",
+                ),
+            ),
             listOf("name", "revision", "body"),
         ),
         SYSTEM_EVENT to systemEvent(),

@@ -352,6 +352,44 @@ class OpenApiRouteTest {
         document.validate("wow.DatasetList", datasetList)
     }
 
+    @Test
+    fun `partial snapshot query responses should omit excluded required fields and still validate against OpenAPI`() {
+        val requiredStateManifest = queryManifest().let { base ->
+            @Suppress("UNCHECKED_CAST")
+            val cartDef = (base.defs.getValue("Cart") as Map<String, Any?>) + ("required" to listOf("items", "note"))
+            base.copyWith(defs = base.defs + ("Cart" to cartDef))
+        }
+        val node = QueryNode(manifest = requiredStateManifest)
+        val document = node.http.get(WowPaths.OPENAPI).body!!
+        node.http.post("/shop/cart/c-1/open-cart", """{"note":"n"}""").status.assert().isEqualTo(200)
+        node.save("c-1")
+        val kinds = document["paths"]["/shop/cart/snapshot/query"]["post"]["responses"]["200"]["content"][
+            "application/json",
+        ]["schema"]["anyOf"]
+        val state200 = document["paths"]["/shop/cart/{id}/state"]["get"]["responses"]["200"]["content"][
+            "application/json",
+        ]["schema"]
+        listOf(
+            3 to """{"kind":"single","filter":{"op":"aggregate-id","value":"c-1"},"projection":{"include":["aggregateId","state.note"]}}""",
+            0 to """{"kind":"list","filter":{"op":"match-all"},"projection":{"include":["state.note"]}}""",
+            1 to """{"kind":"paged","filter":{"op":"match-all"},"projection":{"exclude":["state.items"]}}""",
+            2 to """{"kind":"cursor","filter":{"op":"match-all"},"projection":{"include":["aggregateId","state.note"]}}""",
+        ).forEach { (kindIndex, request) ->
+            val response = node.query(request)
+            response.status.assert().describedAs(request).isEqualTo(200)
+            val body = response.body!!
+            val record = if (kindIndex == 3) body else body["list"][0]
+            record["state"].has("items").assert().describedAs(request).isFalse()
+            record["state"]["note"].asString().assert().describedAs(request).isEqualTo("cart c-1")
+            document.validateInline(kinds[kindIndex], body, request)
+            // The same partial record is rejected by the full-state read schema (GET /state).
+            document.inlineErrors(state200, record).assert().describedAs(request).isNotEmpty()
+        }
+        // Retained field types remain enforced on the snapshot query projection schema.
+        document.inlineErrors(kinds[3], json.readTree("""{"aggregateId":"c-1","state":{"note":123}}"""))
+            .assert().isNotEmpty()
+    }
+
     private fun JsonNode.validate(name: String, instance: JsonNode) {
         val root = json.createObjectNode()
             .put("\$schema", ManifestOpenApi.JSON_SCHEMA_DIALECT)
@@ -360,6 +398,20 @@ class OpenApiRouteTest {
         val errors = REGISTRY.getSchema(json.writeValueAsString(root), InputFormat.JSON)
             .validate(json.writeValueAsString(instance), InputFormat.JSON)
         errors.map { it.toString() }.assert().describedAs("$name: $instance").isEmpty()
+    }
+
+    private fun JsonNode.validateInline(schemaNode: JsonNode, instance: JsonNode, label: String) {
+        inlineErrors(schemaNode, instance).assert().describedAs("$label: $instance").isEmpty()
+    }
+
+    private fun JsonNode.inlineErrors(schemaNode: JsonNode, instance: JsonNode): List<String> {
+        val root = json.createObjectNode()
+        root.put("\$schema", ManifestOpenApi.JSON_SCHEMA_DIALECT)
+        root.set("components", get("components"))
+        root.setAll(schemaNode as tools.jackson.databind.node.ObjectNode)
+        return REGISTRY.getSchema(json.writeValueAsString(root), InputFormat.JSON)
+            .validate(json.writeValueAsString(instance), InputFormat.JSON)
+            .map { it.toString() }
     }
 
     private companion object {

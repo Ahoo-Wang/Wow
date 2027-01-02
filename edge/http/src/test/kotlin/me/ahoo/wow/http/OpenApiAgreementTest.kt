@@ -72,11 +72,13 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.error.QueryBusyException
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
+import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.EffectiveDataset
 import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
@@ -85,6 +87,7 @@ import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.state.ReplayGate
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
@@ -562,23 +565,48 @@ class OpenApiAgreementTest {
     }
 
     /**
-     * What a query or a descriptor of [operation] may fail with in its backend: a failure (500), a storage that is
-     * down (503); a query also its timeout (504) and its store's bulkhead (429); a query, and a dataset's descriptor,
-     * also not queryable now (409). What a state read's replay may: its bulkhead full (429), a failure (500).
+     * What a read route ([operation]) may fail with in its backend or authorizer: a failure (500), storage down (503),
+     * undecided authorizer outages (429/503), timeouts (504) and bulkhead rejections (429) on queries/descriptors/
+     * catalog, plus not queryable now (409) on queries and dataset descriptors. On state reads, replay bulkhead full
+     * (429), undecided authorizer outages (429/503), and unexpected failures (500).
      */
     private fun failuresOf(operation: Operation): List<Pair<String, () -> Throwable>> {
-        if ("/${WowPaths.STATE}" in operation.path) {
-            return listOf("a replay its bulkhead has no permit for" to { QueryBusyException("log", 1) }) +
-                ("a replay that fails" to { IllegalStateException("The replay failed.") })
-        }
-        if (!operation.path.endsWith("/${QueryRoutes.SEGMENT}")) return emptyList()
-        val described = listOf<Pair<String, () -> Throwable>>(
-            "a backend that fails" to { QueryExecutionException("The backend failed.") },
-            "a query storage that is down" to { QueryStorageUnavailableException() },
+        val readAuth = listOf<Pair<String, () -> Throwable>>(
+            "an authorizer that is unavailable" to {
+                AgreementQueryError(FrameworkCodes.AUTH_UNAVAILABLE, "Authorization could not be decided.")
+            },
+            "an authorization peer that is unavailable" to {
+                AgreementQueryError(FrameworkCodes.PEER_UNAVAILABLE, "Authorization could not be decided.")
+            },
+            "an authorizer that is rate-limited" to {
+                AgreementQueryError(FrameworkCodes.REQUEST_RATE_LIMITED, "Authorization could not be decided.")
+            },
         )
-        val queried = described + listOf<Pair<String, () -> Throwable>>(
+        val busyAndTimeout = listOf<Pair<String, () -> Throwable>>(
             "a query past its timeout" to { QueryTimeoutException(java.time.Duration.ofSeconds(1)) },
             "a store's bulkhead that is full" to { QueryBusyException("store", 1) },
+        )
+        if ("/${WowPaths.STATE}" in operation.path) {
+            return readAuth + busyAndTimeout + listOf(
+                "a read authorizer query failure" to { QueryExecutionException("The read authorizer failed.") },
+                "a replay that fails" to { IllegalStateException("The replay failed.") },
+            )
+        }
+        if (operation.path == WowPaths.DATASETS) {
+            return readAuth + busyAndTimeout + listOf(
+                "a catalog authorizer that fails unexpectedly" to { IllegalStateException("The authorizer failed.") },
+                "a catalog storage that is down" to { StorageUnavailableException("The storage is unavailable.") },
+            )
+        }
+        if (!operation.path.endsWith("/${QueryRoutes.SEGMENT}")) return emptyList()
+        val malformed = listOf<Pair<String, () -> Throwable>>(
+            "a descriptor caller refused as malformed" to {
+                AgreementQueryError(FrameworkCodes.QUERY_MALFORMED, "Caller missing required application.")
+            },
+        ).takeIf { operation.method == "get" }.orEmpty()
+        val common = readAuth + busyAndTimeout + malformed + listOf<Pair<String, () -> Throwable>>(
+            "a backend that fails" to { QueryExecutionException("The backend failed.") },
+            "a query storage that is down" to { QueryStorageUnavailableException() },
         )
         // A model's query is refused so too: a snapshot table removed (#7317), or a snapshot or log table the store's
         // query-data-source does not see (#10345).
@@ -586,7 +614,7 @@ class OpenApiAgreementTest {
         val dataset = listOf<Pair<String, () -> Throwable>>(
             "a dataset not queryable now" to { QueryDatasetUnavailableException(SALES, "needs revision") },
         ).takeIf { refusable }.orEmpty()
-        return (if (operation.streamedQuery) queried else described) + dataset
+        return common + dataset
     }
 
     @Test
@@ -825,7 +853,13 @@ class OpenApiAgreementTest {
 
         override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
             failure?.let { throw it() } ?: gateway.describe(entry, caller, defaultListSize)
+
+        override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? =
+            failure?.let { throw it() } ?: gateway.effectiveDataset(caller)
     }
+
+    private class AgreementQueryError(override val errorCode: String, override val message: String) :
+        RuntimeException(message), QueryError
 
     data class Note(val text: String)
     data class OpenBasket(val note: String = "")

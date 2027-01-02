@@ -1930,6 +1930,9 @@
           },
           "503" : {
             "$ref" : "#/components/responses/wow.state.503"
+          },
+          "504" : {
+            "$ref" : "#/components/responses/wow.state.504"
           }
         }
       }
@@ -1980,7 +1983,8 @@
                                     "const" : "eshop-basket.basket.BasketCheckedOut"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -1996,7 +2000,8 @@
                                     "const" : "eshop-basket.basket.BasketCleared"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2012,7 +2017,8 @@
                                     "const" : "eshop-basket.basket.BasketItemAdded"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -2028,7 +2034,8 @@
                                     "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -2044,7 +2051,8 @@
                                     "const" : "eshop-basket.basket.BasketItemRemoved"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -2053,6 +2061,41 @@
                                 "required" : [ "name", "revision", "body" ]
                               }, {
                                 "$ref" : "#/components/schemas/wow.SystemEvent"
+                              }, {
+                                "type" : "object",
+                                "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                                  },
+                                  "revision" : {
+                                    "type" : "integer",
+                                    "exclusiveMinimum" : 1
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "not" : {
+                                      "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                    }
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
                               } ]
                             }
                           }
@@ -2096,6 +2139,9 @@
           },
           "503" : {
             "$ref" : "#/components/responses/wow.state.503"
+          },
+          "504" : {
+            "$ref" : "#/components/responses/wow.state.504"
           }
         }
       }
@@ -2189,6 +2235,9 @@
           },
           "503" : {
             "$ref" : "#/components/responses/wow.state.503"
+          },
+          "504" : {
+            "$ref" : "#/components/responses/wow.state.504"
           }
         }
       }
@@ -2237,7 +2286,8 @@
                                     "const" : "eshop-basket.basket.BasketCheckedOut"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -2253,7 +2303,8 @@
                                     "const" : "eshop-basket.basket.BasketCleared"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2269,7 +2320,8 @@
                                     "const" : "eshop-basket.basket.BasketItemAdded"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -2285,7 +2337,8 @@
                                     "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -2301,7 +2354,8 @@
                                     "const" : "eshop-basket.basket.BasketItemRemoved"
                                   },
                                   "revision" : {
-                                    "type" : "integer"
+                                    "type" : "integer",
+                                    "maximum" : 1
                                   },
                                   "body" : {
                                     "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -2310,6 +2364,41 @@
                                 "required" : [ "name", "revision", "body" ]
                               }, {
                                 "$ref" : "#/components/schemas/wow.SystemEvent"
+                              }, {
+                                "type" : "object",
+                                "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                                  },
+                                  "revision" : {
+                                    "type" : "integer",
+                                    "exclusiveMinimum" : 1
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "not" : {
+                                      "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                    }
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "type" : "null"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
                               } ]
                             }
                           }
@@ -2353,6 +2442,9 @@
           },
           "503" : {
             "$ref" : "#/components/responses/wow.state.503"
+          },
+          "504" : {
+            "$ref" : "#/components/responses/wow.state.504"
           }
         }
       }
@@ -2400,7 +2492,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/eshop-basket.basket"
+                              "$ref" : "#/components/schemas/eshop-basket.basketProjection"
                             }
                           }
                         }
@@ -2415,7 +2507,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/eshop-basket.basket"
+                              "$ref" : "#/components/schemas/eshop-basket.basketProjection"
                             }
                           }
                         }
@@ -2430,7 +2522,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/eshop-basket.basket"
+                              "$ref" : "#/components/schemas/eshop-basket.basketProjection"
                             }
                           }
                         }
@@ -2440,7 +2532,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/eshop-basket.basket"
+                        "$ref" : "#/components/schemas/eshop-basket.basketProjection"
                       }
                     }
                   }, {
@@ -2461,7 +2553,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/eshop-basket.basket"
+                        "$ref" : "#/components/schemas/eshop-basket.basketProjection"
                       }
                     }
                   },
@@ -2593,6 +2685,9 @@
           "414" : {
             "$ref" : "#/components/responses/wow.descriptor.414"
           },
+          "429" : {
+            "$ref" : "#/components/responses/wow.descriptor.429"
+          },
           "431" : {
             "$ref" : "#/components/responses/wow.descriptor.431"
           },
@@ -2601,6 +2696,9 @@
           },
           "503" : {
             "$ref" : "#/components/responses/wow.descriptor.503"
+          },
+          "504" : {
+            "$ref" : "#/components/responses/wow.descriptor.504"
           }
         }
       }
@@ -2659,7 +2757,8 @@
                                       "const" : "eshop-basket.basket.BasketCheckedOut"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -2675,7 +2774,8 @@
                                       "const" : "eshop-basket.basket.BasketCleared"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2691,7 +2791,8 @@
                                       "const" : "eshop-basket.basket.BasketItemAdded"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -2707,7 +2808,8 @@
                                       "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -2723,7 +2825,8 @@
                                       "const" : "eshop-basket.basket.BasketItemRemoved"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -2732,6 +2835,41 @@
                                   "required" : [ "name", "revision", "body" ]
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
+                                }, {
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -2759,7 +2897,8 @@
                                       "const" : "eshop-basket.basket.BasketCheckedOut"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -2775,7 +2914,8 @@
                                       "const" : "eshop-basket.basket.BasketCleared"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2791,7 +2931,8 @@
                                       "const" : "eshop-basket.basket.BasketItemAdded"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -2807,7 +2948,8 @@
                                       "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -2823,7 +2965,8 @@
                                       "const" : "eshop-basket.basket.BasketItemRemoved"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -2832,6 +2975,41 @@
                                   "required" : [ "name", "revision", "body" ]
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
+                                }, {
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -2859,7 +3037,8 @@
                                       "const" : "eshop-basket.basket.BasketCheckedOut"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -2875,7 +3054,8 @@
                                       "const" : "eshop-basket.basket.BasketCleared"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2891,7 +3071,8 @@
                                       "const" : "eshop-basket.basket.BasketItemAdded"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -2907,7 +3088,8 @@
                                       "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -2923,7 +3105,8 @@
                                       "const" : "eshop-basket.basket.BasketItemRemoved"
                                     },
                                     "revision" : {
-                                      "type" : "integer"
+                                      "type" : "integer",
+                                      "maximum" : 1
                                     },
                                     "body" : {
                                       "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -2932,6 +3115,41 @@
                                   "required" : [ "name", "revision", "body" ]
                                 }, {
                                   "$ref" : "#/components/schemas/wow.SystemEvent"
+                                }, {
+                                  "type" : "object",
+                                  "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                                    },
+                                    "revision" : {
+                                      "type" : "integer",
+                                      "exclusiveMinimum" : 1
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "not" : {
+                                        "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                      }
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "type" : "null"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
                                 } ]
                               }
                             }
@@ -2954,7 +3172,8 @@
                                 "const" : "eshop-basket.basket.BasketCheckedOut"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -2970,7 +3189,8 @@
                                 "const" : "eshop-basket.basket.BasketCleared"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -2986,7 +3206,8 @@
                                 "const" : "eshop-basket.basket.BasketItemAdded"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -3002,7 +3223,8 @@
                                 "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -3018,7 +3240,8 @@
                                 "const" : "eshop-basket.basket.BasketItemRemoved"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -3027,6 +3250,41 @@
                             "required" : [ "name", "revision", "body" ]
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
+                          }, {
+                            "type" : "object",
+                            "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                              },
+                              "revision" : {
+                                "type" : "integer",
+                                "exclusiveMinimum" : 1
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "not" : {
+                                  "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                }
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
                           } ]
                         }
                       }
@@ -3060,7 +3318,8 @@
                                 "const" : "eshop-basket.basket.BasketCheckedOut"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
@@ -3076,7 +3335,8 @@
                                 "const" : "eshop-basket.basket.BasketCleared"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
@@ -3092,7 +3352,8 @@
                                 "const" : "eshop-basket.basket.BasketItemAdded"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
@@ -3108,7 +3369,8 @@
                                 "const" : "eshop-basket.basket.BasketItemQuantityChanged"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
@@ -3124,7 +3386,8 @@
                                 "const" : "eshop-basket.basket.BasketItemRemoved"
                               },
                               "revision" : {
-                                "type" : "integer"
+                                "type" : "integer",
+                                "maximum" : 1
                               },
                               "body" : {
                                 "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
@@ -3133,6 +3396,41 @@
                             "required" : [ "name", "revision", "body" ]
                           }, {
                             "$ref" : "#/components/schemas/wow.SystemEvent"
+                          }, {
+                            "type" : "object",
+                            "description" : "A known event at a revision newer than this node's Manifest knows (written during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved" ]
+                              },
+                              "revision" : {
+                                "type" : "integer",
+                                "exclusiveMinimum" : 1
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An event name this node's Manifest does not know (written by a newer node during a rolling upgrade): its body is masked to `null`.",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "not" : {
+                                  "enum" : [ "eshop-basket.basket.BasketCheckedOut", "eshop-basket.basket.BasketCleared", "eshop-basket.basket.BasketItemAdded", "eshop-basket.basket.BasketItemQuantityChanged", "eshop-basket.basket.BasketItemRemoved", "wow.lifecycle.AggregateDeleted", "wow.lifecycle.AggregateRestored", "wow.lifecycle.OwnerTransferred", "wow.lifecycle.SpaceTransferred", "wow.schedule.ScheduleSet", "wow.schedule.ScheduleCancelled" ]
+                                }
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "type" : "null"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
                           } ]
                         }
                       }
@@ -3266,6 +3564,9 @@
           "414" : {
             "$ref" : "#/components/responses/wow.descriptor.414"
           },
+          "429" : {
+            "$ref" : "#/components/responses/wow.descriptor.429"
+          },
           "431" : {
             "$ref" : "#/components/responses/wow.descriptor.431"
           },
@@ -3274,6 +3575,9 @@
           },
           "503" : {
             "$ref" : "#/components/responses/wow.descriptor.503"
+          },
+          "504" : {
+            "$ref" : "#/components/responses/wow.descriptor.504"
           }
         }
       }
@@ -3585,7 +3889,7 @@
             "type" : "integer"
           },
           "body" : {
-            "description" : "The event as the log stores it."
+            "description" : "The event as the log stores it, or `null` when masked whole (an unknown event or a newer revision written during a rolling upgrade)."
           }
         },
         "required" : [ "name", "revision", "body" ]
@@ -7212,6 +7516,22 @@
         },
         "required" : [ "productId", "quantity", "unitPrice" ]
       },
+      "eshop-basket.BasketItemProjection" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "unitPrice" : {
+            "type" : "number",
+            "format" : "decimal"
+          }
+        }
+      },
       "eshop-basket.OrderItem" : {
         "type" : "object",
         "properties" : {
@@ -7260,6 +7580,21 @@
           }
         },
         "required" : [ "checkouts", "items" ]
+      },
+      "eshop-basket.basketProjection" : {
+        "type" : "object",
+        "properties" : {
+          "checkouts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/eshop-basket.BasketItemProjection"
+            }
+          }
+        }
       },
       "eshop-basket.basket.AddBasketItem" : {
         "type" : "object",
@@ -7955,7 +8290,7 @@
         "x-wow-error-codes" : [ "wow.auth.unauthenticated" ]
       },
       "wow.state.403" : {
-        "description" : "`wow.auth.forbidden`: The caller may not do what the request asks: send this command, call this route, or act or read across scopes.",
+        "description" : "`wow.auth.forbidden`: The caller may not perform this read or act across the requested scope. A read authorizer may refuse with another code instead, an application's own among them, at that code's status (422 for an application code no table lists).",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -8023,7 +8358,7 @@
         }
       },
       "wow.state.429" : {
-        "description" : "`wow.query.busy`: The query was not run: its store has as many queries running as it allows; retry later.",
+        "description" : "`wow.query.busy`: The query was not run: its store has as many queries running as it allows; retry later.\n`wow.request.rate-limited`: A read authorizer or rate limiter refused the request for a rate limit; nothing was done, so it may be sent again after Retry-After.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -8036,7 +8371,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.query.busy" ]
+        "x-wow-error-codes" : [ "wow.query.busy", "wow.request.rate-limited" ]
       },
       "wow.state.431" : {
         "description" : "Request Header Fields Too Large: the request's headers are larger than this server takes.",
@@ -8049,7 +8384,7 @@
         }
       },
       "wow.state.500" : {
-        "description" : "`wow.aggregate.history-incomplete`: The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
+        "description" : "`wow.aggregate.history-incomplete`: The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored.\n`wow.query.failed`: Authorizing or preparing the read failed on the server.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -8057,10 +8392,10 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.aggregate.history-incomplete" ]
+        "x-wow-error-codes" : [ "wow.aggregate.history-incomplete", "wow.query.failed" ]
       },
       "wow.state.503" : {
-        "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.",
+        "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.auth.unavailable`: A read authorizer could not decide whether the request may proceed; nothing was done, so it may be sent again.\n`wow.peer.unavailable`: An upstream service could not be reached while authorizing the read; nothing was done, so the request may be sent again.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -8073,7 +8408,18 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.storage.unavailable" ]
+        "x-wow-error-codes" : [ "wow.storage.unavailable", "wow.auth.unavailable", "wow.peer.unavailable" ]
+      },
+      "wow.state.504" : {
+        "description" : "`wow.query.timeout`: Authorizing or preparing the read timed out before it completed.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        },
+        "x-wow-error-codes" : [ "wow.query.timeout" ]
       },
       "wow.query.400" : {
         "description" : "`wow.query.malformed`: The query body cannot be read as a query.\n`wow.query.invalid`: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...).\n`wow.query.too-many-groups`: An aggregation that does not name both a sort and a limit has more groups than its limit, 100 by default; name both for a top-N, or raise the limit.\n`wow.query.out-of-range`: A computed value went beyond a double's range on this backend; narrow the operands, or compute from stored fields.\n`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
@@ -8098,7 +8444,7 @@
         "x-wow-error-codes" : [ "wow.auth.unauthenticated" ]
       },
       "wow.query.403" : {
-        "description" : "`wow.auth.forbidden`: The caller may not do what the request asks: send this command, call this route, or act or read across scopes.",
+        "description" : "`wow.auth.forbidden`: The caller may not perform this read or act across the requested scope. A read authorizer may refuse with another code instead, an application's own among them, at that code's status (422 for an application code no table lists).",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -8186,7 +8532,7 @@
         }
       },
       "wow.query.429" : {
-        "description" : "`wow.query.busy`: The query was not run: its store has as many queries running as it allows; retry later.",
+        "description" : "`wow.query.busy`: The query was not run: its store has as many queries running as it allows; retry later.\n`wow.request.rate-limited`: A read authorizer or rate limiter refused the request for a rate limit; nothing was done, so it may be sent again after Retry-After.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -8199,7 +8545,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.query.busy" ]
+        "x-wow-error-codes" : [ "wow.query.busy", "wow.request.rate-limited" ]
       },
       "wow.query.431" : {
         "description" : "Request Header Fields Too Large: the request's headers are larger than this server takes.",
@@ -8223,7 +8569,7 @@
         "x-wow-error-codes" : [ "wow.query.failed" ]
       },
       "wow.query.503" : {
-        "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.node.closing`: The node is shutting down; retry on another node.",
+        "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.node.closing`: The node is shutting down; retry on another node.\n`wow.auth.unavailable`: A read authorizer could not decide whether the request may proceed; nothing was done, so it may be sent again.\n`wow.peer.unavailable`: An upstream service could not be reached while authorizing the read; nothing was done, so the request may be sent again.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -8236,7 +8582,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.storage.unavailable", "wow.node.closing" ]
+        "x-wow-error-codes" : [ "wow.storage.unavailable", "wow.node.closing", "wow.auth.unavailable", "wow.peer.unavailable" ]
       },
       "wow.query.504" : {
         "description" : "`wow.query.timeout`: The query ran longer than its budget allows; narrow it rather than run it again.",
@@ -8250,7 +8596,7 @@
         "x-wow-error-codes" : [ "wow.query.timeout" ]
       },
       "wow.descriptor.400" : {
-        "description" : "`wow.query.invalid`: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...).\n`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
+        "description" : "`wow.query.malformed`: The caller or request was refused as malformed while describing the model (for example, a read authorizer refused a caller missing required context).\n`wow.query.invalid`: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...).\n`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -8258,7 +8604,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.query.invalid", "wow.request.malformed" ]
+        "x-wow-error-codes" : [ "wow.query.malformed", "wow.query.invalid", "wow.request.malformed" ]
       },
       "wow.descriptor.401" : {
         "description" : "`wow.auth.unauthenticated`: The request carries no valid credentials.",
@@ -8272,7 +8618,7 @@
         "x-wow-error-codes" : [ "wow.auth.unauthenticated" ]
       },
       "wow.descriptor.403" : {
-        "description" : "`wow.auth.forbidden`: The caller may not do what the request asks: send this command, call this route, or act or read across scopes.",
+        "description" : "`wow.auth.forbidden`: The caller may not perform this read or act across the requested scope. A read authorizer may refuse with another code instead, an application's own among them, at that code's status (422 for an application code no table lists).",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -8312,29 +8658,8 @@
           }
         }
       },
-      "wow.descriptor.431" : {
-        "description" : "Request Header Fields Too Large: the request's headers are larger than this server takes.",
-        "content" : {
-          "application/problem+json" : {
-            "schema" : {
-              "$ref" : "#/components/schemas/wow.Problem"
-            }
-          }
-        }
-      },
-      "wow.descriptor.500" : {
-        "description" : "`wow.query.failed`: The query backend failed to run the query.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
-        "content" : {
-          "application/problem+json" : {
-            "schema" : {
-              "$ref" : "#/components/schemas/wow.Problem"
-            }
-          }
-        },
-        "x-wow-error-codes" : [ "wow.query.failed" ]
-      },
-      "wow.descriptor.503" : {
-        "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.",
+      "wow.descriptor.429" : {
+        "description" : "`wow.query.busy`: The query was not run: its store has as many queries running as it allows; retry later.\n`wow.request.rate-limited`: A read authorizer or rate limiter refused the request for a rate limit; nothing was done, so it may be sent again after Retry-After.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -8347,7 +8672,55 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.storage.unavailable" ]
+        "x-wow-error-codes" : [ "wow.query.busy", "wow.request.rate-limited" ]
+      },
+      "wow.descriptor.431" : {
+        "description" : "Request Header Fields Too Large: the request's headers are larger than this server takes.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
+      "wow.descriptor.500" : {
+        "description" : "`wow.query.failed`: Authorizing or preparing the read failed on the server.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        },
+        "x-wow-error-codes" : [ "wow.query.failed" ]
+      },
+      "wow.descriptor.503" : {
+        "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.auth.unavailable`: A read authorizer could not decide whether the request may proceed; nothing was done, so it may be sent again.\n`wow.peer.unavailable`: An upstream service could not be reached while authorizing the read; nothing was done, so the request may be sent again.",
+        "headers" : {
+          "Retry-After" : {
+            "$ref" : "#/components/headers/Retry-After"
+          }
+        },
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        },
+        "x-wow-error-codes" : [ "wow.storage.unavailable", "wow.auth.unavailable", "wow.peer.unavailable" ]
+      },
+      "wow.descriptor.504" : {
+        "description" : "`wow.query.timeout`: Authorizing or preparing the read timed out before it completed.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        },
+        "x-wow-error-codes" : [ "wow.query.timeout" ]
       }
     },
     "parameters" : {

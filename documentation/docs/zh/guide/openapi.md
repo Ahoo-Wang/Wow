@@ -17,7 +17,7 @@ outline: deep
 
 文档遵循 OpenAPI 3.1 与 JSON Schema 2020-12（省略 `jsonSchemaDialect` 以兼容 Swagger UI 在 OpenAPI 3.1 默认方言下的解析）。文档**仅描述公开端口**：内部端口调用、集群通道、信号、`@InternalCommand` 内部命令以及仅供内部命令使用的 schema 均不包含在内（[仅限内部受理的命令](./aggregates#keep-a-command-internal)）。
 
-请求 schema 按服务实际读入的结构描述。当请求携带的类型（命令体、生命周期命令体、服务路由参数或请求体）在任意嵌套层级含有无支撑字段的计算属性（`val searchCode: String get() = …`）时，该属性在输出中标记为 `readOnly` 且必填，因此 OpenAPI 会额外生成配套的 `<组件名>Input` schema（如 `shop.ProductRefInput`，若与已有类型重名则递增后缀 `_2`；TypeScript 客户端对应 `ProductRefInput` / `ProductRefInput2`）。`*Input` schema 保留计算属性的 `readOnly` 定义但将其移出 `required`，并将嵌套引用一并指向对应的 `*Input`——调用方既可省略计算属性，也可直接原样回传从服务读到的对象。请求引用 `*Input`，而响应、事件与状态引用原类型。
+请求 schema 按服务实际读入的结构描述。当请求携带的类型（命令体、生命周期命令体、服务路由参数或请求体）在任意嵌套层级含有无支撑字段的计算属性（`val searchCode: String get() = …`）时，该属性在输出中标记为 `readOnly` 且必填，因此 OpenAPI 会额外生成配套的 `<组件名>Input` schema（如 `shop.ProductRefInput`，若与已有类型重名则递增后缀 `_2`；TypeScript 客户端对应 `ProductRefInput` / `ProductRefInput2`）。`*Input` schema 保留计算属性的 `readOnly` 定义但将其移出 `required`，并将嵌套引用一并指向对应的 `*Input`——调用方既可省略计算属性，也可直接原样回传从服务读到的对象。可能返回部分投影的快照查询同样会生成配套的 `<组件名>Projection` schema（移除存在性与基数约束，同时保留已声明字段的类型与嵌套 schema）。请求引用 `*Input`，快照查询响应按需引用 `*Projection`，而完整状态读取、轨迹、事件与其他响应引用原类型。
 
 ## 配合 springdoc {#with-springdoc}
 
@@ -43,7 +43,7 @@ springdoc 的文档（`/v3/api-docs`、`/v3/api-docs/wow`）声明调用方怎�
 
 - **请求事实：** `wow.http.request-facts` 列出的请求头，每个都是每条命令的请求头参数，命令会把它拷进自己的头部。
 - **请求 id 头：** 集成在 `Wow-Request-Id` 之外读取的请求头，是每条命令的参数；开着 CoSec 时是 `CoSec-Request-Id`。
-- **过滤器在路由之前的回答：** 开着 CoSec 时，它的 429 `wow.request.rate-limited` 和 503 `wow.auth.unavailable`，列在每个操作上。
+- **过滤器在路由之前的回答：** 读取操作（状态读取、轨迹、查询、描述符与数据集路由）在每份文档（包括构建生成的 `openapi.json`）中都已列出 429 `wow.request.rate-limited`、503 `wow.auth.unavailable` 与 503 `wow.peer.unavailable`；开着 CoSec 时，其过滤器还会把 429 `wow.request.rate-limited` 和 503 `wow.auth.unavailable` 补充到其余操作（如命令和服务路由）上。
 - **空间请求头、错误状态码与 Wow 自身路由：** 宿主读取的空间请求头（构建生成的文档列出 `Wow-Space`，而启用 CoSec 的宿主读取 `CoSec-Space-Id`，并对 `Wow-Space` 回答 400）、`wow.http.errors` 配置的 HTTP 状态码，以及宿主提供哪些 Wow 自身路由（`GET /wow/manifest`、数据集路由和运维路由）。
 
 ## 基于文档的客户端 {#clients-from-the-document}

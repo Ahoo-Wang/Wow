@@ -354,7 +354,7 @@ class OpenApiPathsTest {
             state
         ).keys.assert()
             .containsExactly(
-                "200", "304", "400", "401", "403", "404", "406", "408", "409", "414", "429", "431", "500", "503",
+                "200", "304", "400", "401", "403", "404", "406", "408", "409", "414", "429", "431", "500", "503", "504",
             )
         val trace = operation("get", "/shop/cart/{id}/state/trace")
         parameters(trace).assert().containsExactly("readId", "from", "to", "limit", "Wow-Scope", "Wow-Space")

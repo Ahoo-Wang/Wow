@@ -149,10 +149,7 @@ class WowSchemasTest {
                     "commits" to mapOf(
                         "type" to "array",
                         "items" to mapOf(
-                            "properties" to mapOf(
-                                "state" to ref("schemas", "sample.Cart_State"),
-                                "access" to streamAccess,
-                            ),
+                            "properties" to mapOf("state" to ref("schemas", "sample.Cart_State"), "access" to streamAccess),
                         ),
                     ),
                 ),
@@ -161,11 +158,7 @@ class WowSchemasTest {
         kinds(paths.getValue("/shop/cart/events/query").getValue("post"))[3].assert().isEqualTo(
             mapOf(
                 "\$ref" to "#/components/schemas/wow.EventStream",
-                "properties" to mapOf(
-                    "access" to mapOf(
-                        "anyOf" to listOf(streamAccess, mapOf("type" to "null")),
-                    ),
-                ),
+                "properties" to mapOf("access" to mapOf("anyOf" to listOf(streamAccess, mapOf("type" to "null")))),
             ),
         )
         // An aggregate that declares none keeps the framework's records.

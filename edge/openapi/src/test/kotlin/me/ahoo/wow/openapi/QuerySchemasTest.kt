@@ -302,6 +302,90 @@ class QuerySchemasTest {
 
     @Test
     fun `an aggregate's event stream and state trace should refine events with its domain events and system events`() {
+        val (written, streamSchema, traceSchema) = eventUnionSchemas()
+        val streamJson = """{"aggregateId":"c-1","tenantId":"t","version":1,"commitTime":1,"commandId":"cmd",
+            "requestId":"req","commandType":"shop.cart.PutItem","ownerId":null,"spaceId":null,"operator":null,
+            "access":null,"events":[
+                {"name":"shop.cart.ItemAdded","revision":1,"body":{}},
+                {"name":"shop.cart.ItemPut","revision":1,"body":{}},
+                {"name":"shop.cart.CartOpened","revision":1,"body":{}},
+                {"name":"wow.lifecycle.AggregateDeleted","revision":1,"body":{}}
+            ]}"""
+        validateInline(written, streamSchema, streamJson).assert().isEmpty()
+        validateInline(written, streamSchema, streamJson.replace("shop.cart.CartOpened", "shop.cart.Unknown"))
+            .assert().isNotEmpty()
+        val traceJson = """{"ref":{"type":{"context":"shop","name":"cart"},"tenantId":"t","id":"c-1"},
+            "commits":[{"aggregateId":"c-1","tenantId":"t","version":1,"commitTime":1,"commandId":"cmd",
+                "requestId":"req","commandType":"shop.cart.PutItem","ownerId":null,"spaceId":null,"operator":null,
+                "access":{"owner":null,"space":null},"deleted":false,"state":{},
+                "events":[{"name":"shop.cart.ItemAdded","revision":1,"body":{}}]}],
+            "next":null}"""
+        validateInline(written, traceSchema, traceJson).assert().isEmpty()
+    }
+
+    @Test
+    fun `event unions should allow unknown names and newer revisions with null body while keeping known events strict`() {
+        val (written, streamSchema, traceSchema) = eventUnionSchemas()
+        val rollingStreamJson = """{"aggregateId":"c-1","tenantId":"t","version":2,"commitTime":2,"commandId":"cmd",
+            "requestId":"req","commandType":"shop.cart.PutItem","ownerId":null,"spaceId":null,"operator":null,
+            "access":null,"events":[
+                {"name":"shop.cart.ItemAdded","revision":1,"body":{}},
+                {"name":"shop.cart.AddedOnNewerNode","revision":1,"body":null},
+                {"name":"shop.cart.ItemAdded","revision":2,"body":null},
+                {"name":"wow.lifecycle.OwnerTransferred","revision":1,"body":{"ownerId":"u-1"}}
+            ]}"""
+        validateInline(written, streamSchema, rollingStreamJson).assert().isEmpty()
+        // Reject: newer revision with non-null body, known domain event at known revision with null body,
+        // and known system event with null body.
+        listOf(
+            rollingStreamJson.replace(
+                """{"name":"shop.cart.ItemAdded","revision":2,"body":null}""",
+                """{"name":"shop.cart.ItemAdded","revision":2,"body":{}}""",
+            ),
+            rollingStreamJson.replace(
+                """{"name":"shop.cart.ItemAdded","revision":1,"body":{}}""",
+                """{"name":"shop.cart.ItemAdded","revision":1,"body":null}""",
+            ),
+            rollingStreamJson.replace(
+                """{"name":"wow.lifecycle.OwnerTransferred","revision":1,"body":{"ownerId":"u-1"}}""",
+                """{"name":"wow.lifecycle.OwnerTransferred","revision":1,"body":null}""",
+            ),
+        ).forEach { invalid ->
+            validateInline(written, streamSchema, invalid).assert().describedAs(invalid).isNotEmpty()
+        }
+
+        val traceJson = """{"ref":{"type":{"context":"shop","name":"cart"},"tenantId":"t","id":"c-1"},
+            "commits":[{"aggregateId":"c-1","tenantId":"t","version":1,"commitTime":1,"commandId":"cmd",
+                "requestId":"req","commandType":"shop.cart.PutItem","ownerId":null,"spaceId":null,"operator":null,
+                "access":{"owner":null,"space":null},"deleted":false,"state":{},
+                "events":[
+                    {"name":"shop.cart.ItemAdded","revision":1,"body":{}},
+                    {"name":"shop.cart.AddedOnNewerNode","revision":1,"body":null},
+                    {"name":"shop.cart.ItemAdded","revision":2,"body":null},
+                    {"name":"wow.schedule.ScheduleCancelled","revision":1,"body":{"key":"k"}}
+                ]}],
+            "next":null}"""
+        validateInline(written, traceSchema, traceJson).assert().isEmpty()
+        listOf(
+            traceJson.replace(
+                """{"name":"shop.cart.ItemAdded","revision":2,"body":null}""",
+                """{"name":"shop.cart.ItemAdded","revision":2,"body":{}}""",
+            ),
+            traceJson.replace(
+                """{"name":"shop.cart.ItemAdded","revision":1,"body":{}}""",
+                """{"name":"shop.cart.ItemAdded","revision":1,"body":null}""",
+            ),
+            traceJson.replace(
+                """{"name":"wow.schedule.ScheduleCancelled","revision":1,"body":{"key":"k"}}""",
+                """{"name":"wow.schedule.ScheduleCancelled","revision":1,"body":null}""",
+            ),
+        ).forEach { invalid ->
+            validateInline(written, traceSchema, invalid).assert().describedAs(invalid).isNotEmpty()
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun eventUnionSchemas(): Triple<Map<String, Any?>, Map<String, Any?>, Map<String, Any?>> {
         val withEvents = MANIFEST.copyWith(
             contexts = MANIFEST.contexts.map { context ->
                 context.copyWith(
@@ -324,50 +408,23 @@ class QuerySchemasTest {
         )
         val written = ManifestOpenApi.write(withEvents)
         OpenApiChecks.check(written)
-
-        @Suppress("UNCHECKED_CAST")
         val paths = written["paths"] as Map<String, Map<String, Map<String, Any?>>>
-
-        @Suppress("UNCHECKED_CAST")
         val streamSchema = kinds(paths.getValue("/shop/cart/events/query").getValue("post"))[3] as Map<String, Any?>
-
-        @Suppress("UNCHECKED_CAST")
         val traceSchema = schema(responses(paths.getValue("/shop/cart/{id}/state/trace").getValue("get"))["200"])
             as Map<String, Any?>
+        return Triple(written, streamSchema, traceSchema)
+    }
 
-        fun validateInline(inline: Map<String, Any?>, instance: String): List<String> {
-            val wrapped = written + (
-                "components" to (
-                    (written["components"] as Map<String, Any?>) + (
-                        "schemas" to (
-                            ((written["components"] as Map<String, Any?>)["schemas"] as Map<String, Any?>) +
-                                ("__probe__" to inline)
-                            )
-                        )
-                    )
-                )
-            return OpenApiChecks.validate(wrapped, "__probe__", instance)
-        }
-
-        val streamJson = """{"aggregateId":"c-1","tenantId":"t","version":1,"commitTime":1,"commandId":"cmd",
-            "requestId":"req","commandType":"shop.cart.PutItem","ownerId":null,"spaceId":null,"operator":null,
-            "access":null,"events":[
-                {"name":"shop.cart.ItemAdded","revision":1,"body":{}},
-                {"name":"shop.cart.ItemPut","revision":1,"body":{}},
-                {"name":"shop.cart.CartOpened","revision":1,"body":{}},
-                {"name":"wow.lifecycle.AggregateDeleted","revision":1,"body":{}}
-            ]}"""
-        validateInline(streamSchema, streamJson).assert().isEmpty()
-        validateInline(streamSchema, streamJson.replace("shop.cart.CartOpened", "shop.cart.Unknown"))
-            .assert().isNotEmpty()
-
-        val traceJson = """{"ref":{"type":{"context":"shop","name":"cart"},"tenantId":"t","id":"c-1"},
-            "commits":[{"aggregateId":"c-1","tenantId":"t","version":1,"commitTime":1,"commandId":"cmd",
-                "requestId":"req","commandType":"shop.cart.PutItem","ownerId":null,"spaceId":null,"operator":null,
-                "access":{"owner":null,"space":null},"deleted":false,"state":{},
-                "events":[{"name":"shop.cart.ItemAdded","revision":1,"body":{}}]}],
-            "next":null}"""
-        validateInline(traceSchema, traceJson).assert().isEmpty()
+    @Suppress("UNCHECKED_CAST")
+    private fun validateInline(
+        document: Map<String, Any?>,
+        inline: Map<String, Any?>,
+        instance: String,
+    ): List<String> {
+        val components = document["components"] as Map<String, Any?>
+        val schemas = components["schemas"] as Map<String, Any?>
+        val wrapped = document + ("components" to (components + ("schemas" to (schemas + ("__probe__" to inline)))))
+        return OpenApiChecks.validate(wrapped, "__probe__", instance)
     }
 
     private companion object {
