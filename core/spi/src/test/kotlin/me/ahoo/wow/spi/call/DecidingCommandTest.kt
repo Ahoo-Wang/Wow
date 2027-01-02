@@ -58,6 +58,13 @@ class DecidingCommandTest {
 
     class Tags(@JsonValue val items: List<String>)
 
+    /** Equal by `sku` alone, while JSON also carries `remark` outside the primary constructor. */
+    data class AnnotatedReserve(val sku: String) {
+        var remark: String = ""
+    }
+
+    data class BatchReserve(val skus: MutableList<String>)
+
     @JsonSerialize(using = FailingSerializer::class)
     class FailingBody(val secret: String, val fail: Boolean = true)
 
@@ -146,7 +153,12 @@ class DecidingCommandTest {
             reserve() to CommandRequest.of(Reserve("sku-1", 1), "i-2", stock),
             reserve() to CommandRequest.of(Reserve("sku-1", 1), "i-1", AggregateType("stock", "lot")),
             reserve() to CommandRequest.of(Reserve("sku-1", 1), "i-1", stock, targetScope = TargetScope.of("other")),
-            reserve() to CommandRequest.of(Reserve("sku-1", 1), "i-1", stock, targetScope = TargetScope.of(scope = Scope("bob", null))),
+            reserve() to CommandRequest.of(
+                Reserve("sku-1", 1),
+                "i-1",
+                stock,
+                targetScope = TargetScope.of(scope = Scope("bob", null)),
+            ),
             note to CommandRequest.of(Note("2"), "i-1", stock),
             // A target named by its type alone (a creation), by its id alone, or by neither (both from the class).
             reserve() to CommandRequest.of(Reserve("sku-1", 1), type = stock),
@@ -302,9 +314,11 @@ class DecidingCommandTest {
     @Test
     fun `two calls of a body CommandBodyJson cannot write fail without leaking values or exception text`() {
         val secret = "s3cret"
+        val sameFailing = FailingBody("same-$secret", fail = true)
         listOf(
             FailingBody("a-$secret", fail = true) to FailingBody("b-$secret", fail = true),
             FailingBody("a-$secret", fail = false) to FailingBody("b-$secret", fail = true),
+            sameFailing to sameFailing,
         ).forEach { (first, second) ->
             val deciding = deciding()
             deciding.nextRequestId(CommandRequest.of(first, "i-1", stock))
@@ -318,11 +332,60 @@ class DecidingCommandTest {
         }
 
         val oomDeciding = deciding()
-        oomDeciding.nextRequestId(CommandRequest.of(OomBody("a"), "i-1", stock))
-        oomDeciding.nextAttempt()
         assertThrownBy<OutOfMemoryError> {
-            oomDeciding.nextRequestId(CommandRequest.of(OomBody("b"), "i-1", stock))
+            oomDeciding.nextRequestId(CommandRequest.of(OomBody("a"), "i-1", stock))
         }.hasMessage("exhausted")
+    }
+
+    @Test
+    fun `equal command objects whose serialized JSON differs fail with Misuse State without leaking values`() {
+        val deciding = deciding()
+        val first = AnnotatedReserve("sku-1").apply { remark = "first-secret" }
+        val second = AnnotatedReserve("sku-1").apply { remark = "second-secret" }
+        first.assert().isEqualTo(second)
+
+        deciding.nextRequestId(CommandRequest.of(first, "i-1", stock))
+        deciding.nextAttempt()
+
+        val failure = runCatching { deciding.nextRequestId(CommandRequest.of(second, "i-1", stock)) }.exceptionOrNull()
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure!!.message.assert()
+            .contains("differing at: remark")
+            .doesNotContain("sku-1", "first-secret", "second-secret")
+    }
+
+    @Test
+    fun `mutating a sent command body's list after sending compares retries against the JSON originally sent`() {
+        // Mutating the first body's list after sending causes no false mismatch when a retry sends the original JSON.
+        run {
+            val deciding = deciding()
+            val skus = mutableListOf("sku-1", "sku-2")
+            val firstId = runBlocking {
+                withContext(deciding.onThread()) {
+                    runBlocking { requestIdOf(CommandRequest.of(BatchReserve(skus), "i-1", stock))!! }
+                }
+            }
+            skus += "sku-after-send"
+            deciding.nextAttempt()
+            val retryId = deciding.nextRequestId(
+                CommandRequest.of(BatchReserve(mutableListOf("sku-1", "sku-2")), "i-1", stock),
+            )
+            retryId.assert().isEqualTo(firstId)
+        }
+        // Mutating the same command instance and resending it fails against what was actually sent first.
+        run {
+            val deciding = deciding()
+            val body = BatchReserve(mutableListOf("sku-1"))
+            val request = CommandRequest.of(body, "i-1", stock)
+            deciding.nextRequestId(request)
+            body.skus += "sku-secret"
+            deciding.nextAttempt()
+            val failure = runCatching { deciding.nextRequestId(request) }.exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert()
+                .contains("differing at: skus")
+                .doesNotContain("sku-1", "sku-secret")
+        }
     }
 
     /** A body its target reads (a computed value is left out of that) and Wow's JSON cannot write. */
