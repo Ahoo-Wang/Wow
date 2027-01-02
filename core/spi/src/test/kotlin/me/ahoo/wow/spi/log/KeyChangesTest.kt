@@ -90,6 +90,28 @@ class KeyChangesTest {
     }
 
     @Test
+    fun `mutating the caller's lists after KeyChanges is built does not alter its reserved or released keys`() {
+        val reserved = mutableListOf(email, login)
+        val released = mutableListOf(login)
+        val changes = KeyChanges.of(reserved, released, hold = "h-1")
+
+        reserved.clear()
+        released += email
+        released.clear()
+
+        changes.reserved.assert().containsExactly(email, login)
+        changes.released.assert().containsExactly(login)
+        KeyChanges.ofText(changes.text).let { read ->
+            read.reserved.assert().containsExactly(email, login)
+            read.released.assert().containsExactly(login)
+            assertThrows<UnsupportedOperationException> { (read.reserved as MutableList<ReservationKey>).clear() }
+            assertThrows<UnsupportedOperationException> { (read.released as MutableList<ReservationKey>).clear() }
+        }
+        assertThrows<UnsupportedOperationException> { (changes.reserved as MutableList<ReservationKey>).clear() }
+        assertThrows<UnsupportedOperationException> { (changes.released as MutableList<ReservationKey>).clear() }
+    }
+
+    @Test
     fun `a text no log wrote is held as it is, and refused only once its keys are read, never read as one without`() {
         val refused = listOf(
             "",

@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.spi.call
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonValue
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
@@ -54,9 +56,34 @@ class DecidingCommandTest {
 
     data class Order(val lines: List<Line>, val meta: Map<String, Any> = emptyMap())
 
+    data class Shaped(val obj: Any, val arr: Any)
+
+    class ScopedCredentials(
+        val grant: String,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val grants: MutableMap<String, String>,
+    )
+
+    class AnyProps(
+        val sku: String,
+        private val extra: Map<String, String>,
+    ) {
+        @JsonAnyGetter
+        fun extra(): Map<String, String> = extra
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    data class WrappedReserve(val sku: String)
+
     class Token(@JsonValue val value: String)
 
     class Tags(@JsonValue val items: List<String>)
+
+    /** Equal by `sku` alone, while JSON also carries `remark` outside the primary constructor. */
+    data class AnnotatedReserve(val sku: String) {
+        var remark: String = ""
+    }
+
+    data class BatchReserve(val skus: MutableList<String>)
 
     @JsonSerialize(using = FailingSerializer::class)
     class FailingBody(val secret: String, val fail: Boolean = true)
@@ -146,7 +173,12 @@ class DecidingCommandTest {
             reserve() to CommandRequest.of(Reserve("sku-1", 1), "i-2", stock),
             reserve() to CommandRequest.of(Reserve("sku-1", 1), "i-1", AggregateType("stock", "lot")),
             reserve() to CommandRequest.of(Reserve("sku-1", 1), "i-1", stock, targetScope = TargetScope.of("other")),
-            reserve() to CommandRequest.of(Reserve("sku-1", 1), "i-1", stock, targetScope = TargetScope.of(scope = Scope("bob", null))),
+            reserve() to CommandRequest.of(
+                Reserve("sku-1", 1),
+                "i-1",
+                stock,
+                targetScope = TargetScope.of(scope = Scope("bob", null)),
+            ),
             note to CommandRequest.of(Note("2"), "i-1", stock),
             // A target named by its type alone (a creation), by its id alone, or by neither (both from the class).
             reserve() to CommandRequest.of(Reserve("sku-1", 1), type = stock),
@@ -196,9 +228,9 @@ class DecidingCommandTest {
     }
 
     @Test
-    fun `differing bodies report nested, array and sanitized map key paths without values`() {
+    fun `differing bodies report only top-level declared properties and never nested or dynamic keys or values`() {
         val secret = "s3cret"
-        // Nested array element path: lines[2].sku
+        // Nested array element differences report only the top-level property name
         run {
             val deciding = deciding()
             val lines = listOf(Line("a", 1), Line("b", 2), Line("c-$secret", 3))
@@ -208,41 +240,56 @@ class DecidingCommandTest {
             val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Order(changed), "i-1", stock)) }
                 .exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert().contains("differing at: lines[2].sku").doesNotContain(secret)
+            failure!!.message.assert().contains("differing at: lines)").doesNotContain("sku", secret)
         }
-        // Array size mismatch, missing/added map keys, and control-character sanitization in key names
+        // Map keys colliding case-insensitively with nested property names (Line.qty) stay unexposed
         run {
             val deciding = deciding()
-            deciding.nextRequestId(
-                CommandRequest.of(Order(listOf(Line("a", 1)), mapOf("gone" to secret)), "i-1", stock),
-            )
+            val firstMeta = mapOf("Qty" to "1-$secret", "gone-$secret" to secret)
+            deciding.nextRequestId(CommandRequest.of(Order(listOf(Line("a", 1)), firstMeta), "i-1", stock))
             deciding.nextAttempt()
-            val next = Order(listOf(Line("a", 1), Line("b", 2)), mapOf("bad\nkey" to secret))
+            val nextMeta = mapOf("Qty" to "2-$secret", "bad\n$secret" to secret)
+            val next = Order(listOf(Line("a", 1), Line("b", 2)), nextMeta)
             val failure = runCatching { deciding.nextRequestId(CommandRequest.of(next, "i-1", stock)) }
                 .exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
             failure!!.message.assert()
-                .contains("differing at: lines, meta.gone, meta.badkey")
-                .doesNotContain(secret, "\n")
+                .contains("differing at: lines, meta)")
+                .doesNotContain("Qty", "qty", "{key}", secret, "gone", "bad", "\n")
         }
-        // Shape changes (object -> scalar, array -> scalar) name the differing field without values
+        // Shape changes (object -> scalar, array -> scalar) name the differing top-level property without values
         run {
             val deciding = deciding()
-            val first = Order(emptyList(), mapOf("obj" to mapOf("k" to secret), "arr" to listOf(secret)))
-            val second = Order(emptyList(), mapOf("obj" to "flat-$secret", "arr" to "flat-$secret"))
+            val first = Shaped(mapOf("k" to secret), listOf(secret))
+            val second = Shaped("flat-$secret", "flat-$secret")
             deciding.nextRequestId(CommandRequest.of(first, "i-1", stock))
             deciding.nextAttempt()
             val failure = runCatching { deciding.nextRequestId(CommandRequest.of(second, "i-1", stock)) }
                 .exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert().contains("differing at: meta.obj, meta.arr").doesNotContain(secret)
+            failure!!.message.assert().contains("differing at: obj, arr)").doesNotContain(secret)
+        }
+        // Mutated write-only map whose dynamic key ("Grant") matches a declared property in another case stays redacted
+        run {
+            val deciding = deciding()
+            val grants = mutableMapOf("alice@example.com" to "read-$secret")
+            val request = CommandRequest.of(ScopedCredentials("read-$secret", grants), "i-1", stock)
+            deciding.nextRequestId(request)
+            grants["alice@example.com"] = "write-$secret"
+            grants["bob@example.com"] = "admin-$secret"
+            grants["Grant"] = "owner-$secret"
+            deciding.nextAttempt()
+            val failure = runCatching { deciding.nextRequestId(request) }.exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert()
+                .contains("differing at: grants)")
+                .doesNotContain("Grant", "{key}", "alice@example.com", "bob@example.com", secret)
         }
     }
 
     @Test
-    fun `differing bodies report root-level JsonValue and cap paths beyond ten without values`() {
+    fun `differing bodies report body placeholder when root properties are dynamic, wrapped or non-object`() {
         val secret = "s3cret"
-        // Scalar and array @JsonValue roots report (body) without values
         run {
             val deciding = deciding()
             deciding.nextRequestId(CommandRequest.of(Token("t1-$secret"), "i-1", stock))
@@ -250,7 +297,7 @@ class DecidingCommandTest {
             val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Token("t2-$secret"), "i-1", stock)) }
                 .exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert().contains("differing at: (body)").doesNotContain(secret)
+            failure!!.message.assert().contains("differing at: (body))").doesNotContain(secret)
         }
         run {
             val deciding = deciding()
@@ -260,21 +307,30 @@ class DecidingCommandTest {
                 deciding.nextRequestId(CommandRequest.of(Tags(listOf("a-$secret", "b-$secret")), "i-1", stock))
             }.exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert().contains("differing at: (body)").doesNotContain(secret)
+            failure!!.message.assert().contains("differing at: (body))").doesNotContain(secret)
         }
-        // More than 10 differing paths are capped with a count of omitted paths
+        // @JsonAnyGetter entries colliding case-insensitively with declared root properties report (body)
         run {
             val deciding = deciding()
-            val first = Order(emptyList(), (1..12).associate { "k$it" to "v1-$secret" })
-            val second = Order(emptyList(), (1..12).associate { "k$it" to "v2-$secret" })
+            val first = AnyProps("sku-1", mapOf("Sku" to "v1-$secret"))
+            val second = AnyProps("sku-1", mapOf("Sku" to "v2-$secret"))
             deciding.nextRequestId(CommandRequest.of(first, "i-1", stock))
             deciding.nextAttempt()
             val failure = runCatching { deciding.nextRequestId(CommandRequest.of(second, "i-1", stock)) }
                 .exceptionOrNull()
             failure.assert().isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert()
-                .contains("differing at: meta.k1", "meta.k10", "and 2 more")
-                .doesNotContain("meta.k11", secret)
+            failure!!.message.assert().contains("differing at: (body))").doesNotContain("Sku", "sku", secret)
+        }
+        // A wrapper-object root key that is not a declared property reports (body)
+        run {
+            val deciding = deciding()
+            deciding.nextRequestId(CommandRequest.of(WrappedReserve("a-$secret"), "i-1", stock))
+            deciding.nextAttempt()
+            val failure = runCatching {
+                deciding.nextRequestId(CommandRequest.of(WrappedReserve("b-$secret"), "i-1", stock))
+            }.exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert().contains("differing at: (body))").doesNotContain("sku", secret)
         }
     }
 
@@ -302,9 +358,11 @@ class DecidingCommandTest {
     @Test
     fun `two calls of a body CommandBodyJson cannot write fail without leaking values or exception text`() {
         val secret = "s3cret"
+        val sameFailing = FailingBody("same-$secret", fail = true)
         listOf(
             FailingBody("a-$secret", fail = true) to FailingBody("b-$secret", fail = true),
             FailingBody("a-$secret", fail = false) to FailingBody("b-$secret", fail = true),
+            sameFailing to sameFailing,
         ).forEach { (first, second) ->
             val deciding = deciding()
             deciding.nextRequestId(CommandRequest.of(first, "i-1", stock))
@@ -318,11 +376,60 @@ class DecidingCommandTest {
         }
 
         val oomDeciding = deciding()
-        oomDeciding.nextRequestId(CommandRequest.of(OomBody("a"), "i-1", stock))
-        oomDeciding.nextAttempt()
         assertThrownBy<OutOfMemoryError> {
-            oomDeciding.nextRequestId(CommandRequest.of(OomBody("b"), "i-1", stock))
+            oomDeciding.nextRequestId(CommandRequest.of(OomBody("a"), "i-1", stock))
         }.hasMessage("exhausted")
+    }
+
+    @Test
+    fun `equal command objects whose serialized JSON differs fail with Misuse State without leaking values`() {
+        val deciding = deciding()
+        val first = AnnotatedReserve("sku-1").apply { remark = "first-secret" }
+        val second = AnnotatedReserve("sku-1").apply { remark = "second-secret" }
+        first.assert().isEqualTo(second)
+
+        deciding.nextRequestId(CommandRequest.of(first, "i-1", stock))
+        deciding.nextAttempt()
+
+        val failure = runCatching { deciding.nextRequestId(CommandRequest.of(second, "i-1", stock)) }.exceptionOrNull()
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure!!.message.assert()
+            .contains("differing at: remark")
+            .doesNotContain("sku-1", "first-secret", "second-secret")
+    }
+
+    @Test
+    fun `mutating a sent command body's list after sending compares retries against the JSON originally sent`() {
+        // Mutating the first body's list after sending causes no false mismatch when a retry sends the original JSON.
+        run {
+            val deciding = deciding()
+            val skus = mutableListOf("sku-1", "sku-2")
+            val firstId = runBlocking {
+                withContext(deciding.onThread()) {
+                    runBlocking { requestIdOf(CommandRequest.of(BatchReserve(skus), "i-1", stock))!! }
+                }
+            }
+            skus += "sku-after-send"
+            deciding.nextAttempt()
+            val retryId = deciding.nextRequestId(
+                CommandRequest.of(BatchReserve(mutableListOf("sku-1", "sku-2")), "i-1", stock),
+            )
+            retryId.assert().isEqualTo(firstId)
+        }
+        // Mutating the same command instance and resending it fails against what was actually sent first.
+        run {
+            val deciding = deciding()
+            val body = BatchReserve(mutableListOf("sku-1"))
+            val request = CommandRequest.of(body, "i-1", stock)
+            deciding.nextRequestId(request)
+            body.skus += "sku-secret"
+            deciding.nextAttempt()
+            val failure = runCatching { deciding.nextRequestId(request) }.exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert()
+                .contains("differing at: skus")
+                .doesNotContain("sku-1", "sku-secret")
+        }
     }
 
     /** A body its target reads (a computed value is left out of that) and Wow's JSON cannot write. */

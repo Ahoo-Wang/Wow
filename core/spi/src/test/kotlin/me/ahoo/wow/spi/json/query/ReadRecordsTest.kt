@@ -192,4 +192,95 @@ class ReadRecordsTest {
         body["commandType"].asString().assert().isEqualTo("notice.letter.SendLetter")
         body["command"].isNull.assert().isTrue()
     }
+
+    @Test
+    fun `snapshot records should refuse coerced scalar and container kinds without quoting values`() {
+        val canary = "secret-canary"
+        val baseSnapshot = Snapshot.of(
+            ref,
+            2,
+            Scope("alice", "s-1"),
+            emptyMap(),
+            false,
+            Operator.of("alice", "acme"),
+            10,
+            20,
+            state,
+            Operator.of("creator", "acme"),
+            mapOf("remind" to ScheduleRule.At.of(5)),
+        ).toRecord()
+        // Unknown fields are ignored, and an explicit null actedElsewhere reads as false.
+        baseSnapshot.deepCopy().apply {
+            put("unknownField", 1)
+            (get(SnapshotFields.OPERATOR) as ObjectNode).put("futureField", true)
+                .putNull(OperatorFields.ACTED_ELSEWHERE)
+        }.toSnapshot(type, JsonNode::class.java).operator!!.actedElsewhere.assert().isFalse()
+
+        fun badSnapshot(field: String, mutate: ObjectNode.() -> Unit) {
+            val copy = baseSnapshot.deepCopy().apply(mutate)
+            val failure = assertThrows<IllegalArgumentException> { copy.toSnapshot(type, JsonNode::class.java) }
+            failure.message.assert().describedAs(field).contains(field).doesNotContain(canary)
+        }
+        listOf("1.9", "1.0", "\"2-$canary\"", "true", "999999999999").map(WowJson.mapper::readTree).forEach { badInt ->
+            badSnapshot(SnapshotFields.VERSION) { set(SnapshotFields.VERSION, badInt) }
+        }
+        listOf("2.9", "2.0", "\"5-$canary\"", "false", "999999999999999999999").map(WowJson.mapper::readTree)
+            .forEach { badLong ->
+                badSnapshot(SnapshotFields.FIRST_EVENT_TIME) { set(SnapshotFields.FIRST_EVENT_TIME, badLong) }
+                badSnapshot(SnapshotFields.LAST_EVENT_TIME) { set(SnapshotFields.LAST_EVENT_TIME, badLong) }
+            }
+        badSnapshot(SnapshotFields.DELETED) { put(SnapshotFields.DELETED, "false-$canary") }
+        badSnapshot(SnapshotFields.DELETED) { put(SnapshotFields.DELETED, 0) }
+        badSnapshot(SnapshotFields.TENANT_ID) { put(SnapshotFields.TENANT_ID, 7) }
+        badSnapshot(SnapshotFields.AGGREGATE_ID) { put(SnapshotFields.AGGREGATE_ID, false) }
+        badSnapshot(SnapshotFields.OWNER_ID) { put(SnapshotFields.OWNER_ID, true) }
+        badSnapshot(SnapshotFields.SPACE_ID) { put(SnapshotFields.SPACE_ID, 9) }
+        badSnapshot(SnapshotFields.OPERATOR) { put(SnapshotFields.OPERATOR, "alice-$canary") }
+        badSnapshot(SnapshotFields.FIRST_OPERATOR) { putArray(SnapshotFields.FIRST_OPERATOR) }
+        badSnapshot(OperatorFields.ACTED_ELSEWHERE) {
+            (get(SnapshotFields.OPERATOR) as ObjectNode).put(OperatorFields.ACTED_ELSEWHERE, "yes-$canary")
+        }
+        badSnapshot(SnapshotFields.SCHEDULES) { put(SnapshotFields.SCHEDULES, false) }
+        badSnapshot(SnapshotFields.SCHEDULES) { putArray(SnapshotFields.SCHEDULES) }
+        badSnapshot(SnapshotFields.SCHEDULES) { putObject(SnapshotFields.SCHEDULES).putNull("remind-$canary") }
+        badSnapshot(SnapshotFields.SCHEDULES) { putObject(SnapshotFields.SCHEDULES).put("remind-$canary", 7) }
+    }
+
+    @Test
+    fun `event stream records should refuse coerced scalar and container kinds without quoting values`() {
+        val canary = "secret-canary"
+        val baseStream = WowJson.mapper.readTree(
+            """{"tenantId":"acme","aggregateId":"c-1","version":2,"commitTime":5,"commandId":"c","requestId":"r",""" +
+                """"commandType":"shop.cart.Add","events":[{"name":"shop.cart.Noted","revision":1,"body":{"n":1}}]}""",
+        ) as ObjectNode
+        baseStream.deepCopy().apply {
+            put("futureField", "x")
+            (get(EventStreamFields.EVENTS)[0] as ObjectNode).put("futureEventField", 1)
+        }.toEventStream(type) { _, _ -> null }.version.assert().isEqualTo(2)
+
+        fun badStream(field: String, mutate: ObjectNode.() -> Unit) {
+            val copy = baseStream.deepCopy().apply(mutate)
+            val failure = assertThrows<IllegalArgumentException> { copy.toEventStream(type) { _, _ -> null } }
+            failure.message.assert().describedAs(field).contains(field).doesNotContain(canary)
+        }
+        badStream(EventStreamFields.VERSION) { set(EventStreamFields.VERSION, WowJson.mapper.readTree("1.9")) }
+        badStream(EventStreamFields.VERSION) { put(EventStreamFields.VERSION, "2-$canary") }
+        badStream(EventStreamFields.COMMIT_TIME) { set(EventStreamFields.COMMIT_TIME, WowJson.mapper.readTree("2.9")) }
+        badStream(EventStreamFields.COMMIT_TIME) { put(EventStreamFields.COMMIT_TIME, "5-$canary") }
+        badStream(EventStreamFields.COMMAND_ID) { put(EventStreamFields.COMMAND_ID, 42) }
+        badStream(EventStreamFields.REQUEST_ID) { put(EventStreamFields.REQUEST_ID, true) }
+        badStream(EventStreamFields.COMMAND_TYPE) { putObject(EventStreamFields.COMMAND_TYPE) }
+        badStream(EventStreamFields.EVENTS) { put(EventStreamFields.EVENTS, false) }
+        badStream(EventStreamFields.EVENTS) { putObject(EventStreamFields.EVENTS) }
+        badStream(EventStreamFields.EVENTS) { put(EventStreamFields.EVENTS, "[]-$canary") }
+        badStream("${EventStreamFields.EVENTS}[0]") { putArray(EventStreamFields.EVENTS).add("bad-$canary") }
+        badStream("${EventStreamFields.EVENTS}[0]") { putArray(EventStreamFields.EVENTS).addNull() }
+        badStream(EventFields.NAME) { (get(EventStreamFields.EVENTS)[0] as ObjectNode).put(EventFields.NAME, 123) }
+        badStream(EventFields.REVISION) {
+            (get(EventStreamFields.EVENTS)[0] as ObjectNode).set(EventFields.REVISION, WowJson.mapper.readTree("1.9"))
+        }
+        badStream(EventFields.REVISION) {
+            (get(EventStreamFields.EVENTS)[0] as ObjectNode).put(EventFields.REVISION, "2-$canary")
+        }
+    }
 }

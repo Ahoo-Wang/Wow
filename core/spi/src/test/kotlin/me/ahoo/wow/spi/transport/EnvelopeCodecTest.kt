@@ -403,6 +403,57 @@ class EnvelopeCodecTest {
     }
 
     @Test
+    fun `stateEventOf should refuse an outer envelope id or type that mismatches its payload without quoting it`() {
+        val written = EnvelopeCodec.stateEvent(record())
+        val canary = "secret-canary\ninjected"
+        listOf(
+            "shop.order/t1/o-1@3" to written.type,
+            "shop.order/t1/o-2@2" to written.type,
+            "shop.order/t2/o-1@2" to written.type,
+            canary to written.type,
+            written.id to "shop.cart",
+            written.id to canary,
+        ).forEach { (id, type) ->
+            val failure = assertThrows<IllegalArgumentException> {
+                EnvelopeCodec.stateEventOf(Envelope(written.kind, id, type, written.payload, written.transport))
+            }
+            failure.message.assert().doesNotContain("secret-canary", "injected", "\n")
+        }
+        val mismatchedBytes = EnvelopeCodec.encode(
+            Envelope(written.kind, "shop.order/t1/o-1@99", written.type, written.payload, written.transport),
+        )
+        assertThrows<IllegalArgumentException> { EnvelopeCodec.stateEventOf(mismatchedBytes) }
+
+        listOf("\"PAID\"", "[1]", "7", "true").forEach { nonObjectBody ->
+            val nonObjectEvent = record().copyWith(
+                events = listOf(StateEventPayload.ofText("shop.order.Paid", 2, nonObjectBody)),
+            )
+            val decoded = EnvelopeCodec.stateEventOf(EnvelopeCodec.placed(nonObjectEvent, 1).value)
+            decoded.events.single().body.assert().isEqualTo(tree(nonObjectBody))
+        }
+        val payload = written.payload as ObjectNode
+        val nullEventBody = payload.deepCopy().apply {
+            (get("events")[0] as ObjectNode).putNull("body")
+        }
+        val nullBodyBytes = EnvelopeCodec.encode(
+            Envelope(written.kind, written.id, written.type, nullEventBody, written.transport),
+        )
+        assertThrows<Exception> { EnvelopeCodec.stateEventOf(nullBodyBytes) }
+            .message.assert().contains("body")
+
+        listOf("\"{}\"", "\"secret-canary\"", "[1]", "7", "true").forEach { nonObject ->
+            val badState = payload.deepCopy().apply {
+                (get("state") as ObjectNode).set("state", tree(nonObject))
+            }
+            val badStateBytes = EnvelopeCodec.encode(
+                Envelope(written.kind, written.id, written.type, badState, written.transport),
+            )
+            assertThrows<Exception> { EnvelopeCodec.stateEventOf(badStateBytes) }
+                .message.assert().contains("state").doesNotContain("secret-canary")
+        }
+    }
+
+    @Test
     fun `stateEventOf should ignore unknown fields added by a newer minor writer`() {
         val written = EnvelopeCodec.stateEvent(record())
         val payload = (written.payload as ObjectNode).deepCopy().apply {

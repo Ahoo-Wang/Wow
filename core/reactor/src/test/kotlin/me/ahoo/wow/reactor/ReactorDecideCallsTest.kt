@@ -44,13 +44,19 @@ import java.util.UUID
 class ReactorDecideCallsTest {
     data class Open(val by: String)
     data class Charge(val amount: Int)
+    data class AuditCharge(val amount: Int)
+    data class AuditSnapshot(val history: List<Int>, val amount: Int)
+    data class Touch(val tag: String)
     data class Opened(val by: String)
     data class Charged(val amount: Int)
+    data class Touched(val tag: String)
     data class Fee(val amount: Int)
     data class Refund(val amount: Int)
     data class Refunded(val amount: Int)
 
-    class Account(val id: String)
+    class Account(val id: String) {
+        val charges = mutableListOf<Int>()
+    }
 
     /** The request id a Wow client sends each call with, in each attempt: its derived one, else a new one. */
     private val sent = mutableListOf<String>()
@@ -58,6 +64,7 @@ class ReactorDecideCallsTest {
     private val model = aggregate<Account>("test", "account") {
         initial { Account(it.id) }
         decide<Open>(Creation.REQUIRED) { _, body -> Decision.events(Opened(body.by)) }
+        decide<Touch> { _, body -> Decision.events(Touched(body.tag)) }
         // As the compiler generates a decide function that returns a Mono: the Mono awaited with awaitResult.
         decideSuspending<Charge> { _, body ->
             awaitResult(
@@ -65,6 +72,15 @@ class ReactorDecideCallsTest {
                     // What InProcessCommandClient and HttpCommandClient send the call with.
                     sent += currentCoroutineContext().requestIdOf(CommandRequest.of(Fee(body.amount), "peer-1"))
                         ?: UUID.randomUUID().toString()
+                    Decision.events(Charged(body.amount))
+                },
+            ) as Decision
+        }
+        decideSuspending<AuditCharge> { state, body ->
+            awaitResult(
+                mono {
+                    val call = CommandRequest.of(AuditSnapshot(state.charges, body.amount), "peer-1")
+                    sent += currentCoroutineContext().requestIdOf(call) ?: UUID.randomUUID().toString()
                     Decision.events(Charged(body.amount))
                 },
             ) as Decision
@@ -81,7 +97,8 @@ class ReactorDecideCallsTest {
             Decision.events(*events.filterNotNull().toTypedArray())
         }
         evolve<Opened> { }
-        evolve<Charged> { }
+        evolve<Charged> { charges += it.amount }
+        evolve<Touched> { }
         evolve<Refunded> { }
     }
     private val ref = model.type.ref("t", "a-1")
@@ -113,20 +130,45 @@ class ReactorDecideCallsTest {
         }
 
     @Test
-    fun `a Flux decide function sends its call that stands as the request derived from the deciding request`() = runTest {
-        val log = InMemoryEventLog()
-        Kernel(log).execute(model, Command("open", "open", ref, Open("alice")))
-        sent.clear()
-        Kernel(log).execute(model, Command("c-1", "r-1", ref, Refund(1)))
-            .assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        sent.assert().containsExactly(DecidingCommand.requestIdOf(ref.type, ref.tenantId, "r-1", 0))
-    }
+    fun `a Flux decide function sends its call that stands as the request derived from the deciding request`() =
+        runTest {
+            val log = InMemoryEventLog()
+            Kernel(log).execute(model, Command("open", "open", ref, Open("alice")))
+            sent.clear()
+            Kernel(log).execute(model, Command("c-1", "r-1", ref, Refund(1)))
+                .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            sent.assert().containsExactly(DecidingCommand.requestIdOf(ref.type, ref.tenantId, "r-1", 0))
+        }
 
     @Test
     fun `a publisher awaited outside a decision carries no command`() = runTest {
         awaitResult(mono { currentCoroutineContext().requestIdOf(CommandRequest.of(Fee(1), "peer-1")) })
             .assert().isNull()
     }
+
+    @Test
+    fun `an in-place evolved state collection in a call body does not cause a false mismatch on conflict retry`() =
+        runTest {
+            val log = InMemoryEventLog()
+            Kernel(log).execute(model, Command("open", "open", ref, Open("alice")))
+            Kernel(log).execute(model, Command("seed", "seed", ref, Charge(10)))
+            val racing = object : EventLog by log {
+                var raced = false
+
+                override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+                    if (!raced) {
+                        raced = true
+                        Kernel(log).execute(model, Command("touch", "touch", ref, Touch("concurrent")))
+                    }
+                    return log.append(stream, transport)
+                }
+            }
+            sent.clear()
+            Kernel(racing).execute(model, Command("c-audit", "r-audit", ref, AuditCharge(5)))
+                .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            val derived = DecidingCommand.requestIdOf(ref.type, ref.tenantId, "r-audit", 0)
+            sent.assert().containsExactly(derived, derived)
+        }
 
     @Test
     fun `a call outside any publisher, with no Reactor context, carries no command`() = runTest {

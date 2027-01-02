@@ -17,6 +17,7 @@ import kotlinx.coroutines.asContextElement
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.spi.Fatals
@@ -56,8 +57,8 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
     /** The index the next call of this attempt takes. */
     private var sent = 0
 
-    /** The call that first took each index in this execution: the one its target committed. */
-    private val calls = ArrayList<CommandRequest<*>>()
+    /** What the call that first took each index in this execution sent: the one its target committed. */
+    private val calls = ArrayList<Sent>()
 
     /** Starts another attempt of the command: its calls take their indices from 0 again. */
     fun nextAttempt() {
@@ -67,50 +68,44 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
     /**
      * The request id of [call], the next command sent while deciding without a request id of its own: [requestIdOf]
      * the command and the call's index. A [Misuse.State] when an earlier attempt of this execution sent another call
-     * at that index.
+     * at that index. What [call] sends is taken here, as it is sent ([Sent]); it is written as JSON and compared
+     * outside the lock.
      */
     fun nextRequestId(call: CommandRequest<*>): String {
-        val index = synchronized(lock) {
-            val index = sent++
-            if (index == calls.size) {
-                calls += call
-            } else {
-                mismatch(index, calls[index], call)?.let { throw it }
-            }
-            index
+        val current = sentOf(call)
+        val (index, first) = synchronized(lock) {
+            val next = sent++
+            val taken = calls.getOrNull(next)
+            if (taken == null) calls += current
+            next to taken
         }
+        if (first != null) mismatch(index, first, current)?.let { throw it }
         return requestIdOf(ref.type, ref.tenantId, requestId, index)
     }
 
     /**
-     * The [Misuse.State] when [call] differs from [first] at [index], or null when they are the same call: same
-     * target, command class and body (equal or written as the same JSON by [CommandBodyJson]). Reports differing
-     * field paths only, never body values (#8114).
+     * The [Misuse.State] when [current] differs from [first] at [index], or null when they are the same call: same
+     * target, command class and body, which is the same when both were written as the same JSON ([CommandBodyJson]),
+     * whatever the command's `equals` says. Reports only which of the command class's own top-level properties differ
+     * ([differing]), never a body value (#8114) nor a name below them, which may be the caller's data, a map's key say.
      */
-    private fun mismatch(index: Int, first: CommandRequest<*>, call: CommandRequest<*>): Misuse.State? {
-        if (first.command.javaClass != call.command.javaClass || !sameTarget(first, call)) {
-            return changed(index, first, call, bodyDetail = "")
+    private fun mismatch(index: Int, first: Sent, current: Sent): Misuse.State? {
+        if (first.commandClass != current.commandClass || !sameTarget(first, current)) {
+            return changed(index, first, current, bodyDetail = "")
         }
-        if (first.command == call.command) return null
-        val firstTree = treeOrNull(first.command) ?: return changed(index, first, call, bodyDetail = UNWRITABLE_DETAIL)
-        val callTree = treeOrNull(call.command) ?: return changed(index, first, call, bodyDetail = UNWRITABLE_DETAIL)
-        if (firstTree == callTree) return null
-        val paths = ArrayList<String>().also { collectDiffPaths("", firstTree, callTree, it) }
-        val listed = paths.take(MAX_DIFF_PATHS).joinToString()
-        val tail = if (paths.size > MAX_DIFF_PATHS) ", and ${paths.size - MAX_DIFF_PATHS} more" else ""
-        return changed(index, first, call, bodyDetail = " (differing at: $listed$tail)")
+        if (first.tree == null || current.tree == null) {
+            return changed(index, first, current, bodyDetail = UNWRITABLE_DETAIL)
+        }
+        if (first.tree == current.tree) return null
+        val listed = differing(first.commandClass, first.tree, current.tree).joinToString()
+        return changed(index, first, current, bodyDetail = " (differing at: $listed)")
     }
 
-    private fun changed(
-        index: Int,
-        first: CommandRequest<*>,
-        call: CommandRequest<*>,
-        bodyDetail: String,
-    ): Misuse.State {
+    private fun changed(index: Int, first: Sent, current: Sent, bodyDetail: String): Misuse.State {
         // Classes of one simple name, which would read alike, are named in full.
-        val full = first.command.javaClass != call.command.javaClass &&
-            first.command.javaClass.simpleName == call.command.javaClass.simpleName
-        val sent = describe(call, full)
+        val full = first.commandClass != current.commandClass &&
+            first.commandClass.simpleName == current.commandClass.simpleName
+        val sent = describe(current, full)
         val earlier = describe(first, full)
         return Misuse.State(
             "$ref, decided again for request $requestId, sent $sent as its call #${index + 1}, where an earlier " +
@@ -130,10 +125,22 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
 
     override fun toString(): String = "DecidingCommand($ref, $requestId)"
 
+    /**
+     * What a call sent, taken when it was sent: its command's class, its target and its body's JSON ([tree], null when
+     * it cannot be written). It keeps no reference to the command, whose body may hold a collection that changes after
+     * the send, as one of the aggregate's state does when the attempt evolves it in place.
+     */
+    private class Sent(
+        val commandClass: Class<*>,
+        val type: AggregateType?,
+        val aggregateId: String?,
+        val targetScope: TargetScope?,
+        val tree: JsonNode?,
+    )
+
     @InternalWowApi
     companion object Key : CoroutineContext.Key<DecidingCommand> {
         private const val CALL = "call"
-        private const val MAX_DIFF_PATHS = 10
         private const val ROOT_PATH = "(body)"
         private const val UNWRITABLE_DETAIL = " (the two differ in a body Wow's JSON cannot write, which is not shown)"
 
@@ -162,8 +169,16 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             DerivedIds.encoded(CALL, type.context, type.name, tenantId, requestId, index.toString()),
         )
 
-        private fun sameTarget(first: CommandRequest<*>, call: CommandRequest<*>): Boolean =
-            first.type == call.type && first.aggregateId == call.aggregateId && first.targetScope == call.targetScope
+        private fun sentOf(call: CommandRequest<*>): Sent = Sent(
+            commandClass = call.command.javaClass,
+            type = call.type,
+            aggregateId = call.aggregateId,
+            targetScope = call.targetScope,
+            tree = treeOrNull(call.command),
+        )
+
+        private fun sameTarget(first: Sent, current: Sent): Boolean = first.type == current.type &&
+            first.aggregateId == current.aggregateId && first.targetScope == current.targetScope
 
         /** [body] as its target reads it ([CommandBodyJson]), or null when it cannot be written as JSON. */
         @Suppress("TooGenericExceptionCaught") // A custom serializer or getter may throw anything, an Error included.
@@ -174,36 +189,17 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             null
         }
 
-        /** Collects every field or index path where [first] and [second] differ, without recording any value (#8114). */
-        private fun collectDiffPaths(path: String, first: JsonNode, second: JsonNode, into: MutableList<String>) {
-            when {
-                first.isObject && second.isObject -> {
-                    val names = (first.propertyNames() + second.propertyNames()).distinct()
-                    names.forEach { name ->
-                        val safe = name.filterNot(Char::isISOControl)
-                        val at = if (path.isEmpty()) safe else "$path.$safe"
-                        if (!first.has(name) || !second.has(name)) {
-                            into += at
-                        } else {
-                            collectDiffPaths(at, first.get(name), second.get(name), into)
-                        }
-                    }
-                }
-                first.isArray && second.isArray -> {
-                    if (first.size() != second.size()) {
-                        into += path.ifEmpty { ROOT_PATH }
-                    }
-                    for (index in 0 until minOf(first.size(), second.size())) {
-                        collectDiffPaths("$path[$index]", first.get(index), second.get(index), into)
-                    }
-                }
-                first != second -> into += path.ifEmpty { ROOT_PATH }
-            }
+        /** Where two bodies of [type] differ: the properties its own writer names, [ROOT_PATH] for anything else. */
+        private fun differing(type: Class<*>, first: JsonNode, second: JsonNode): Set<String> {
+            val declared = CommandBodyJson.properties(type)
+            if (declared == null || !first.isObject || !second.isObject) return setOf(ROOT_PATH)
+            return (first.propertyNames() + second.propertyNames())
+                .filter { first.get(it) != second.get(it) }
+                .mapTo(LinkedHashSet()) { if (it in declared) it else ROOT_PATH }
         }
 
-        private fun describe(call: CommandRequest<*>, fullName: Boolean): String {
-            val type = call.command.javaClass
-            val name = if (fullName) type.name else type.simpleName
+        private fun describe(call: Sent, fullName: Boolean): String {
+            val name = if (fullName) call.commandClass.name else call.commandClass.simpleName
             val target = call.type?.let { aggregate -> call.aggregateId?.let { "$aggregate/$it" } ?: "$aggregate" }
                 ?: call.aggregateId
                 ?: "its aggregate"
