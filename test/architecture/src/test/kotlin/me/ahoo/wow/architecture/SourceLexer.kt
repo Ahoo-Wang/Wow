@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.architecture
 
+import tools.jackson.databind.json.JsonMapper
+
 /**
- * Shared line-preserving Kotlin source lexer, delimiter matcher, string-literal extractor, and minimal zero-dependency
- * JSON parser used by [LogOnlyCatchRules], [RawThrowableLogRules], [KeyAndStorageReachabilityRules] and
+ * Shared line-preserving Kotlin source lexer, delimiter matcher, string-literal extractor, and JSON helper used by
+ * [LogOnlyCatchRules], [RawThrowableLogRules], [KeyAndStorageReachabilityRules], [PositiveRules] and
  * [StorageFieldReachability].
  */
 internal object SourceLexer {
@@ -295,121 +297,10 @@ internal object SourceLexer {
         out.append(if (blank && ch != '\n') ' ' else ch)
     }
 
-    /** Zero-dependency JSON parser for `spring-configuration-metadata.json` and `configuration-maps.json`. */
+    private val JSON_MAPPER: JsonMapper = JsonMapper.builder().build()
+
+    /** Parses a JSON object for `spring-configuration-metadata.json` and `configuration-maps.json`. */
     @Suppress("UNCHECKED_CAST")
-    fun parseJsonObject(text: String): Map<String, Any?> = JsonParser(text).parseValue() as Map<String, Any?>
-
-    private class JsonParser(private val text: String) {
-        private var pos = 0
-
-        fun parseValue(): Any? {
-            skipWs()
-            return when (val ch = peek()) {
-                '{' -> parseObject()
-                '[' -> parseArray()
-                '"' -> parseString()
-                't' -> expect("true", true)
-                'f' -> expect("false", false)
-                'n' -> expect("null", null)
-                '-', in '0'..'9' -> parseNumber()
-                else -> error("Unexpected JSON character '$ch' at position $pos")
-            }
-        }
-
-        private fun parseObject(): Map<String, Any?> {
-            pos++
-            val map = LinkedHashMap<String, Any?>()
-            skipWs()
-            if (peek() == '}') {
-                pos++
-                return map
-            }
-            while (true) {
-                skipWs()
-                val key = parseString()
-                skipWs()
-                require(peek() == ':') { "Expected ':' at position $pos" }
-                pos++
-                map[key] = parseValue()
-                skipWs()
-                when (peek()) {
-                    ',' -> pos++
-                    '}' -> {
-                        pos++
-                        return map
-                    }
-                    else -> error("Expected ',' or '}' at position $pos")
-                }
-            }
-        }
-
-        private fun parseArray(): List<Any?> {
-            pos++
-            val list = ArrayList<Any?>()
-            skipWs()
-            if (peek() == ']') {
-                pos++
-                return list
-            }
-            while (true) {
-                list += parseValue()
-                skipWs()
-                when (peek()) {
-                    ',' -> pos++
-                    ']' -> {
-                        pos++
-                        return list
-                    }
-                    else -> error("Expected ',' or ']' at position $pos")
-                }
-            }
-        }
-
-        private fun parseString(): String {
-            pos++
-            val sb = StringBuilder()
-            while (pos < text.length) {
-                val ch = text[pos++]
-                when (ch) {
-                    '"' -> return sb.toString()
-                    '\\' -> sb.append(parseEscape())
-                    else -> sb.append(ch)
-                }
-            }
-            error("Unterminated JSON string")
-        }
-
-        private fun parseEscape(): Char = when (val esc = text[pos++]) {
-            '"', '\\', '/' -> esc
-            'b' -> '\b'
-            'f' -> '\u000C'
-            'n' -> '\n'
-            'r' -> '\r'
-            't' -> '\t'
-            'u' -> {
-                val hex = text.substring(pos, pos + 4)
-                pos += 4
-                hex.toInt(16).toChar()
-            }
-            else -> esc
-        }
-
-        private fun parseNumber(): String {
-            val start = pos
-            while (pos < text.length && text[pos] in "0123456789+-.eE") pos++
-            return text.substring(start, pos)
-        }
-
-        private fun expect(literal: String, value: Any?): Any? {
-            require(text.startsWith(literal, pos)) { "Expected $literal at position $pos" }
-            pos += literal.length
-            return value
-        }
-
-        private fun skipWs() {
-            while (pos < text.length && text[pos].isWhitespace()) pos++
-        }
-
-        private fun peek(): Char = text[pos]
-    }
+    fun parseJsonObject(text: String): Map<String, Any?> =
+        JSON_MAPPER.readValue(text, LinkedHashMap::class.java) as Map<String, Any?>
 }

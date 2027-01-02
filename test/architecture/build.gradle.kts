@@ -202,6 +202,8 @@ val signatureTest: SourceSet by sourceSets.creating {
 }
 
 dependencies {
+    testImplementation("tools.jackson.core:jackson-databind")
+    testImplementation("org.yaml:snakeyaml")
     "signatureTestImplementation"(libs.archunit.junit5)
     // Reads a class file's Kotlin metadata without loading the class.
     "signatureTestImplementation"(libs.asm)

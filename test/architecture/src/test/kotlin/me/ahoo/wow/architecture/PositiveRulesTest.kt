@@ -215,6 +215,45 @@ class PositiveRulesTest {
         )
     }
 
+    @Test
+    fun `the declared-key rule should catch inline flow YAML, multi-document YAML, and reordered metadata fields`(
+        @TempDir root: File,
+    ) {
+        File(root, "host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json").apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                {"properties": [
+                  {"type": "java.time.Duration", "name": "wow.query.max-wait"},
+                  {"name": "wow.http.request-facts", "description": "headers", "type": "java.util.List<java.lang.String>"}
+                ]}
+                """.trimIndent(),
+            )
+        }
+        File(root, "examples/shop/src/main/resources/application.yaml").apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                wow: { query: { max-wait: 1s }, http: { request-facts: [X-App] }, unknown-flow: { nested: 1 }, items: [{ dead: 1 }] }
+                ---
+                spring:
+                  config:
+                    activate:
+                      on-profile: prod
+                wow:
+                  second-doc: true
+                """.trimIndent(),
+            )
+        }
+        PositiveRules.undeclaredConfigKeys(root, listOf("examples")).assert().containsExactly(
+            "examples/shop/src/main/resources/application.yaml: wow.unknown-flow",
+            "examples/shop/src/main/resources/application.yaml: wow.unknown-flow.nested",
+            "examples/shop/src/main/resources/application.yaml: wow.items",
+            "examples/shop/src/main/resources/application.yaml: wow.items.dead",
+            "examples/shop/src/main/resources/application.yaml: wow.second-doc",
+        )
+    }
+
     private companion object {
         const val REPOSITORY_ROOT = "wow-test.repository.root"
     }
