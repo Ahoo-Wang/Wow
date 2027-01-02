@@ -85,7 +85,7 @@ This is the only such list. What is not on it, you decide.
 - Overturning a decision the owner made; dropping a feature
 - Splitting or merging published modules
 - Loosening a check (rarer, later, cached or test-changed) guarding against lost data, wrong answers, crossed access or changed frozen formats
-- A new third-party dependency in `bom/dependencies` or the published runtime/API classpath of a contract or core module (`api/*`, `extensions/cocache-api`, `core/*`, `query/query`, `test/test-dsl`), added or narrowed published npm `peerDependencies`, a third-party type in an unmarked/frozen public signature, or any dependency (transitive included) outside mature, actively maintained Maven Central/npm packages under permissive licenses (`Apache-2.0`, `MIT`, `BSD`, `ISC`, `EPL-2.0` binary)
+- A new third-party dependency in `bom/dependencies` or the published runtime/API classpath of a contract or core module (`api/*`, `extensions/cocache-api`, `core/*`, `query/query`, `test/test-dsl`), added or narrowed published npm `peerDependencies`, a newly exposed third-party type in an unmarked/frozen public signature, or any dependency (transitive included) outside mature, actively maintained Maven Central/npm packages under permissive licenses (`Apache-2.0`, `MIT`, `BSD`, `ISC`, `EPL-2.0` binary)
 - Adding a GitHub Action, secret, manually dispatched workflow or repo setting; any `.github/gcp-ci` change except Renovate's
 - Release candidate or stable release
 - Until 10.0.0 every stored format keeps number 1 and changes in place, and release-candidate stored data is not carried over. From 10.0.0 on, also ask for: published API, configuration keys, and how published events are written
