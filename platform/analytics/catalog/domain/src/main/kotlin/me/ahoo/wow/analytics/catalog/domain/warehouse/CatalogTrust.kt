@@ -21,6 +21,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.HexFormat
 
 /**
  * Which warehouse accounts the catalog trusts to describe the tables of which contexts
@@ -267,10 +268,10 @@ object CatalogTrust {
      * The digest of [columns] computed as SHA-256, in lower-case hex, of each column's `<name> <type>` in order, one
      * per line (as the Sink computes it).
      */
-    fun columnsHash(columns: List<SourceColumn>): String =
+    fun columnsHash(columns: List<SourceColumn>): String = HexFormat.of().formatHex(
         MessageDigest.getInstance("SHA-256")
-            .digest(columns.joinToString("\n") { "${it.name} ${it.type}" }.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+            .digest(columns.joinToString("\n") { "${it.name} ${it.type}" }.toByteArray(Charsets.UTF_8)),
+    )
 
     /** Whether [uuid] is one table's: a database that gives its tables none has the same zeros for each. */
     private fun isTableUuid(uuid: String): Boolean = uuid.any { it != '0' && it != '-' }

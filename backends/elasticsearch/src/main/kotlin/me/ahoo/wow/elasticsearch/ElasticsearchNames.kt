@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.store.StorageNames
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * The names of the indices a context's storage takes, as [StorageNames] makes them for every backend, behind a store's
@@ -84,7 +85,7 @@ internal class ElasticsearchNames(prefix: String = "") {
             if (AggregateIdLimits.utf8Length(id) <= MAX_DOCUMENT_ID_BYTES) return id
             // Digested as its UTF-16 units, which keep a lone surrogate an encoder to UTF-8 would replace.
             val units = ByteBuffer.allocate(id.length * Char.SIZE_BYTES).apply { asCharBuffer().put(id) }.array()
-            val digest = MessageDigest.getInstance("SHA-256").digest(units).joinToString("") { "%02x".format(it) }
+            val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(units))
             return prefixOf(id, MAX_DOCUMENT_ID_BYTES - 1 - DIGEST_LENGTH) + "/" + digest
         }
 

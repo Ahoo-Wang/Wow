@@ -17,6 +17,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.SystemView
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /** The configured system views' checks, a write's of a saved view, and the revision of every system view. */
 object SystemViews {
@@ -51,7 +52,7 @@ object SystemViews {
     fun revision(definitionId: String, title: String, config: Map<String, Any?>): String {
         val content = listOf(definitionId, title, WowJson.mapper.writeValueAsString(config)).joinToString("\u0000")
         val digest = MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }.take(REVISION_LENGTH)
+        return HexFormat.of().formatHex(digest).take(REVISION_LENGTH)
     }
 }
 

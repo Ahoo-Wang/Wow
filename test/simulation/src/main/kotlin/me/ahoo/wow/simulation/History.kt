@@ -14,6 +14,7 @@
 package me.ahoo.wow.simulation
 
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * What a run did, in order: a run's invariants are decided from it alone. [step] orders the events (the
@@ -64,6 +65,6 @@ class History {
     fun digest(): String {
         val digest = MessageDigest.getInstance("SHA-256")
         events.forEach { digest.update("$it\n".toByteArray()) }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return HexFormat.of().formatHex(digest.digest())
     }
 }

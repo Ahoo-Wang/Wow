@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.sink.StateSink
 import me.ahoo.wow.spi.state.StateEventRecord
 import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
@@ -573,7 +574,7 @@ class ClickHouseSink internal constructor(
             batch.singleOrNull()?.let { return it.id }
             val digest = MessageDigest.getInstance("SHA-256")
             batch.forEach { digest.update((it.id + "\n").toByteArray(Charsets.UTF_8)) }
-            return "batch:" + digest.digest().joinToString("") { "%02x".format(it) }
+            return "batch:" + HexFormat.of().formatHex(digest.digest())
         }
     }
 }

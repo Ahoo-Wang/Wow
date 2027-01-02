@@ -16,6 +16,7 @@ package me.ahoo.wow.viewstore.domain
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.reject
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * The ids the view store derives from what an aggregate is for, so a route finds the aggregate without a lookup:
@@ -86,6 +87,6 @@ object ScopedIds {
     private fun of(parts: List<String>, spaceId: String?): String {
         val source = (parts + listOfNotNull(spaceId)).joinToString(SEPARATOR.toString())
         val digest = MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }.take(ID_LENGTH)
+        return HexFormat.of().formatHex(digest).take(ID_LENGTH)
     }
 }
