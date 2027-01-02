@@ -1,62 +1,68 @@
 # Wow
 
-Wow is a Kotlin framework for event-sourced services, with TypeScript clients and a view engine. Its goal: users write only their domain and get a system that can go live and evolve safely for years. `main` holds 10.x; 9.x lives on `v9`.
+Kotlin framework for event-sourced services, with TypeScript clients and a view engine. Goal: users write only their domain and get a system that goes live and evolves safely for years. `main` is 10.x; 9.x is `v9`.
 
-This file holds what every change needs. What only one directory needs is in the page [Read this first](#read-this-first) names; your tool may not load it for you, so open it yourself.
+This file holds what every change needs. Directory-specific rules live in the page [Read this first](#read-this-first) names; open it yourself.
 
 ## What stands above this file
 
-1. The [constitution](documentation/designs/constitution.md): the goal, the values and ten articles. Code or a document that disagrees with it is the defect; it is never changed to fit them. Read it before you change behaviour.
-2. The [principles](documentation/designs/principles.md): what each article asks of code, so that right and wrong can be told from the code alone, and the test that holds it. Read the section your change touches.
-3. The [exceptions](documentation/designs/exceptions.md): what is knowingly not met, why, and until when. Anything else that fails the first two is a defect.
-
-They win over this file.
+These win over this file:
+1. [Constitution](documentation/designs/constitution.md): goal, values, ten articles. Disagreement is a defect in code or docs, never in the constitution. Read before changing behaviour.
+2. [Principles](documentation/designs/principles.md): what each article requires of code and the test holding it. Read the touched section.
+3. [Exceptions](documentation/designs/exceptions.md): known gaps, why, until when. Any other breach of 1–2 is a defect.
 
 ## How we work
 
-**Judge results, not methods; guard the merge, not the exploration.** A rule says what must hold, why, and how it is judged. What no rule forbids, you may do. Hand work on the same way: the goal, the limits and what counts as done, not the steps.
+**Judge results, not methods; guard the merge, not exploration.** Rules state what must hold, why and how it is judged; what none forbids is allowed. Delegate the same way: goal, limits and done criteria, not steps.
+
+**Engineering standards** (mandatory on every design and fix):
+1. **First principles & systemic root-cause design**: solve defects from first principles and root causes with general, orthogonal designs; **strictly forbid band-aid patching individual bugs or adding special-case hacks** (except mending lost data or crossed access at once, with the root-cause home following per [RULES.md](.github/RULES.md)). A second finding of the same kind against one mechanism reopens "would not supported do?" instead of adding another branch.
+2. **High cohesion, low coupling, clear boundaries**: keep module responsibilities and abstraction layers sharp, minimal and orthogonal; separate file moves from behaviour changes; never introduce `ThreadLocal` or `WeakMap` side tables merely to avoid changing a signature.
+3. **External benchmarking**: on non-trivial architecture or design trade-offs, actively inspect mature top-tier open-source projects on GitHub to borrow proven industry designs and avoid local optima.
+
+Design and fix PR descriptions (excluding pure moves and dependency updates) state: (a) which convention-following user hits the case, (b) what code/complexity was removed, (c) for non-trivial design trade-offs, which open-source implementation was inspected and what was learned, and (d) if commit-path cost is added, which benchmark exercises it.
 
 **Who decides** depends on whether it can be undone:
 
 | What | Who |
 | --- | --- |
-| Implementation, internal structure, refactoring, how to test, removing unused code and documents | You. Say why in the pull request |
-| Published main code: `api`, `core`, `backends`, `query`, `edge`, `compiler`, `host`, `extensions`, `migration`, `platform`, `typescript/wow-*` and the test libraries `test/matrix`, `test/tck*`, `test/test-*`; workflows that publish or hold a secret; limits, exception lists and check scripts | You, with the review [CONTRIBUTING.md](CONTRIBUTING.md#who-reviews) asks for: by its size, and at any size for what cannot be taken back (stored and message formats, REST) or goes wrong unseen (access, queries, concurrency) |
-| [The list below](#ask-the-owner-first) | The owner, before the pull request |
+| Implementation, internal structure, refactoring, tests, removing unused code/docs | You; say why in the PR |
+| Published main code: `api`, `core`, `backends`, `query`, `edge`, `compiler`, `host`, `extensions`, `migration`, `platform`, `typescript/wow-*` and the test libraries `test/matrix`, `test/tck*`, `test/test-*`; workflows that publish or hold a secret; limits, exception lists and check scripts | You, with the [CONTRIBUTING.md](CONTRIBUTING.md#who-reviews) review: by size, and at any size for irreversible formats (stored, wire, REST) or silent failures (access, queries, concurrency) |
+| [Ask the owner first](#ask-the-owner-first) | Owner, before the PR |
 
-**The more often a thing happens, the less we ask of it; the harder it is to undo, the more.** In documents:
+**More frequent → lighter; harder to undo → stricter.** In docs:
 
 | What happens | What it asks |
 | --- | --- |
-| A fix | The lesson goes into a test. Correct each sentence, of a page or a Skill, that it makes false or that you find false |
-| A feature, or a changed design | Its page, and each Skill that says the old, in the same pull request |
-| A new mechanism | The same; first an issue with the gain and how to measure it, and the measured result at the merge |
-| A decision that is costly to reverse, that someone who sees only code and tests would undo, and that turned a real alternative down | A short record in that page, in the same pull request |
+| Fix | Add a regression test; fix any page or Skill sentence it invalidates or you find false |
+| Feature or design change | Update its page and every outdated Skill in the same PR |
+| New mechanism | Same; first open an issue with gain and metric, report measured result at merge |
+| Costly-to-reverse decision rejecting a real alternative (which code/tests alone would tempt undoing) | Short record in that page, same PR |
 
-**What comes first**: lost data and crossed access; then a red CI on `main`; then open nightly failures, patrol issues and answered decisions; then what is furthest from the goal; then what users meet; then the rest. Fix a low-severity defect when you work in that place; one that breaks a sentence of the constitution is not low.
+**Priority**: lost data / crossed access; red `main` CI; nightly failures, patrol issues and answered decisions; furthest from goal; user-facing issues; the rest. Fix low-severity defects when touching that area; breaking the constitution is never low.
 
-**A defect in a narrow case**: ask four questions before you write code. The ways out are to fix it, to refuse it, or to declare it unsupported; never to be silently wrong.
+**Narrow-case defects**: ask four questions before coding. Outcomes: fix, refuse, or declare unsupported—never silently wrong.
 
-1. Can it be undone? Lost data, crossed access and wrong numbers may not happen silently, however narrow the case. Weigh costs only for the rest.
-2. Does someone who follows the conventions meet it? If only a deviation does, refuse it at build or start and say what to change. From 10.0.0 on, what the last stable release builds and starts is first only warned of, unless it loses data or crosses access. A convention that nothing checks is not one.
-3. Who pays? Prefer build time, then start, then cold paths. A cost on every command or every pull request needs a measured gain. A review costs more than machine time.
-4. Would "not supported" do? Then write that sentence and add no mechanism. If it would make a principle untrue, ask the owner first.
+1. Reversible? Lost data, crossed access and wrong numbers may never happen silently, however narrow. Weigh cost only for the rest.
+2. Hit by convention-following code? If only deviations hit it, refuse at build/start with a fix hint. From 10.0.0 on, first warn on what the last stable release built/started, unless it loses data or crosses access. An unchecked convention is not one.
+3. Who pays? Prefer build, then start, then cold paths. Per-command or per-PR cost needs measured gain. Review costs more than CPU.
+4. Would "not supported" do? Write that sentence and add no mechanism. If it falsifies a principle, ask the owner first.
 
 One defect may be guarded where that is cheap and declared where it is not.
 
-**A new refusal**: count whom it stops in the sources or Manifest baselines of the real services, and give the numbers, no names, in the pull request; a session that cannot reach them writes "not measured". One that keeps an existing service from starting or from reading its stored data is run on temporary copies before it merges; the patrol builds all the copies with `main` for the rest. If it stops code that follows the conventions, change the refusal.
+**New refusal**: count affected real services (sources or Manifest baselines) and report numbers without names in the PR (or "not measured" if unreachable). Refusals blocking startup or stored-data reads run on temp copies before merge; patrol builds all temp copies with `main` for the rest. If it stops convention-following code, revise it.
 
-**Numbers must hold.** A count carries a control that has to hit. A number meant to convince the owner is counted again by someone else, in another way. Measure impact in the real services, best from the Manifest baselines they commit.
+**Numbers must hold.** Counts carry a control that must hit; figures for the owner are recounted independently another way. Measure impact in real services (best via committed Manifest baselines).
 
 **Best practice is where you start, not a reason**; a measurement or a real use is a reason. Where a script will do, use no session.
 
-**When rules collide**: the hard limits and the constitution first. Then quality wins where a thing cannot be undone, and the session doing the work where it can. Efficiency decides where and when a check runs, never whether the thing must hold.
+**Rule collisions**: hard limits and constitution first; then quality when irreversible, author's call when reversible. Efficiency decides where/when a check runs, never whether it holds.
 
-**When you are questioned**, give your original grounds, then check. Change the answer only for a new fact, and name it. Before you recommend overturning an old decision, find it and read it.
+**When questioned**: state original grounds, then verify; change only for a named new fact. Read an old decision before proposing to overturn it.
 
-**When a rule or a Skill is wrong, missing or useless, change it**, with a measurement, a real use, simpler code or the owner's word as proof; without one, open an issue `Rule: <file or kind>` with what it cost. **A new one says how it will show that it works**, and goes when it does not ([how](.github/RULES.md)). Private memory holds only how to work with the owner: what the owner corrects about the project is in a pull request or an issue before the chat ends.
+**Wrong, missing or useless rules/Skills**: change with proof (metric, real use, simpler code or owner's word), or file `Rule: <file or kind>` with its cost. **New ones state how they prove value** and go if they don't ([how](.github/RULES.md)). Private memory holds only owner preferences; project corrections go into a PR or issue before chat ends.
 
-**Language**: talk to the owner in Chinese. Code, commits, issues, pull requests and labels are in English, with no tool or AI attribution; the design pages are in Chinese.
+**Language**: Chinese with the owner and in design pages; English in code, commits, issues, PRs and labels, with no tool or AI attribution.
 
 ## Hard limits
 
@@ -87,34 +93,34 @@ Ask with the issue form "Ask the owner": impact (a number measured in real servi
 
 ## Build and test
 
-Run Gradle itself on JDK 21: detekt fails on 25. `-Pwow.test.java=25` runs the tests on 25, as CI does. A project is named after its directory (`core/kernel` is `:kernel`, published as `wow-kernel`); `settings.gradle.kts` holds the exceptions.
+Run Gradle on JDK 21 (detekt fails on 25); `-Pwow.test.java=25` runs tests on 25 as CI does. Module names match directories (`core/kernel` → `:kernel`, published `wow-kernel`); exceptions live in `settings.gradle.kts`.
 
 ```bash
-./gradlew :kernel:check                            # one module: unit tests, detekt, ABI
-./gradlew :kernel:test --tests '*KernelTest'       # one test class
-./gradlew :mongo:integrationTest                   # needs Docker; never part of check
-./gradlew :architecture:test                       # module boundaries and source rules, whole repository
+./gradlew :kernel:check  # one module: unit tests, detekt, ABI
+./gradlew :kernel:test --tests '*KernelTest'  # one test class
+./gradlew :mongo:integrationTest  # needs Docker; never part of check
+./gradlew :architecture:test  # module boundaries and source rules, whole repository
 ./gradlew :kernel:detekt -Pwow.detekt.autoCorrect  # corrects formatting in place; read what it changed
-./gradlew :kernel:updateKotlinAbi                  # after a public signature changed; commit the dump
-./gradlew :check                                   # every module; :integrationTest runs every container suite
-node scripts/patch-coverage-local.mjs kernel       # committed lines covered, as the merge gate counts (89%)
+./gradlew :kernel:updateKotlinAbi  # after a public signature changed; commit the dump
+./gradlew :check  # every module; :integrationTest runs every container suite
+node scripts/patch-coverage-local.mjs kernel  # committed lines covered, as the merge gate counts (89%)
 
-pnpm install                                       # at the root only: one workspace, one lockfile
-pnpm build:typescript                              # packages import each other's dist, so build before testing
-pnpm --filter @ahoo-wang/wow-client test           # one package; pnpm lint and pnpm typecheck cover them all
-pnpm exec prettier --check <files>                 # never npx: it downloads an unpinned version
-pnpm --filter 'wow-ops-console^...' build          # what an app builds on, before its own test, lint and build
+pnpm install  # at the root only: one workspace, one lockfile
+pnpm build:typescript  # packages import each other's dist, so build before testing
+pnpm --filter @ahoo-wang/wow-client test  # one package; pnpm lint and pnpm typecheck cover them all
+pnpm exec prettier --check <files>  # never npx: it downloads an unpinned version
+pnpm --filter 'wow-ops-console^...' build  # what an app builds on, before its own test, lint and build
 pnpm --filter wow-ops-console test
 
 pnpm check:docs-layout && pnpm check:docs-samples && pnpm check:docs-consistency && pnpm check:docs-reference && pnpm check:hygiene
-pnpm docs:reference                                # rewrites the reference pages generated from code
-pnpm --filter documentation docs:build             # the site; fails on a dead link
-pnpm test:ci-scripts                               # after a change under .github/ or scripts/
+pnpm docs:reference  # rewrites the reference pages generated from code
+pnpm --filter documentation docs:build  # the site; fails on a dead link
+pnpm test:ci-scripts  # after a change under .github/ or scripts/
 ```
 
-- Run what your change can break, then push; CI runs the rest. A fix comes with a test that fails without it.
-- Kotlin tests assert with FluentAssert (`.assert()`); domains are tested with `:test-dsl`.
-- Other sessions share this machine. Stop only processes you started; `./gradlew --stop` ends everyone's builds. On the benchmark machine (Apple M5 Max), put `test/benchmarks/harness/quiet.sh` before heavy commands. Take no local measurement on any other machine.
+- Run what your change can break, then push; CI runs the rest. Every fix needs a test that fails without it.
+- Kotlin tests use FluentAssert (`.assert()`); domains use `:test-dsl`.
+- Shared machine: stop only your own processes (`./gradlew --stop` kills everyone's builds). On the benchmark host (Apple M5 Max), prefix heavy commands with `test/benchmarks/harness/quiet.sh`; never benchmark locally elsewhere.
 
 ## Read this first
 
@@ -181,10 +187,10 @@ The longest path that matches wins, and covers what is under it. Where a source 
 
 ## Old decision numbers
 
-`D223` in a test or a commit names an entry of the old decision ledger. Run `git grep -nw D223 -- documentation/designs`. If that finds nothing, the ledger's last version says where the entry went:
+`D223` names an old ledger entry: run `git grep -nw D223 -- documentation/designs`, or check its last ledger row:
 
 ```bash
 git show "$(git log -1 --diff-filter=D --format=%H -- documentation/designs/decisions.md)^:documentation/designs/decisions.md" | grep '^| D223 |'
 ```
 
-Not found in the pages does not mean void. Other numbers (`R5.B-13`, `A4-2`) name findings of old reviews: `git log -S'A4-2' --oneline | tail -3` shows the commits that brought the number in. Under `typescript/`, look up numbers to D94 in `typescript/wow-view-engine/docs/design/decisions.md` first. New decisions get no number; this lists them all: `awk '/^### /{h=$0} /^- Not taken|^- 没取/{print FILENAME": "h}' documentation/designs/*.md`.
+Missing from pages does not mean void. Review IDs (`R5.B-13`, `A4-2`): `git log -S'A4-2' --oneline | tail -3`. Under `typescript/`, check `typescript/wow-view-engine/docs/design/decisions.md` up to D94 first. New decisions are unnumbered; list them with `awk '/^### /{h=$0} /^- Not taken|^- 没取/{print FILENAME": "h}' documentation/designs/*.md`.
