@@ -13,7 +13,7 @@
       "description" : "One service's parked entry, as its failure ledger publishes it, and an operator's actions on it",
       "state" : {
         "schema" : "#/$defs/ops.parked",
-        "fingerprint" : "f75631a31dd75e0c"
+        "fingerprint" : "ae7ea48e31ad7f91"
       },
       "snapshot" : {
         "enabled" : true
@@ -611,6 +611,9 @@
         "aggregate" : {
           "$ref" : "#/$defs/ops.EntryAggregate"
         },
+        "answering" : {
+          "type" : [ "string", "null" ]
+        },
         "context" : {
           "type" : "string"
         },
@@ -656,6 +659,10 @@
         },
         "retrySpec" : {
           "$ref" : "#/$defs/ops.EntryRetrySpec"
+        },
+        "revision" : {
+          "type" : "integer",
+          "format" : "int64"
         },
         "service" : {
           "type" : "string"
@@ -1094,6 +1101,10 @@
         "retrySpec" : {
           "$ref" : "#/$defs/ops.EntryRetrySpec"
         },
+        "revision" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
         "service" : {
           "type" : "string"
         },
@@ -1107,7 +1118,7 @@
           "type" : "string"
         }
       },
-      "required" : [ "aggregate", "context", "errorType", "failedAt", "fromVersion", "parkingId", "reason", "recordedAt", "recoverable", "resolved", "resolvedParkingIds", "retries", "retrySpec", "service", "skipOnly", "status", "subscription" ],
+      "required" : [ "aggregate", "context", "errorType", "failedAt", "fromVersion", "parkingId", "reason", "recordedAt", "recoverable", "resolved", "resolvedParkingIds", "retries", "retrySpec", "revision", "service", "skipOnly", "status", "subscription" ],
       "x-wow-class" : "me.ahoo.wow.ops.domain.parked.ParkedState"
     },
     "ops.parked.ActionRefused" : {

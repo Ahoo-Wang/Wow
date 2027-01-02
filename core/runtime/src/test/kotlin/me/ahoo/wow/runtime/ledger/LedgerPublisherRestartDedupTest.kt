@@ -97,21 +97,22 @@ class LedgerPublisherRestartDedupTest {
     @Test
     fun `ops view converges on A to B to A across restart, config rollback, and crash while normal restarts dedupe`():
         Unit = runBlocking {
-        // Case 1: HTTP mark -> deploy/restart -> HTTP unmark heals immediately via witnessed reversible salt.
+        // Case 1: HTTP mark -> deploy/restart -> HTTP unmark heals immediately via monotonic revision.
         val ops1 = FakeOps()
-        val entryB = parking.copyWith(recoverable = Recoverable.UNRECOVERABLE)
+        val entryB = parking.copyWith(recoverable = Recoverable.UNRECOVERABLE, revision = 1L)
+        val entryA2 = parking.copyWith(recoverable = Recoverable.UNKNOWN, revision = 2L)
         val n1 = publisherTo(ops1)
         n1.publish(parking)
         n1.publish(entryB)
         ops1.state!!.recoverable.assert().isEqualTo("unrecoverable")
         val n2 = publisherTo(ops1)
         n2.publish(entryB)
-        n2.publish(parking)
+        n2.publish(entryA2)
         ops1.state!!.recoverable.assert().isEqualTo("unknown")
 
-        // Case 2: config rollout (maxRetries 2 -> 5 -> rollback to 2) heals within 24h drift reconcile.
+        // Case 2: config rollout (maxRetries 2 -> 5 -> rollback to 2) heals via confirmation / drift reconcile.
         val ops2 = FakeOps()
-        val exhausted = parking.copyWith(retries = 2)
+        val exhausted = parking.copyWith(retries = 2, revision = 1L)
         val expanded = ParkedRetrySpec(maxRetries = 5, initialBackoff = 1.hours, claimTtl = 1.seconds)
         publisherTo(ops2).publish(exhausted, spec)
         publisherTo(ops2).publish(exhausted, expanded)
@@ -119,18 +120,18 @@ class LedgerPublisherRestartDedupTest {
         publisherTo(ops2).settleDrift(exhausted, spec)
         ops2.state!!.status.assert().isEqualTo("exhausted")
 
-        // Case 3: node dies between B and A; fresh owner seeing only A heals within 24h drift reconcile.
+        // Case 3: node dies between B (rev 1) and A (rev 2); fresh owner seeing A (rev 2) heals immediately.
         val ops3 = FakeOps()
         val dying = publisherTo(ops3)
         dying.publish(parking)
         dying.publish(entryB)
         ops3.state!!.recoverable.assert().isEqualTo("unrecoverable")
-        publisherTo(ops3).settleDrift(parking)
+        publisherTo(ops3).publish(entryA2)
         ops3.state!!.recoverable.assert().isEqualTo("unknown")
 
         // Control: normal forward retry progression across 3 restarts deduplicates as AlreadyCommitted (0 NoChange).
         val ops4 = FakeOps()
-        val retried = parking.copyWith(retries = 1, lastRetryAt = parking.failedAt + 1_000L)
+        val retried = parking.copyWith(retries = 1, lastRetryAt = parking.failedAt + 1_000L, revision = 1L)
         val initial = publisherTo(ops4)
         initial.publish(parking)
         initial.publish(retried)
@@ -143,7 +144,7 @@ class LedgerPublisherRestartDedupTest {
     }
 
     @Test
-    fun `an undelivered operator answer on a non-owner stays salted if content reverts before broker recovery`():
+    fun `an undelivered operator answer on a non-owner preserves answering if content reverts before broker recovery`():
         Unit = runBlocking {
         try {
             val fakeOps = FakeOps()
@@ -159,19 +160,20 @@ class LedgerPublisherRestartDedupTest {
             val viewA = checkNotNull(ops.get(ID, cart("x1")))
             val viewB = checkNotNull(ops.markRecoverable(ID, cart("x1"), Recoverable.UNRECOVERABLE))
 
-            // Non-owner tries to answer with B while broker is down (unanswered = true).
+            // Non-owner tries to answer with B while broker is down (pendingAnswer = "cmd-1").
             fail.set(true)
             val nonOwner = publisherTo(fakeOps, fail)
             nonOwner.parked(viewB, answering = "cmd-1")
             fakeOps.requested.assert().isEqualTo("mark-recoverable")
 
-            // Before broker recovers, entry reverts to A (e.g. HTTP undo); broker recovers and scan delivers salted A.
+            // Before broker recovers, entry reverts to A (rev 2); even with clock rollback, scan delivers answering A.
             checkNotNull(ops.markRecoverable(ID, cart("x1"), Recoverable.UNKNOWN))
-            clock.advance(1.seconds)
+            clock.advance((-10).seconds)
             fail.set(false)
             nonOwner.scan()
             fakeOps.requested.assert().isNull()
             fakeOps.state!!.recoverable.assert().isEqualTo(viewA.entry.recoverable.name.lowercase())
+            fakeOps.state!!.answering.assert().isEqualTo("cmd-1")
         } finally {
             runtime.stop()
         }
@@ -192,10 +194,13 @@ class LedgerPublisherRestartDedupTest {
             }
             val incoming = ClusterCodec.mapper.treeToValue(wire.record, LedgerEntry::class.java)
             val current = state
-            val holds = current != null && current.copyWith(recordedAt = 0) == incoming.copyWith(recordedAt = 0)
+            val holds = current != null &&
+                current.copyWith(recordedAt = 0, revision = 0, answering = null) ==
+                incoming.copyWith(recordedAt = 0, revision = 0, answering = null)
             val shouldCommit = when {
-                holds -> requested != null && incoming.recordedAt > current.recordedAt
-                current != null && incoming.recordedAt < current.recordedAt -> false
+                current != null && incoming.parkingId == current.parkingId && incoming.revision < current.revision ->
+                    false
+                holds -> requested != null && incoming.answering != null
                 else -> true
             }
             if (shouldCommit) {

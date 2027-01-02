@@ -51,6 +51,55 @@ class ParkedSpec {
         aggregateSpec(parkedModel(), id = ID, block = block)
 
     @Test
+    fun `a clock rollback still accepts a newer revision of the same parking`() {
+        val current = entry("revision" to 1L, "recordedAt" to 1_000L)
+        val newerWithEarlierClock = entry("retries" to 1, "revision" to 2L, "recordedAt" to 500L)
+        parkedSpec {
+            given(ParkedRecorded(current))
+            whenCommand(RecordParked(newerWithEarlierClock)) {
+                expectEvents(ParkedRecorded(newerWithEarlierClock))
+                expectState {
+                    retries.assert().isEqualTo(1)
+                    revision.assert().isEqualTo(2L)
+                    recordedAt.assert().isEqualTo(500L)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a late record with an older revision is ignored even when its clock is ahead`() {
+        val current = entry("retries" to 2, "revision" to 3L, "recordedAt" to 500L)
+        val staleWithLaterClock = entry("retries" to 1, "revision" to 2L, "recordedAt" to 9_000L)
+        parkedSpec {
+            given(ParkedRecorded(current))
+            whenCommand(RecordParked(staleWithLaterClock)) {
+                expectUnchanged()
+                expectState {
+                    retries.assert().isEqualTo(2)
+                    revision.assert().isEqualTo(3L)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an answering reply with unchanged content clears requested regardless of wall clock`() {
+        val current = entry("revision" to 1L, "recordedAt" to 300L)
+        val unchangedAnswer = entry("revision" to 2L, "recordedAt" to 100L, "answering" to "cmd-1")
+        parkedSpec {
+            given(ParkedRecorded(current), ApplyRetrySpecRequested(parkingId = PARKING))
+            whenCommand(RecordParked(unchangedAnswer)) {
+                expectEvents(ParkedRecorded(unchangedAnswer))
+                expectState {
+                    requested.assert().describedAs("the request answered").isNull()
+                    revision.assert().isEqualTo(2L)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a record creates the entry, and one that says nothing new changes nothing`() {
         parkedSpec {
             whenCommand(RecordParked(ENTRY)) {
@@ -78,12 +127,22 @@ class ParkedSpec {
             }
             // A scan sends it again later.
             whenCommand(RecordParked(entry("recordedAt" to 200))) { expectUnchanged() }
-            // A record published before the one the entry holds.
-            whenCommand(RecordParked(entry("retries" to 5, "recordedAt" to 50))) { expectUnchanged() }
-            val exhausted = entry("retries" to 10, "status" to ParkedStatus.EXHAUSTED, "recordedAt" to 300)
+            val exhausted = entry(
+                "retries" to 10,
+                "status" to ParkedStatus.EXHAUSTED,
+                "recordedAt" to 300,
+                "revision" to 2L,
+            )
             whenCommand(RecordParked(exhausted)) {
                 expectEvents(ParkedRecorded(exhausted))
-                expectState { status.assert().isEqualTo(ParkedStatus.EXHAUSTED) }
+                expectState {
+                    status.assert().isEqualTo(ParkedStatus.EXHAUSTED)
+                    revision.assert().isEqualTo(2L)
+                }
+            }
+            // A late record with an older revision changes nothing even with a later wall clock.
+            whenCommand(RecordParked(entry("retries" to 5, "recordedAt" to 900, "revision" to 1L))) {
+                expectUnchanged()
             }
         }
     }
@@ -326,23 +385,23 @@ class ParkedSpec {
     }
 
     @Test
-    fun `a request ends once the service publishes the entry again, though the entry says nothing new`() {
-        // ParkedState: requested lasts "until the service publishes the entry again". A spec that changes nothing,
-        // the one the console sends unchanged, comes back as the same entry, later: the request is done.
+    fun `a request ends once the service publishes an answering reply, though the entry says nothing new`() {
+        // ParkedState: requested lasts until the service publishes the entry again. A spec that changes nothing,
+        // the one the console sends unchanged, comes back with answering set: the request is done.
         parkedSpec {
             given(ParkedRecorded(ENTRY), ApplyRetrySpecRequested(parkingId = PARKING))
-            whenCommand(RecordParked(entry("recordedAt" to 300))) {
+            whenCommand(RecordParked(entry("recordedAt" to 300, "answering" to "cmd-1"))) {
                 expectState { requested.assert().describedAs("the request answered").isNull() }
             }
         }
     }
 
     @Test
-    fun `the same entry, published no later than the one held, leaves the request pending`() {
-        // A scan's record sent before the service answered: the same entry, published at or before the one held.
+    fun `the same entry from a scan without answering leaves the request pending regardless of recordedAt`() {
+        // A scan's record sent before the service answered: the same entry without `answering` leaves the request pending.
         parkedSpec {
             given(ParkedRecorded(entry("recordedAt" to 300)), ApplyRetrySpecRequested(parkingId = PARKING))
-            whenCommand(RecordParked(entry("recordedAt" to 300))) { expectUnchanged() }
+            whenCommand(RecordParked(entry("recordedAt" to 900))) { expectUnchanged() }
             whenCommand(RecordParked(entry("recordedAt" to 200))) { expectUnchanged() }
         }
     }

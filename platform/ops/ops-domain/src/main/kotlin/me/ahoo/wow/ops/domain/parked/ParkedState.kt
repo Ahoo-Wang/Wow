@@ -108,6 +108,10 @@ class ParkedState {
     var recordedAt: Long = 0
         private set
 
+    /** The owning service's monotonic ledger revision for [parkingId] as last recorded (`ParkedEntry.revision`). */
+    var revision: Long = 0
+        private set
+
     var outcome: String? = null
         private set
 
@@ -182,6 +186,7 @@ class ParkedState {
         status = entry.status
         nextRetryAt = entry.nextRetryAt
         recordedAt = entry.recordedAt
+        revision = entry.revision
         outcome = null
         resolvedAt = null
         requested = null

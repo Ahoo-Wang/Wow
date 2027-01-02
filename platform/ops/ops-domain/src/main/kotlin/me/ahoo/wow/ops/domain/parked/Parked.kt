@@ -43,10 +43,11 @@ import me.ahoo.wow.ops.api.parked.SkipRequested
  * - **Records**: the owning service publishes the entry as it stands ([RecordParked]), on changes and on periodic
  *   drift reconciliation, and that it is resolved ([RecordResolved]). One parking is told from another by its
  *   `parkingId` alone, never by a time, which two of them may share and a clock may set back: a record of another
- *   parking than the one the entry holds takes its place, and a resolution ends the one it names and no other. A record
- *   that says what the entry holds already changes nothing, so drift reconciliations leave the log as it is; a record of
- *   a parking resolved already (one sent before the resolution, delivered after it), and one of the same parking
- *   published before the record the entry holds, change nothing either.
+ *   parking than the one the entry holds takes its place, and a resolution ends the one it names and no other. Within
+ *   one parking, records are ordered by their monotonic ledger `revision`, never by `recordedAt`: a record of an older
+ *   revision changes nothing, and one that says what the entry holds already changes nothing unless it carries an
+ *   explicit `answering` command id for a pending operator request; a record of a parking resolved already (one sent
+ *   before the resolution, delivered after it) changes nothing either.
  *   A record, the parking or the resolution, whose service, context, subscription and aggregate do not hash to the
  *   entry's id, or that names another entry than the one recorded under that id, is refused
  *   ([ParkedRejections.MISMATCHED]): two entries never merge.
@@ -105,13 +106,12 @@ class Parked(private val state: ParkedState) {
     private fun recorded(entry: ParkedEntry): ParkedRecorded? = when {
         // Sent before the parking's resolution, delivered after it.
         entry.parkingId in state.resolvedParkingIds -> null
-        // The first, a new, or another parking, whatever the clocks say.
+        // The first, a new, or another parking, whatever the clocks or revisions say.
         entry.parkingId != state.parkingId -> ParkedRecorded(entry)
-        // The service published the entry again, as it was, in answer to the request pending: the request is done.
-        state.holds(entry) ->
-            ParkedRecorded(entry).takeIf { state.requested != null && entry.recordedAt > state.recordedAt }
-
-        entry.recordedAt < state.recordedAt -> null
+        // Late record of an earlier ledger revision of the same parking, regardless of clocks.
+        entry.revision < state.revision -> null
+        // The service answered a pending operator request even though the entry's visible content did not change.
+        state.holds(entry) -> ParkedRecorded(entry).takeIf { state.requested != null && entry.answering != null }
         else -> ParkedRecorded(entry)
     }
 

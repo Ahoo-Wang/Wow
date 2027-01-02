@@ -58,8 +58,8 @@ class LedgerPublishing @InternalWowApi constructor(
     }
 }
 
-/** This view's entry, as [service] publishes it at [now]. */
-internal fun ParkedView.toLedgerEntry(service: String, now: Long): LedgerEntry = LedgerEntry(
+/** This view's entry, as [service] publishes it at [now], [answering] an operator's command if any. */
+internal fun ParkedView.toLedgerEntry(service: String, now: Long, answering: String? = null): LedgerEntry = LedgerEntry(
     service = service,
     context = context,
     subscription = entry.subscription.name,
@@ -83,20 +83,20 @@ internal fun ParkedView.toLedgerEntry(service: String, now: Long): LedgerEntry =
     status = WireNames.of(status),
     nextRetryAt = nextRetryAt,
     recordedAt = now,
+    revision = entry.revision,
+    answering = answering,
 )
 
 /**
- * An entry as a [LedgerPublisher] published it last: its content, what its request ids are made of, its delivery, and
- * the parkings of it ops was [told] of, this one among them.
+ * An entry as a [LedgerPublisher] published it last: its normalized visible content ([record], with `recordedAt = 0`,
+ * `revision = 0`, `answering = null`), its deterministic [baseDigest] (which includes the ledger revision), its
+ * delivery, and the parkings of it ops was [told] of, this one among them.
  */
 internal class Observed(
     val record: LedgerEntry,
     val baseDigest: String,
     val told: ToldParkings,
-    val salt: Long = 0L,
-    val lastSalt: Long = 0L,
-    val prior: HashSet<String>? = null,
-    var unanswered: Boolean = false,
+    val nonce: String? = null,
     var sentAt: Long? = null,
     var needsConfirm: Boolean = false,
     var confirmAt: Long? = null,
@@ -277,19 +277,18 @@ internal fun unsentResolutionOf(
  * of one it holds resolved.
  */
 internal fun resolutionRequestId(service: String, key: ParkedKey, slotKey: String, once: String): String =
-    ledgerDigest(service, key, "$slotKey\n$once", 0L)
+    ledgerDigest(service, key, "$slotKey\n$once")
 
 /**
- * Whether an entry whose content changed goes under a request id ops never saw, after it was published as [before]:
- * [answering] an operator's action, or while an answer before was not delivered; or telling ops again of the parking
- * [parkingId] after it was told of another one since, which its first request id, taken already, would not do.
+ * The operator command id to carry on this publication: [answering] when given, else an undelivered answer still
+ * pending on the same [parkingId] (#9042).
  */
-internal fun goesAnew(before: Observed?, parkingId: String, answering: String?): Boolean {
-    if (answering != null) return true
-    if (before == null) return false
-    return before.pendingAnswer != null || before.unanswered ||
-        before.record.parkingId != parkingId && parkingId in before.told
-}
+internal fun pendingAnswerOf(before: Observed?, parkingId: String, answering: String?): String? =
+    answering ?: before?.takeIf { it.record.parkingId == parkingId }?.pendingAnswer
+
+/** Whether [parkingId] was told before on this entry after another parking took its place. */
+internal fun retellsEarlierParking(before: Observed?, parkingId: String): Boolean =
+    before != null && before.record.parkingId != parkingId && parkingId in before.told
 
 /** The id of the ops aggregate that [service]'s entry of [key] is. */
 internal fun parkedIdOf(service: String, key: ParkedKey): String =
@@ -310,78 +309,52 @@ internal fun ledgerCommandOf(target: AggregateRef, command: String, body: Any, i
         operator = LedgerPublisher.OPERATOR,
     )
 
-/** The request id of [content] published of [service]'s entry of [key], told by [salt] from the same content before. */
-internal fun ledgerDigest(service: String, key: ParkedKey, content: String, salt: Long): String {
+/** The request id of [content] published of [service]'s entry of [key]. */
+internal fun ledgerDigest(service: String, key: ParkedKey, content: String): String {
     val bytes = MessageDigest.getInstance("SHA-256")
-        .digest("${parkedIdOf(service, key)}\n$content\n$salt".toByteArray())
+        .digest("${parkedIdOf(service, key)}\n$content".toByteArray())
     // The framework's own request id, `wow:ledger:<sha-256>`: no caller's request id may start with it (#7064).
     return "${DerivedIds.PREFIX}ledger:" + bytes.joinToString("") { "%02x".format(it) }
 }
 
 /**
- * [key]'s entry with its new [content], after it was [before]: salted when it goes [anew] ([goesAnew]), comes back to a
- * content published before, or is no pure forward retry; [confirms] when its first delivery is sent once more.
+ * [key]'s entry with its new normalized visible [content] at ledger [revision], after it was [before]: carries a
+ * fresh [nonce] when a parking is re-told after another one; [confirms] when its first delivery is sent once more.
  */
 internal fun observeEntry(
     service: String,
     key: ParkedKey,
     content: LedgerEntry,
+    revision: Long,
     before: Observed?,
-    now: Long,
-    anew: Boolean,
+    nonce: String?,
     confirms: Boolean,
 ): Observed {
-    val baseDigest = ledgerDigest(service, key, CommandBodyJson.text(content), 0L)
-    val earlier = before?.takeIf { it.record.parkingId == content.parkingId }
-    val prior = earlier?.let { last ->
-        (last.prior ?: HashSet()).also { if (it.size < LedgerPublisher.MAX_PRIOR) it += last.baseDigest }
-    }
-    val revisited = prior != null && (prior.size >= LedgerPublisher.MAX_PRIOR || baseDigest in prior)
-    val reversible = earlier != null && !isForwardRetry(earlier.record, content)
-    // Of whichever parking was published last: ops may be told of one again after another.
-    val lastSalt = before?.lastSalt ?: 0L
-    // Later than any salt before it even when the clock stands still or goes back, and so never 0.
-    val salt = if (anew || revisited || reversible) maxOf(now, lastSalt + 1L) else 0L
-    val nextLast = maxOf(lastSalt, salt)
+    val baseDigest = ledgerDigest(service, key, CommandBodyJson.text(content.copyWith(revision = revision)))
     val told = before?.told ?: ToldParkings()
-    return Observed(content, baseDigest, told, salt, nextLast, prior, unanswered = anew, needsConfirm = confirms)
+    return Observed(content, baseDigest, told, nonce = nonce, needsConfirm = confirms)
 }
 
-/** Whether [after] is a pure forward retry progression of [before] on the same parking. */
-private fun isForwardRetry(before: LedgerEntry, after: LedgerEntry): Boolean =
-    after.retries > before.retries && after.fromVersion >= before.fromVersion &&
-        after.recoverable == before.recoverable && after.retrySpec == before.retrySpec &&
-        after.request == before.request && after.skipOnly == before.skipOnly &&
-        after.reason == before.reason && after.failedAt == before.failedAt
-
 /**
- * The request id [observed] goes under when the publisher [publisherId] sends it: that of an operator's [answer], of a
- * [confirmation], by an id new for each, of a [driftBucket], or its own.
- *
- * - An unsalted content's own is of the content alone, so a restart or another node sends the same.
- * - A salted one names its publisher too: two nodes may salt one content in the same millisecond, and ops would pass
- *   over the later request, though it took another parking in between.
- * - A [confirmation]'s is one no publisher sent before: ops passes over a request it took already, whatever it holds by
- *   now, and one passed over would confirm nothing.
+ * The request id [observed] goes under when sent: that of an operator's [answer], of a [confirmation] (an id new for
+ * each), of a [driftBucket], of a re-told parking's [Observed.nonce], or its deterministic [Observed.baseDigest].
  */
 internal fun requestIdOf(
     service: String,
     key: ParkedKey,
     observed: Observed,
-    publisherId: String,
     answer: String?,
     confirmation: String?,
     driftBucket: Long?,
 ): String {
     val sending = when {
-        answer != null -> "answering:$answer\npublisher:$publisherId"
+        answer != null -> "answering:$answer"
         confirmation != null -> "confirm:$confirmation"
         driftBucket != null -> "reconcile:$driftBucket"
-        observed.salt != 0L -> "publisher:$publisherId"
+        observed.nonce != null -> "anew:${observed.nonce}"
         else -> return observed.baseDigest
     }
-    val content = "${CommandBodyJson.text(observed.record)}\n$sending"
-    return ledgerDigest(service, key, content, if (driftBucket != null) 0L else observed.salt)
+    return ledgerDigest(service, key, "${CommandBodyJson.text(observed.record)}\n$sending")
 }
 
 /**
@@ -400,7 +373,6 @@ internal fun recordDelivery(
 ) {
     if (sent) {
         observed.sentAt = now
-        observed.unanswered = false
         if (confirms && read) {
             observed.confirmAt = null
             observed.needsConfirm = false

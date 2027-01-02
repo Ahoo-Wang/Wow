@@ -47,8 +47,9 @@ data class EntryRetrySpec(
  * detached `accepted` command without a stored body (`wow.commands.accepted`) ([skipOnly]), why and when it last failed
  * ([reason], [failedAt]), its [retries] and the last one's start ([lastRetryAt]), the [retrySpec] it is retried by and
  * its [nextRetryAt], what an operator marked it ([recoverable]) or asked of it ([request]), its [status] (`scheduled`,
- * `exhausted` or `unrecoverable`) and when the service published it ([recordedAt]); the entry's command topic is
- * [context]'s.
+ * `exhausted` or `unrecoverable`), when the service published it ([recordedAt], informational only), its monotonic
+ * ledger [revision] for [parkingId] (ordering records of the same parking regardless of node clocks), and [answering],
+ * the id of the operator's ledger command this record answers, or null; the entry's command topic is [context]'s.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -71,9 +72,13 @@ class ParkedEntry @InternalWowApi constructor(
     val status: String,
     val nextRetryAt: Long? = null,
     val recordedAt: Long,
+    val revision: Long = 0,
+    val answering: String? = null,
 ) {
     init {
         require(parkingId.isNotBlank()) { "A parking id is never blank." }
+        require(revision >= 0) { "A ledger revision is never negative." }
+        require(answering == null || answering.isNotBlank()) { "An answering command id is never blank." }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -86,7 +91,7 @@ class ParkedEntry @InternalWowApi constructor(
             "parkingId=$parkingId, fromVersion=$fromVersion, fromPosition=$fromPosition, skipOnly=$skipOnly, " +
             "reason=$reason, failedAt=$failedAt, retries=$retries, lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, " +
             "recoverable=$recoverable, request=$request, status=$status, nextRetryAt=$nextRetryAt, " +
-            "recordedAt=$recordedAt)"
+            "recordedAt=$recordedAt, revision=$revision, answering=$answering)"
 
     private fun valueFields(): List<Any?> = listOf(
         service,
@@ -107,6 +112,8 @@ class ParkedEntry @InternalWowApi constructor(
         status,
         nextRetryAt,
         recordedAt,
+        revision,
+        answering,
     )
 
     companion object {
@@ -136,6 +143,8 @@ class ParkedEntry @InternalWowApi constructor(
             status: String,
             nextRetryAt: Long? = null,
             recordedAt: Long,
+            revision: Long = 0,
+            answering: String? = null,
         ): ParkedEntry = ParkedEntry(
             service = service,
             context = context,
@@ -155,6 +164,8 @@ class ParkedEntry @InternalWowApi constructor(
             status = status,
             nextRetryAt = nextRetryAt,
             recordedAt = recordedAt,
+            revision = revision,
+            answering = answering,
         )
     }
 }

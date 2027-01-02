@@ -59,9 +59,69 @@ class ParkedEntryTest {
         one.request.assert().isNull()
         one.nextRetryAt.assert().isNull()
         one.parkingId.assert().isEqualTo("park-1")
+        one.revision.assert().isZero()
+        one.answering.assert().isNull()
 
         val methods = ParkedEntry::class.java.declaredMethods.map { it.name }.toSet()
         methods.none { it == "copy" || it.startsWith("component") }.assert().isTrue()
+    }
+
+    @Test
+    fun `revision and answering validate bounds and participate in value semantics`() {
+        val one = entry()
+        val withMeta = ParkedEntry.of(
+            service = "ordering",
+            context = "eshop-ordering",
+            subscription = "order.projection",
+            aggregate = aggregate,
+            parkingId = "park-1",
+            fromVersion = 2,
+            reason = "timeout",
+            failedAt = 1000L,
+            retrySpec = spec,
+            status = "scheduled",
+            recordedAt = 1100L,
+            revision = 3L,
+            answering = "cmd-9",
+        )
+        withMeta.revision.assert().isEqualTo(3L)
+        withMeta.answering.assert().isEqualTo("cmd-9")
+        withMeta.assert().isNotEqualTo(one)
+        withMeta.toString().assert().contains("revision=3", "answering=cmd-9")
+        assertThrownBy<IllegalArgumentException> {
+            ParkedEntry.of(
+                service = "ordering",
+                context = "eshop-ordering",
+                subscription = "order.projection",
+                aggregate = aggregate,
+                parkingId = "park-1",
+                fromVersion = 2,
+                reason = "timeout",
+                failedAt = 1000L,
+                retrySpec = spec,
+                status = "scheduled",
+                recordedAt = 1100L,
+                revision = -1L,
+            )
+        }
+        listOf("", "  ").forEach { blank ->
+            assertThrownBy<IllegalArgumentException> {
+                ParkedEntry.of(
+                    service = "ordering",
+                    context = "eshop-ordering",
+                    subscription = "order.projection",
+                    aggregate = aggregate,
+                    parkingId = "park-1",
+                    fromVersion = 2,
+                    reason = "timeout",
+                    failedAt = 1000L,
+                    retrySpec = spec,
+                    status = "scheduled",
+                    recordedAt = 1100L,
+                    answering = blank,
+                )
+            }
+        }
     }
 
     @Test

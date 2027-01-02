@@ -111,7 +111,15 @@ class LedgerTest {
             assertThrownBy<IllegalArgumentException> { entry(blank) }
             assertThrownBy<IllegalArgumentException> { resolution(blank) }
         }
-        entry("park-1").copyWith(recordedAt = 3L).parkingId.assert().isEqualTo("park-1")
+        entry("park-1").copyWith(recordedAt = 3L, revision = 2L, answering = "cmd-1").let {
+            it.parkingId.assert().isEqualTo("park-1")
+            it.revision.assert().isEqualTo(2L)
+            it.answering.assert().isEqualTo("cmd-1")
+        }
+        assertThrownBy<IllegalArgumentException> { entry("park-1").copyWith(revision = -1L) }
+        listOf("", "   ").forEach { blank ->
+            assertThrownBy<IllegalArgumentException> { entry("park-1").copyWith(answering = blank) }
+        }
         resolution("park-1").parkingId.assert().isEqualTo("park-1")
     }
 

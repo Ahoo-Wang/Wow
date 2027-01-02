@@ -317,8 +317,12 @@ class LedgerCommandsTest {
         commands.execute(wire(spec).withId("c-2")).assert().isNull()
         val answer = sent.last()
         answer.type.assert().isEqualTo(applied.type)
-        (answer.record as ObjectNode).remove("recordedAt")
-        (applied.record as ObjectNode).remove("recordedAt")
+        answer.record["answering"].asString().assert().isEqualTo("c-2")
+        answer.record["revision"].asLong().assert().isGreaterThan(applied.record["revision"].asLong())
+        listOf("recordedAt", "revision", "answering").forEach { field ->
+            (answer.record as ObjectNode).remove(field)
+            (applied.record as ObjectNode).remove(field)
+        }
         answer.record.assert().describedAs("the entry as it was").isEqualTo(applied.record)
         answer.requestId.assert().describedAs("ops takes it as the answer, not a duplicate")
             .isNotEqualTo(applied.requestId)
