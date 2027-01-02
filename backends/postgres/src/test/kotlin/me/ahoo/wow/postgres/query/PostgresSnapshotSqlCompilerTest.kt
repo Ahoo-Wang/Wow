@@ -601,9 +601,8 @@ class PostgresSnapshotSqlCompilerTest {
             .contains("stddev_pop(($quantity)::float8) AS m2")
             .contains("var_pop(($quantity)::float8) AS m3")
             .contains(
-                "(array_agg(($quantity)::float8 ORDER BY ($quantity)::float8) " +
-                    "FILTER (WHERE ($quantity)::float8 IS NOT NULL))" +
-                    "[GREATEST(1, ceil((?::numeric * count(($quantity)::float8)) / 100)::integer)] AS m4",
+                "(array_agg(($quantity)::float8 ORDER BY ($quantity)::float8 ASC NULLS LAST))" +
+                    "[GREATEST(1, ceil(?::numeric * count(($quantity)::float8) * 0.01)::integer)] AS m4",
             )
         statement.sql.placeholders().assert().isEqualTo(statement.parameters.size)
         statement.parameters.assert().containsExactly(

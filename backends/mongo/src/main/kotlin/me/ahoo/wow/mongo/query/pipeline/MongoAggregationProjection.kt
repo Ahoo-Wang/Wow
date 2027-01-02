@@ -184,9 +184,9 @@ internal fun derivedProject(
  */
 private fun DerivedExpression.toDerivedDocument(windows: MongoWindows): Any = when (this) {
     // In double space like the core's: an exact metric (a sum of decimals, an average) is a Decimal128 here (#7590).
-    // Guard Decimal128 -> double overflow via `$convert` (`onError: null`) + `finiteDouble` instead of `$toDouble`,
-    // which fails the pipeline before the finite-value guard can produce `null` while preserving the exact metric.
-    is DerivedExpression.MetricRef -> finiteDouble(convert("\$$metric", "double"))
+    // In-range underflows (e.g. 1e-330) become 0.0; values beyond Double's range become null while preserving the
+    // original exact Decimal128 metric.
+    is DerivedExpression.MetricRef -> convertDouble("\$$metric", onOutOfRange = null)
 
     /**
      * A bare number is an include flag in `$project`, so constants must be pinned with `$literal`

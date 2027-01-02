@@ -18,8 +18,11 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
@@ -28,6 +31,7 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
@@ -68,6 +72,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 
 class PostgresQueryCorrectnessTest {
@@ -354,10 +359,136 @@ class PostgresQueryCorrectnessTest {
             )
             val statement = PostgresAggregationCompiler("\"wow_snapshot__shop__order\"")
                 .compile(QueryAdmission.Trusted.aggregate(query, snapshotSchema), GroupWindow.First(10))
-            statement.sql.assert().contains("GREATEST(1, ceil((?::numeric * count(").contains(") / 100)::integer)]")
+            statement.sql.assert()
+                .contains("ORDER BY")
+                .contains("ASC NULLS LAST)")
+                .contains("GREATEST(1, ceil(?::numeric * count(")
+                .contains("* 0.01)::integer)]")
+                .doesNotContain("/ 100")
             (statement.parameters.first() as SqlParameter.Numeric).value.assert()
                 .isEqualTo(BigDecimal.valueOf(percentile))
         }
+        val filteredQuery = AggregationQuery(
+            metrics = listOf(
+                AggregationMetric.Percentile(
+                    AggregationExpression.Field(QueryField("state.amount")),
+                    14.285714285714286,
+                    "p",
+                    filter = EqualFilter(QueryField("state.name"), "OK"),
+                ),
+            ),
+        )
+        val filteredStmt = PostgresAggregationCompiler("\"wow_snapshot__shop__order\"")
+            .compile(QueryAdmission.Trusted.aggregate(filteredQuery, snapshotSchema), GroupWindow.First(10))
+        filteredStmt.sql.assert()
+            .contains("ASC NULLS LAST) FILTER (WHERE")
+            .doesNotContain("IS NOT NULL AND")
+    }
+
+    @Test
+    fun `missing-table callback runs on JDBC dispatcher and honors cancellation and deadline`(): Unit = runBlocking {
+        val fixture = failingStreamFixture(SQLException("missing", PostgresQueryBackend.UNDEFINED_TABLE))
+        val collectorThread = AtomicReference<Thread?>()
+        val callbackThread = AtomicReference<Thread?>()
+        val started = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val backend = snapshotBackend(fixture.dataSource) {
+            callbackThread.set(Thread.currentThread())
+            started.countDown()
+            try {
+                Thread.sleep(5_000)
+            } catch (e: InterruptedException) {
+                interrupted.countDown()
+                throw e
+            }
+        }
+        val query = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Terms(QueryField("state.name"), "name")),
+            metrics = listOf(
+                AggregationMetric.Count("n"),
+                AggregationMetric.Derived("total", DerivedExpression.Total("n")),
+            ),
+        )
+        val job = launch(Dispatchers.Default) {
+            collectorThread.set(Thread.currentThread())
+            backend.aggregate(QueryAdmission.Trusted.aggregate(query, snapshotSchema)).toList()
+        }
+        started.await(2, TimeUnit.SECONDS).assert().isTrue()
+        callbackThread.get().assert().isNotSameAs(collectorThread.get())
+        checkNotNull(callbackThread.get()).isVirtual.assert().isTrue()
+        job.cancel()
+        job.join()
+        interrupted.await(2, TimeUnit.SECONDS).assert().isTrue()
+        fixture.assertResourcesReleased(rolledBack = true)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `stalled background rollback is aborted by watchdog and closes connection exactly once`(): Unit = runBlocking {
+        val abortCount = AtomicInteger(0)
+        val closeCount = AtomicInteger(0)
+        val rollbackEntered = CountDownLatch(1)
+        val releaseRollback = CountDownLatch(1)
+        val nextEntered = CountDownLatch(1)
+        val resultSet = mockk<ResultSet>(relaxed = true) {
+            every { next() } answers {
+                nextEntered.countDown()
+                Thread.sleep(5_000)
+                false
+            }
+        }
+        val prepared = mockk<PreparedStatement>(relaxed = true) {
+            every { executeQuery() } returns resultSet
+        }
+        val connection = mockk<Connection>(relaxed = true) {
+            every { autoCommit } returns true
+            every { networkTimeout } returns 0
+            every { createStatement() } returns mockk<Statement>(relaxed = true)
+            every { prepareStatement(any<String>()) } returns prepared
+            every { rollback() } answers {
+                rollbackEntered.countDown()
+                try {
+                    releaseRollback.await(5, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    // Unblocked by watchdog interrupt; proceed to return from rollback.
+                }
+            }
+            every { abort(any()) } answers {
+                abortCount.incrementAndGet()
+                releaseRollback.countDown()
+            }
+            every { close() } answers { closeCount.incrementAndGet() }
+        }
+        val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
+        val backend = snapshotBackend(dataSource)
+        val query = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Terms(QueryField("state.name"), "name")),
+            metrics = listOf(
+                AggregationMetric.Count("n"),
+                AggregationMetric.Derived("total", DerivedExpression.Total("n")),
+            ),
+        )
+        val job = launch(Dispatchers.Default) {
+            backend.aggregate(QueryAdmission.Trusted.aggregate(query, snapshotSchema)).toList()
+        }
+        nextEntered.await(2, TimeUnit.SECONDS).assert().isTrue()
+        job.cancel()
+        job.join()
+        rollbackEntered.await(2, TimeUnit.SECONDS).assert().isTrue()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (closeCount.get() == 0 && System.nanoTime() < deadline) {
+            Thread.sleep(20)
+        }
+        // Let background closer unwind completely after abort to prove it does not double-close.
+        Thread.sleep(100)
+        abortCount.get().assert().isEqualTo(1)
+        closeCount.get().assert().isEqualTo(1)
+        withTimeoutOrNull(1_000) {
+            while (streamClosePermits.availablePermits() < STREAM_CLOSE_LIMIT) {
+                Thread.sleep(10)
+            }
+            true
+        }.assert().isEqualTo(true)
     }
 
     private fun snapshotBackend(dataSource: DataSource, missed: () -> Unit = {}) = PostgresQueryBackend(

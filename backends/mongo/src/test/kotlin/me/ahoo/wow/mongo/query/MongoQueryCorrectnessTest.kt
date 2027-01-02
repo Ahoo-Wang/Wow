@@ -30,9 +30,12 @@ import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
@@ -192,6 +195,33 @@ class MongoQueryCorrectnessTest {
             .contains("\"\$convert\"")
             .contains("\"onError\"")
             .contains("\"\$avg\"")
+            .contains("\"\$toDecimal\"")
             .contains("1.7976931348623157E+308")
+    }
+
+    @Test
+    fun `AND filters place ordinary predicates before ExpressionFilter in match documents and metric guards`() {
+        val exprFilter = ExpressionFilter(
+            AggregationExpression.Binary(
+                AggregationExpressionOperator.MULTIPLY,
+                AggregationExpression.Field(QueryField("state.amount")),
+                AggregationExpression.Constant(2.0),
+            ),
+            ComparisonOperator.GT,
+            0.0,
+        )
+        val statusFilter = EqualFilter(QueryField("state.status"), "OK")
+        val query = AggregationQuery(
+            filter = AndFilter(listOf(exprFilter, statusFilter)),
+            metrics = listOf(
+                AggregationMetric.Count("n", filter = AndFilter(listOf(exprFilter, statusFilter))),
+            ),
+        )
+        val compiled = MongoAggregationCompiler.compile(QueryAdmission.Trusted.aggregate(query, schema), 10)
+        val matchJson = compiled.first().toBsonDocument().toJson()
+        (matchJson.indexOf("\"state.status\"") < matchJson.indexOf("\"\$expr\"")).assert().isTrue()
+        val groupJson = compiled.first { it.toBsonDocument().containsKey("\$group") }.toBsonDocument().toJson()
+        groupJson.assert().contains("\"\$cond\"")
+        (groupJson.indexOf("\"state.status\"") < groupJson.indexOf("non-finite:")).assert().isTrue()
     }
 }

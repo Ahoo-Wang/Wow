@@ -23,11 +23,14 @@ import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
@@ -369,4 +372,131 @@ class MongoQueryCorrectnessIntegrationTest {
                 }
         }
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `running AVG preserves finite means under intermediate overflow and Decimal128 underflow matches core`(): Unit =
+        runBlocking {
+            // Finite pairs whose intermediate double sum would overflow (1e308 + 1e308) keep finite mean 1e308;
+            // opposite-sign cancellation and Decimal128 underflow (1e-330 -> 0.0) match InMemoryQueryStorage.
+            val cases = listOf(
+                "same-pos" to listOf("1e308", "1e308"),
+                "same-neg" to listOf("-1e308", "-1e308"),
+                "cancel" to listOf("1e308", "-1e308", "10"),
+                "opp-ovf" to listOf("1e400", "-1e400"),
+                "underflow" to listOf("1e-330", "5"),
+            )
+            cases.forEach { (label, amounts) ->
+                val docs = amounts.mapIndexed { idx, amt ->
+                    "u-$idx" to """{"status":"G$idx","amount":$amt}"""
+                }
+                val (type, mongoBackend, mongoSchema) = setupMongo("it_mg_w_$label", docs)
+                val (memoryBackend, memorySchema) = setupMemory(type, docs)
+                listOf(null, 2).forEach { frame ->
+                    val query = AggregationQuery(
+                        groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                        metrics = listOf(
+                            AggregationMetric.Numeric(
+                                AggregationFunction.SUM,
+                                AggregationExpression.Field(QueryField("state.amount")),
+                                "total",
+                            ),
+                            AggregationMetric.Derived("copy", DerivedExpression.MetricRef("total")),
+                            AggregationMetric.Derived(
+                                "avg",
+                                DerivedExpression.Running(
+                                    "total",
+                                    Sort(QueryField("status"), Sort.Direction.ASC),
+                                    frame = frame,
+                                    function = RunningFunction.AVG,
+                                ),
+                            ),
+                        ),
+                        sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC)),
+                    )
+                    val mongoRows = mongoBackend.aggregate(QueryAdmission.Trusted.aggregate(query, mongoSchema))
+                        .toList()
+                    val memoryRows = memoryBackend.aggregate(QueryAdmission.Trusted.aggregate(query, memorySchema))
+                        .toList()
+                    val mongoAvg = mongoRows.map { it.path("avg").takeUnless { n -> n.isNull }?.doubleValue() }
+                    val memoryAvg = memoryRows.map { it.path("avg").takeUnless { n -> n.isNull }?.doubleValue() }
+                    mongoAvg.assert().describedAs("avg $label frame=$frame").isEqualTo(memoryAvg)
+                    val mongoCopy = mongoRows.map { it.path("copy").takeUnless { n -> n.isNull }?.doubleValue() }
+                    val memoryCopy = memoryRows.map { it.path("copy").takeUnless { n -> n.isNull }?.doubleValue() }
+                    mongoCopy.assert().describedAs("copy $label frame=$frame").isEqualTo(memoryCopy)
+                }
+            }
+
+            // Decimal128 underflow 1e-330 in TOTAL produces 5.0 (not non-finite refusal).
+            val underflowDocs = listOf(
+                "uf1" to """{"status":"A","amount":1e-330}""",
+                "uf2" to """{"status":"B","amount":5}""",
+            )
+            val (ufType, ufMongo, ufMongoSchema) = setupMongo("it_mg_uf_tot", underflowDocs)
+            val (ufMem, ufMemSchema) = setupMemory(ufType, underflowDocs)
+            val totalQuery = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Field(QueryField("state.amount")),
+                        "total",
+                    ),
+                    AggregationMetric.Derived("grand", DerivedExpression.Total("total")),
+                ),
+                sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC)),
+            )
+            val mongoTotals = ufMongo.aggregate(QueryAdmission.Trusted.aggregate(totalQuery, ufMongoSchema))
+                .toList().map { it.path("grand").doubleValue() }
+            val memTotals = ufMem.aggregate(QueryAdmission.Trusted.aggregate(totalQuery, ufMemSchema))
+                .toList().map { it.path("grand").doubleValue() }
+            mongoTotals.assert().isEqualTo(listOf(5.0, 5.0)).isEqualTo(memTotals)
+        }
+
+    @Test
+    fun `excluded rows with stored 1e400 are ignored regardless of AND operand order in filters and metric guards`(): Unit =
+        runBlocking {
+            val docs = listOf(
+                "ok-1" to """{"status":"OK","amount":10}""",
+                "skip-huge" to """{"status":"SKIP","amount":1e400}""",
+            )
+            val (type, mongoBackend, mongoSchema) = setupMongo("it_mg_excl", docs)
+            val (memoryBackend, memorySchema) = setupMemory(type, docs)
+            val exprFilter = ExpressionFilter(
+                AggregationExpression.Binary(
+                    AggregationExpressionOperator.MULTIPLY,
+                    AggregationExpression.Field(QueryField("state.amount")),
+                    AggregationExpression.Constant(2.0),
+                ),
+                ComparisonOperator.GT,
+                0.0,
+            )
+            val statusFilter = EqualFilter(QueryField("state.status"), "OK")
+            val orders = listOf(
+                AndFilter(listOf(exprFilter, statusFilter)),
+                AndFilter(listOf(statusFilter, exprFilter)),
+            )
+            orders.forEach { combined ->
+                // Metric filter (both operand orders)
+                val aggQuery = AggregationQuery(
+                    metrics = listOf(AggregationMetric.Count("n", filter = combined)),
+                )
+                val mongoN = mongoBackend.aggregate(QueryAdmission.Trusted.aggregate(aggQuery, mongoSchema))
+                    .toList().single().path("n").longValue()
+                val memN = memoryBackend.aggregate(QueryAdmission.Trusted.aggregate(aggQuery, memorySchema))
+                    .toList().single().path("n").longValue()
+                mongoN.assert().isEqualTo(1L).isEqualTo(memN)
+
+                // Top-level filter in count and list (both operand orders)
+                val mongoCount = mongoBackend.count(QueryAdmission.Trusted.count(CountQuery(combined), mongoSchema))
+                val memCount = memoryBackend.count(QueryAdmission.Trusted.count(CountQuery(combined), memorySchema))
+                mongoCount.assert().isEqualTo(1L).isEqualTo(memCount)
+
+                val mongoList = mongoBackend.stream(QueryAdmission.Trusted.list(ListQuery(combined), mongoSchema))
+                    .toList()
+                val memList = memoryBackend.stream(QueryAdmission.Trusted.list(ListQuery(combined), memorySchema))
+                    .toList()
+                mongoList.assert().hasSize(1).hasSize(memList.size)
+            }
+        }
 }

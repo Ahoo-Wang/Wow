@@ -36,6 +36,7 @@ import java.sql.ResultSet
 import java.sql.SQLException
 import java.time.Duration
 import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -84,13 +85,19 @@ internal fun <T> streamReadQuery(
             commitAndCloseStream(state, dispatcher)
         }
     } finally {
-        if (!state.closed) {
+        if (state.closePhase.get() == ClosePhase.OPEN) {
             state.connection?.let { releaseUncommittedStream(dispatcher, state, it) }
         }
     }
-    if (state.missingTable) {
-        onMissingTable?.invoke()
+    if (state.missingTable && onMissingTable != null) {
+        dispatcher.jdbcRead(onMissingTable)
     }
+}
+
+private enum class ClosePhase {
+    OPEN,
+    CLOSING,
+    ABORTED,
 }
 
 private class StreamState {
@@ -100,8 +107,8 @@ private class StreamState {
     var prepared: PreparedStatement? = null
     var rows: ResultSet? = null
     var missingTable: Boolean = false
-    var closed: Boolean = false
     var readInterrupted: Boolean = false
+    val closePhase = AtomicReference(ClosePhase.OPEN)
 }
 
 @Suppress("LongParameterList")
@@ -163,11 +170,12 @@ private suspend fun commitAndCloseStream(state: StreamState, dispatcher: Corouti
                 committed = true
             }
         }
-        failure = suppressCleanup(failure) {
-            finishTransaction(connection, committed, state.originalAutoCommit, primary = null)
+        if (state.closePhase.compareAndSet(ClosePhase.OPEN, ClosePhase.CLOSING)) {
+            failure = suppressCleanup(failure) {
+                finishTransaction(connection, committed, state.originalAutoCommit, primary = null)
+            }
+            failure = suppressCleanup(failure) { connection.close() }
         }
-        failure = suppressCleanup(failure) { connection.close() }
-        state.closed = true
         if (failure != null) {
             throw (failure as? SQLException)?.let(PostgresFailures::translate) ?: failure
         }
@@ -226,26 +234,31 @@ private suspend fun releaseUncommittedStream(
 }
 
 private fun rollbackAndClose(state: StreamState, connection: Connection) {
+    if (state.closePhase.get() != ClosePhase.OPEN) return
     var failure: Throwable? = null
     state.rows?.let { failure = suppressCleanup(failure) { it.close() } }
     state.prepared?.let { failure = suppressCleanup(failure) { it.close() } }
-    failure = suppressCleanup(failure) {
-        finishTransaction(connection, committed = false, state.originalAutoCommit, primary = null)
+    if (state.closePhase.get() == ClosePhase.OPEN) {
+        failure = suppressCleanup(failure) {
+            finishTransaction(connection, committed = false, state.originalAutoCommit, primary = null)
+        }
     }
-    suppressCleanup(failure) { connection.close() }
-    state.closed = true
+    if (state.closePhase.compareAndSet(ClosePhase.OPEN, ClosePhase.CLOSING)) {
+        suppressCleanup(failure) { connection.close() }
+    }
 }
 
 /**
  * Evicts [connection] immediately without waiting for a stalled server so a borrowed pool slot is never leaked when
- * polite cleanup times out or background close capacity is saturated.
+ * polite cleanup times out or background close capacity is saturated. Coordinated through [StreamState.closePhase]
+ * so exactly one thread ever calls `connection.close()`.
  */
 private fun abortAndClose(state: StreamState, connection: Connection) {
+    if (!state.closePhase.compareAndSet(ClosePhase.OPEN, ClosePhase.ABORTED)) return
     var failure = suppressCleanup(null) { connection.abort(PostgresTimeouts.DIRECT) }
     failure = suppressCleanup(failure) { state.rows?.close() }
     failure = suppressCleanup(failure) { state.prepared?.close() }
     suppressCleanup(failure) { connection.close() }
-    state.closed = true
 }
 
 private fun closeStreamInBackground(state: StreamState, connection: Connection) {

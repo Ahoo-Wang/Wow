@@ -41,8 +41,8 @@ private fun toGuardCondition(entry: Map.Entry<String, BsonValue>): Any {
     val path = entry.key
     val condition = entry.value
     return when {
-        path == "\$and" || path == "\$or" ->
-            Document(path, condition.asArray().map { toGuardCondition(it.asDocument()) })
+        path == "\$and" -> andGuard(condition.asArray())
+        path == "\$or" -> Document(path, condition.asArray().map { toGuardCondition(it.asDocument()) })
 
         // An EXPRESSION filter is already an aggregation expression.
         path == "\$expr" -> condition
@@ -154,3 +154,36 @@ private fun fieldRef(path: String): String = "\$$path"
 private fun typeOf(path: String): Document = Document("\$type", fieldRef(path))
 
 private fun isPresent(path: String): Document = Document("\$ne", listOf(typeOf(path), "missing"))
+
+/**
+ * Translates an `$and` match document into an aggregation guard that strictly evaluates non-`$expr` conjuncts before
+ * any `$expr` conjunct via `$cond`, so records excluded by ordinary predicates never trigger expression guards.
+ */
+private fun andGuard(operands: BsonArray): Any {
+    val flattened = mutableListOf<BsonDocument>()
+    fun collect(item: BsonDocument) {
+        if (item.size == 1 && item.containsKey("\$and")) {
+            item.getArray("\$and").forEach { collect(it.asDocument()) }
+        } else {
+            flattened += item
+        }
+    }
+    operands.forEach { collect(it.asDocument()) }
+    val (computed, immediate) = flattened.partition(::containsExpr)
+    if (computed.isEmpty() || immediate.isEmpty()) {
+        return Document("\$and", flattened.map(::toGuardCondition))
+    }
+    val immediateCond = immediate.singleOrNull()?.let(::toGuardCondition)
+        ?: Document("\$and", immediate.map(::toGuardCondition))
+    val computedCond = computed.singleOrNull()?.let(::toGuardCondition)
+        ?: Document("\$and", computed.map(::toGuardCondition))
+    return Document("\$cond", listOf(immediateCond, computedCond, false))
+}
+
+private fun containsExpr(document: BsonDocument): Boolean = document.entries.any { (key, value) ->
+    key == "\$expr" || when {
+        value.isDocument -> containsExpr(value.asDocument())
+        value.isArray -> value.asArray().any { it.isDocument && containsExpr(it.asDocument()) }
+        else -> false
+    }
+}

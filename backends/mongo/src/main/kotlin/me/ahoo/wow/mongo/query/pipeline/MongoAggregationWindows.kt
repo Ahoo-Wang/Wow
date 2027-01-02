@@ -39,27 +39,22 @@ internal class MongoWindows(private val query: AggregationQuery) {
     fun field(window: DerivedExpression.Window): String = "__wow_w${windows.indexOf(window)}"
 
     /** Every field the stages add, so each derived `$project` carries them forward and the end drops them. */
-    val fields: List<String> = windows.indices.flatMap { listOf("__wow_w$it", "__wow_w${it}_n", "__wow_w${it}_k") }
+    val fields: List<String> = windows.indices.flatMap {
+        listOf("__wow_w$it", "__wow_w${it}_n", "__wow_w${it}_k", "__wow_w${it}_nf")
+    }
 
     fun stages(): List<Bson> = windows.flatMap { window ->
         val field = field(window)
         val metric = "\$${window.metric}"
-        // A total or running window adds in double space like the core's; a rank orders the metric as it is (#7590).
-        // Decimal128 values beyond Double's range map to signed Infinity rather than failing `$toDouble`, matching
-        // core `GroupWindows.windowInput` so standalone totals fail as non-finite while shares collapse to null.
-        val number = windowDouble(metric)
         when (window) {
-            is DerivedExpression.Total -> summed(field, number, partition(window.within), sortBy = null, frame = null)
+            is DerivedExpression.Total -> summed(field, metric, partition(window.within), sortBy = null, frame = null)
             is DerivedExpression.Running -> {
                 val sortBy = runningOrder(window)
                 val frame = listOf<Any>(window.frame?.let { -(it - 1) } ?: "unbounded", "current")
                 if (window.function == RunningFunction.AVG) {
-                    listOf(
-                        windowFields(partition(window.within), sortBy, field, average(number, frame)),
-                        Document("\$set", Document(field, finiteDouble("\$$field"))),
-                    )
+                    averaged(field, metric, partition(window.within), sortBy, frame)
                 } else {
-                    summed(field, number, partition(window.within), sortBy, frame)
+                    summed(field, metric, partition(window.within), sortBy, frame)
                 }
             }
             is DerivedExpression.Rank -> ranked(field, window, metric)
@@ -70,27 +65,101 @@ internal class MongoWindows(private val query: AggregationQuery) {
     /** The end of the pipeline's window work: the `__wow_w` fields are no group's. */
     fun unset(): Bson = Document("\$unset", fields)
 
-    /** A sum, NULL when no value in the frame is one: `$sum` alone answers 0 for a frame of NULLs. */
+    /**
+     * A sum accumulated in Decimal128 over finite inputs alongside an exact count of non-finite inputs in the frame,
+     * matching core `RunningAccumulator`: intermediate sums of finite values such as `[1e308, 1e308, -1e308]` never
+     * overflow, sliding frames recover cleanly when a non-finite group leaves, and an empty/all-null frame is `null`.
+     */
     private fun summed(
         field: String,
-        metric: Any,
+        metric: String,
         partition: Document?,
         sortBy: Document?,
-        frame: List<Any>?
+        frame: List<Any>?,
     ): List<Bson> {
         val window = frame?.let { Document("window", Document("documents", it)) }
-        val sum = Document("\$sum", metric).apply { window?.let(::putAll) }
-        val present = Document("\$sum", Document("\$cond", listOf(Document("\$ne", listOf(metric, null)), 1, 0)))
+        val finite = finiteDecimal(metric)
+        val sum = Document("\$sum", finite).apply { window?.let(::putAll) }
+        val present = Document("\$sum", Document("\$cond", listOf(Document("\$isNumber", metric), 1, 0)))
             .apply { window?.let(::putAll) }
-        val counted = Document("\$cond", listOf(Document("\$eq", listOf("\$${field}_n", 0)), null, "\$$field"))
+        val nonFinite = nonFiniteCount(metric, window)
+        val output = Document(field, sum).append("${field}_n", present).append("${field}_nf", nonFinite)
+        val resolved = Document(
+            "\$cond",
+            listOf(
+                Document("\$eq", listOf("\$${field}_n", 0)),
+                null,
+                Document(
+                    "\$cond",
+                    listOf(
+                        Document("\$gt", listOf("\$${field}_nf", 0)),
+                        Double.POSITIVE_INFINITY,
+                        convertDouble("\$$field", onOutOfRange = signedNonFinite("\$\$value")),
+                    ),
+                ),
+            ),
+        )
         return listOf(
-            windowFields(partition, sortBy, Document(field, sum).append("${field}_n", present)),
-            Document("\$set", Document(field, counted)),
+            windowFields(partition, sortBy, output),
+            Document("\$set", Document(field, resolved)),
         )
     }
 
-    private fun average(metric: Any, frame: List<Any>): Document =
-        Document("\$avg", metric).append("window", Document("documents", frame))
+    /**
+     * A running average accumulated in Decimal128 over finite inputs alongside an exact count of non-finite inputs in
+     * the frame: finite pairs like `[1e308, 1e308]` keep their finite mean `1e308`, while any frame holding an
+     * out-of-range input (`±1e400`) becomes `null` and recovers once that group leaves a bounded frame.
+     */
+    private fun averaged(
+        field: String,
+        metric: String,
+        partition: Document?,
+        sortBy: Document?,
+        frame: List<Any>,
+    ): List<Bson> {
+        val window = Document("window", Document("documents", frame))
+        val avg = Document("\$avg", finiteDecimal(metric)).apply { putAll(window) }
+        val nonFinite = nonFiniteCount(metric, window)
+        val resolved = Document(
+            "\$cond",
+            listOf(
+                Document("\$gt", listOf("\$${field}_nf", 0)),
+                null,
+                convertDouble("\$$field", onOutOfRange = null),
+            ),
+        )
+        return listOf(
+            windowFields(partition, sortBy, Document(field, avg).append("${field}_nf", nonFinite)),
+            Document("\$set", Document(field, resolved)),
+        )
+    }
+
+    private fun nonFiniteCount(metric: String, window: Document?): Document = Document(
+        "\$sum",
+        Document(
+            "\$cond",
+            listOf(
+                Document(
+                    "\$and",
+                    listOf(
+                        Document("\$isNumber", metric),
+                        Document("\$not", listOf(inDoubleRange(metric))),
+                    ),
+                ),
+                1,
+                0,
+            ),
+        ),
+    ).apply { window?.let(::putAll) }
+
+    /** Finite double value of [metric] (with underflows mapped to `0.0`) promoted to `Decimal128`, or `null`. */
+    private fun finiteDecimal(metric: String): Document = Document(
+        "\$let",
+        Document("vars", Document("d", convertDouble(metric, onOutOfRange = null))).append(
+            "in",
+            Document("\$cond", listOf(Document("\$ne", listOf("\$\$d", null)), Document("\$toDecimal", "\$\$d"), null)),
+        ),
+    )
 
     /**
      * `$denseRank` orders by one field: a key that puts NULL past every value in the rank's direction, so a NULL
@@ -136,34 +205,6 @@ internal class MongoWindows(private val query: AggregationQuery) {
                 put("output", output)
             },
         )
-
-    private fun windowFields(partition: Document?, sortBy: Document?, field: String, output: Document): Bson =
-        windowFields(partition, sortBy, Document(field, output))
-
-    private fun windowDouble(metric: String): Document = Document(
-        "\$cond",
-        listOf(
-            Document("\$isNumber", metric),
-            Document(
-                "\$convert",
-                Document("input", metric)
-                    .append("to", "double")
-                    .append(
-                        "onError",
-                        Document(
-                            "\$cond",
-                            listOf(
-                                Document("\$lt", listOf(metric, 0)),
-                                Double.NEGATIVE_INFINITY,
-                                Double.POSITIVE_INFINITY,
-                            ),
-                        ),
-                    )
-                    .append("onNull", null),
-            ),
-            null,
-        ),
-    )
 }
 
 /** The windows of this expression, in tree order. */

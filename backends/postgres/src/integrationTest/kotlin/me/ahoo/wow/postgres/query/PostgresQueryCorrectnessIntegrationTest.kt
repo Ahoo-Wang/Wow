@@ -484,8 +484,18 @@ class PostgresQueryCorrectnessIntegrationTest {
     @Suppress("LongMethod")
     fun `percentile matches reference BigDecimal ceil ranks including boundary epsilons, nulls and filters`(): Unit =
         runBlocking {
-            val percentiles = listOf(0.5, 7.0, 12.5, 14.0, 49.99999999999999, 50.00000000000001, 55.0, 99.9)
-            val sizes = listOf(2, 8, 50, 100, 200, 1000)
+            val percentiles = listOf(
+                0.5,
+                7.0,
+                12.5,
+                14.0,
+                14.285714285714286,
+                49.99999999999999,
+                50.00000000000001,
+                55.0,
+                99.9,
+            )
+            val sizes = listOf(2, 7, 8, 14, 50, 100, 200, 1000)
             val hundred = BigDecimal.valueOf(100)
 
             val type = AggregateType("it_pg_pct_${freshSuffix()}", "order")
@@ -551,6 +561,61 @@ class PostgresQueryCorrectnessIntegrationTest {
                         .describedAs("dataset n=$n p=$p").isEqualTo(expected)
                 }
             }
+
+            // Excluded rows with out-of-range numeric values (1e400) must not fail a filtered percentile on either backend.
+            val filtType = AggregateType("it_pg_pct_filt_${freshSuffix()}", "order")
+            val filtStore = PostgresFixture.snapshotStore(filtType.context)
+            filtStore.createTable(filtType.name)
+            filtStore.save(
+                QueryFixtures.snapshot(
+                    filtType,
+                    "ok-1",
+                    """{"status":"OK","amount":10,"createdAt":${QueryFixtures.T0}}""",
+                ),
+            )
+            filtStore.save(
+                QueryFixtures.snapshot(
+                    filtType,
+                    "skip-huge",
+                    """{"status":"SKIP","amount":1e400,"createdAt":${QueryFixtures.T0}}""",
+                ),
+            )
+            val filtSnapBackend = checkNotNull(
+                PostgresSnapshotQueryStorage(PostgresFixture.dataSource, filtType.context).binding(filtType),
+            ).backend
+            val filtSnapSchema = QueryFixtures.schema(filtType, PostgresSnapshotStorageAdapter)
+            val filtSnapQuery = AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Percentile(
+                        AggregationExpression.Field(QueryField("state.amount")),
+                        50.0,
+                        "p50",
+                        filter = EqualFilter(QueryField("state.status"), "OK"),
+                    ),
+                ),
+            )
+            filtSnapBackend.aggregate(QueryAdmission.Trusted.aggregate(filtSnapQuery, filtSnapSchema))
+                .toList().single().path("p50").doubleValue().assert().isEqualTo(10.0)
+
+            val (filtDsBackend, filtDsSchema) = setupDataset(
+                PostgresFixture.dataSource,
+                listOf(
+                    Triple("OK", QueryFixtures.T0, BigDecimal("10")),
+                    Triple("SKIP", QueryFixtures.T0, BigDecimal("1e400")),
+                ),
+            )
+            val filtDsQuery = AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Percentile(
+                        AggregationExpression.Field(QueryField("amount")),
+                        50.0,
+                        "p50",
+                        filter = EqualFilter(QueryField("status"), "OK"),
+                    ),
+                ),
+            )
+            filtDsBackend.aggregate(QueryAdmission.Trusted.aggregate(filtDsQuery, filtDsSchema))
+                .toList().single().path("p50").doubleValue().assert().isEqualTo(10.0)
         }
 
     private fun cursorSpy(

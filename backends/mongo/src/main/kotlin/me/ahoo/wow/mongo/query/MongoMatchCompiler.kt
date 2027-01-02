@@ -385,14 +385,32 @@ internal object MongoMatchCompiler {
         scope: String?,
         useNullMarker: Boolean,
     ): Bson {
+        val flattened = mutableListOf<FilterExpression>()
+        flattenAnd(filter, flattened)
+        // Evaluate non-expression conjuncts before ExpressionFilter so excluded rows never touch computed operands,
+        // matching InMemoryFilters.checkedConjuncts regardless of written operand order.
+        val (computed, immediate) = flattened.partition(::hasExpressionFilter)
         if (!useNullMarker || scope != ROOT || admitted.model != QueryModel.SNAPSHOT) {
-            return Filters.and(filter.operands.map { compile(it, admitted, scope, useNullMarker) })
+            return Filters.and((immediate + computed).map { compile(it, admitted, scope, useNullMarker) })
         }
-        val (nulls, rest) = AccessFilters.declaredNulls(filter.operands) { admitted.field(it).logicalField }
+        val (nulls, rest) = AccessFilters.declaredNulls(immediate) { admitted.field(it).logicalField }
         val markers = nulls.map {
             Filters.eq(MongoSnapshotWrites.ACCESS_NULL, AccessFilters.declaredOf(admitted.field(it).logicalField))
         }
-        return Filters.and(markers + rest.map { compile(it, admitted, scope, useNullMarker) })
+        return Filters.and(markers + (rest + computed).map { compile(it, admitted, scope, useNullMarker) })
+    }
+
+    private fun flattenAnd(filter: FilterExpression, out: MutableList<FilterExpression>) {
+        if (filter is AndFilter) filter.operands.forEach { flattenAnd(it, out) } else out += filter
+    }
+
+    private fun hasExpressionFilter(filter: FilterExpression): Boolean = when (filter) {
+        is ExpressionFilter -> true
+        is AndFilter -> filter.operands.any(::hasExpressionFilter)
+        is OrFilter -> filter.operands.any(::hasExpressionFilter)
+        is NorFilter -> filter.operands.any(::hasExpressionFilter)
+        is ElementMatchFilter -> hasExpressionFilter(filter.predicate)
+        else -> false
     }
 
     /**

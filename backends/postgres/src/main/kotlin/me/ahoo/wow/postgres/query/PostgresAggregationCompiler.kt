@@ -38,7 +38,8 @@ import java.time.ZoneOffset
  * Three layers, each only when needed:
  * 1. the groups: each record, or each element of the expanded paths (`CROSS JOIN LATERAL jsonb_array_elements`),
  *    filtered, grouped by the group keys (`GROUP BY 1, 2, ...`) with count, sum, avg, min, max, var_pop, stddev_pop,
- *    `count(DISTINCT)`, `percentile_disc`, ANY, FIRST and LAST, each metric under its own `FILTER (WHERE ...)`;
+ *    `count(DISTINCT)`, exact-rank percentile via `array_agg`, ANY, FIRST and LAST, each metric under its own
+ *    `FILTER (WHERE ...)`;
  * 2. the derived metrics, computed from the columns of the groups;
  * 3. HAVING, the order of the groups (`NULLS FIRST` ascending, as the core orders them) and the window's limit.
  *

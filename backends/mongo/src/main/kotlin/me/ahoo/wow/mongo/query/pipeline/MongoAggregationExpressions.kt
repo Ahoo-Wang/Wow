@@ -49,43 +49,13 @@ internal fun distinctCountInput(expression: AggregationExpression, admitted: Adm
 internal fun AggregationExpression.toMongoExpression(admitted: AdmittedQuery<*>): Any = when (this) {
     is AggregationExpression.Field -> {
         val fieldReference = "\$${admitted.path(field)}"
-        val value = numericInput(fieldReference)
-        Document(
-            "\$let",
-            Document("vars", Document("value", value)).append(
-                "in",
-                Document(
-                    "\$cond",
-                    listOf(
-                        Document("\$isNumber", "\$\$value"),
-                        Document(
-                            "\$cond",
-                            listOf(
-                                Document(
-                                    "\$and",
-                                    listOf(
-                                        Document("\$gte", listOf("\$\$value", -Double.MAX_VALUE)),
-                                        Document("\$lte", listOf("\$\$value", Double.MAX_VALUE)),
-                                    ),
-                                ),
-                                Document(
-                                    "\$convert",
-                                    Document("input", "\$\$value")
-                                        .append("to", "double")
-                                        .append("onError", 0.0)
-                                        .append("onNull", null),
-                                ),
-                                // Stored numbers already non-finite or beyond Double's range must refuse the query
-                                // rather than silently dropping the record (StorageSupport.omitsComputedOverflow).
-                                Document(
-                                    "\$toDouble",
-                                    Document("\$concat", listOf("non-finite:", Document("\$type", "\$\$value"))),
-                                ),
-                            ),
-                        ),
-                        null,
-                    ),
-                ),
+        // Stored numbers already non-finite or beyond Double's range must refuse the query rather than silently
+        // dropping the record (StorageSupport.omitsComputedOverflow); in-range Decimal128 underflows become 0.0.
+        convertDouble(
+            numericInput(fieldReference),
+            onOutOfRange = Document(
+                "\$toDouble",
+                Document("\$concat", listOf("non-finite:", Document("\$type", "\$\$value"))),
             ),
         )
     }
@@ -95,6 +65,66 @@ internal fun AggregationExpression.toMongoExpression(admitted: AdmittedQuery<*>)
     is AggregationExpression.Binary ->
         nullSafeBinary(operator, left.toMongoExpression(admitted), right.toMongoExpression(admitted))
 }
+
+/**
+ * Converts [input] to a double in the same space as core's `nearestDouble()` / `computedOrNull()`:
+ * non-numbers become `null`; numbers in `[-Double.MAX_VALUE, Double.MAX_VALUE]` convert with `onError: 0.0`
+ * (so Decimal128 underflows such as `1e-330` become `0.0`); numbers beyond Double's range or non-finite evaluate
+ * [onOutOfRange] (which may reference `$$value`).
+ */
+internal fun convertDouble(input: Any, onOutOfRange: Any?): Document = Document(
+    "\$let",
+    Document("vars", Document("value", input)).append(
+        "in",
+        Document(
+            "\$cond",
+            listOf(
+                Document("\$isNumber", "\$\$value"),
+                Document(
+                    "\$cond",
+                    listOf(
+                        inDoubleRange("\$\$value"),
+                        Document(
+                            "\$convert",
+                            Document("input", "\$\$value")
+                                .append("to", "double")
+                                .append("onError", 0.0)
+                                .append("onNull", null),
+                        ),
+                        onOutOfRange,
+                    ),
+                ),
+                null,
+            ),
+        ),
+    ),
+)
+
+/** Whether [expression] is a finite number within IEEE-754 double bounds. */
+internal fun inDoubleRange(expression: Any): Document = Document(
+    "\$and",
+    listOf(
+        Document("\$gte", listOf(expression, -Double.MAX_VALUE)),
+        Document("\$lte", listOf(expression, Double.MAX_VALUE)),
+    ),
+)
+
+/** Maps an out-of-double-range or non-finite numeric [expression] to signed `±Infinity` or `NaN`. */
+internal fun signedNonFinite(expression: Any): Document = Document(
+    "\$cond",
+    listOf(
+        Document("\$eq", listOf(expression, expression)),
+        Document(
+            "\$cond",
+            listOf(
+                Document("\$lt", listOf(expression, 0)),
+                Double.NEGATIVE_INFINITY,
+                Double.POSITIVE_INFINITY,
+            ),
+        ),
+        Double.NaN,
+    ),
+)
 
 /**
  * `to − from` in [AggregationExpression.DateDiff.unit]: the difference of the two dates is in milliseconds, so the

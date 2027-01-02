@@ -283,11 +283,10 @@ internal object PostgresAggregationSql {
         }
         is AggregationMetric.Percentile -> {
             val expr = { target.computed(metric.expression) }
-            val sorted = "array_agg(${expr()} ORDER BY ${expr()}) " +
-                "FILTER (WHERE ${expr()} IS NOT NULL${andClause(target, metric.filter)})"
+            val sorted = "array_agg(${expr()} ORDER BY ${expr()} ASC NULLS LAST)${filterClause(target, metric.filter)}"
             val pct = parameters.bind(SqlParameter.Numeric(BigDecimal.valueOf(metric.percentile)))
             val total = "count(${expr()})${filterClause(target, metric.filter)}"
-            "($sorted)[GREATEST(1, ceil(($pct::numeric * $total) / 100)::integer)]"
+            "($sorted)[GREATEST(1, ceil($pct::numeric * $total * 0.01)::integer)]"
         }
         is AggregationMetric.Any -> target.anyMetric(metric, andClause(target, metric.filter))
         is AggregationMetric.Edge -> target.edgeMetric(metric, andClause(target, metric.filter))
