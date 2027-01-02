@@ -125,7 +125,8 @@ check() {
   refused "pullPolicy" --set image.pullPolicy=Sometimes
   refused "shutdwn|additional" --set shutdwn.marginSeconds=5
   refused "maxSkew" --set topologySpread.maxSkew=zero
-  refused "gatewayNamespace" --set networkPolicy.public.gatewayNamespace=Bad_NS
+  refused "gatewayNamespace" --set networkPolicy.public.gatewayNamespace=gateway
+  refused "sameNamespace" --set networkPolicy.public.sameNamespace=true
   # While the chart states that only the gateway reaches the public port, its Service is ClusterIP (#8456).
   refused "publicService.type is LoadBalancer" --set networkPolicy.public.onlyGateway=true \
     --set publicService.type=LoadBalancer

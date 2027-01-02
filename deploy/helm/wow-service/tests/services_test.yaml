@@ -4,7 +4,14 @@ templates:
 set:
   service.name: eshop-ordering-service
   image.repository: ghcr.io/example/eshop-ordering-server
-  networkPolicy.public.gatewayNamespace: gateway
+  # The gateway's pods in the gateway's namespace, named: the chart renders nothing without it.
+  networkPolicy.public.from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/component: gateway
 tests:
   - it: serves the public port as the service's name
     documentSelector:
@@ -66,7 +73,13 @@ tests:
 
   - it: refuses the default unnamed gateway namespace when rendered alone
     set:
-      networkPolicy.public.gatewayNamespace: ""
+      networkPolicy.public.from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ""
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
     asserts:
       - failedTemplate:
           errorPattern: "networkPolicy.public.from\\[0\\] names the gateway's namespace as \"\""

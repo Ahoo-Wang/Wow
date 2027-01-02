@@ -19,7 +19,7 @@ spec:
     - Ingress
   ingress:
     - from:
-        {{- include "wow-service.publicFrom" . | fromJsonArray | toYaml | nindent 8 }}
+        {{- toYaml .Values.networkPolicy.public.from | nindent 8 }}
       ports:
         - port: http
           protocol: TCP

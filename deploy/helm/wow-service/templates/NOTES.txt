@@ -7,7 +7,7 @@
 Clients reach its public port through the Service {{ $name }} (port {{ .Values.publicService.port }}).
 Its peers find its nodes by the SRV records _internal._tcp.{{ $name }}-cluster.{{ .Release.Namespace }}.svc.
 {{- if .Values.networkPolicy.enabled }}
-{{- if include "wow-service.publicFrom" . | fromJsonArray }}
+{{- if .Values.networkPolicy.public.from }}
 Its NetworkPolicies admit only the pods of networkPolicy.public.from to the public port.
 {{- else }}
 networkPolicy.public.from is empty: the public port admits every source. The internal port stays restricted.
@@ -49,7 +49,7 @@ until config states that only the gateway reaches it (COSEC_PIPELINE_IDENTITY_ON
 network makes it true.
 {{- end }}
 {{- end }}
-{{- if and .Values.networkPolicy.enabled (include "wow-service.publicFrom" . | fromJsonArray) (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "http") }}
+{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.public.from (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "http") }}
 The monitor scrapes the HTTP port: its scraper is admitted only through networkPolicy.public.from, which admits it to
 the service's API too. Serve the meters on a port of their own (the agent's exporter, metrics.port 9464) to keep it to
 the meters.

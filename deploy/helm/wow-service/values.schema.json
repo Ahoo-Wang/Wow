@@ -356,16 +356,6 @@
               "type": "boolean",
               "description": "Whether the chart states to CoSec that only the gateway reaches the public port (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH), which a service in wow.cosec.mode: gateway needs to start. Off by default: set it true once networkPolicy.public.from admits the gateway's pods alone, the cluster's network plugin enforces NetworkPolicy and nothing reaches the pods around the pod network; the chart then refuses it where its own objects contradict it. When the chart states the boundary itself (and neither config, settings nor env states CoSec's boundary), it also sets SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server, unless config, settings or env sets that key or the deprecated server.forward-headers-strategy: the gateway must overwrite the forwarded headers a client sends."
             },
-            "gatewayNamespace": {
-              "type": "string",
-              "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
-              "maxLength": 63,
-              "description": "The namespace the gateway runs in, when it is not the release's own. Applies to the chart's default public.from rule; mutually exclusive with sameNamespace and an explicit from."
-            },
-            "sameNamespace": {
-              "type": "boolean",
-              "description": "Whether the gateway runs in the release's own namespace, omitting namespaceSelector from the chart's default public.from rule. Mutually exclusive with gatewayNamespace and an explicit from."
-            },
             "from": {
               "type": "array",
               "items": {

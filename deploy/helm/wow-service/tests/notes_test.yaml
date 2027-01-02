@@ -4,6 +4,13 @@ templates:
 set:
   service.name: eshop-ordering-service
   image.repository: ghcr.io/example/eshop-ordering-server
+  networkPolicy.public.from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/component: gateway
 tests:
   - it: says nothing of the monitor when the meters are on a port of their own
     set:
@@ -15,7 +22,6 @@ tests:
   - it: warns that a monitor on the HTTP port admits its scraper to the API, with the policies on
     set:
       # Values the chart renders: the statement is off by default; with it, a monitor on the HTTP port is refused.
-      networkPolicy.public.gatewayNamespace: gateway
       metrics.port: 8080
       metrics.path: /actuator/prometheus
       metrics.podMonitor.enabled: true

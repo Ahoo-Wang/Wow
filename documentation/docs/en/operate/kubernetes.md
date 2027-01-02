@@ -8,7 +8,7 @@ outline: deep
 
 ::: tip 4-step Golden Path on Kubernetes (no Operator, no ZooKeeper, no consumer groups)
 1. **Generate contract-derived values & Dockerfile:** `./gradlew :<server>:generateWowHelmValues :<server>:generateWowDockerfile` — emits service name, peer contracts, and a non-root JDK 25 Dockerfile directly from your Manifest.
-2. **Add your environment `values.yaml`:** image, replicas, store Secret (`envFrom`), Kafka bootstrap servers, and `networkPolicy.public` gateway selector.
+2. **Add your environment `values.yaml`:** image, replicas, store Secret (`envFrom`), Kafka bootstrap servers, and `networkPolicy.public.from` gateway selector.
 3. **Install or upgrade with the official OCI chart:** `helm upgrade --install <release> oci://ghcr.io/ahoo-wang/wow-service --version <wow-version> -f build/wow/helm/values.yaml -f deploy/<service>/values.yaml --wait` (or render a plain Kustomize base via `generateWowKubernetes`).
 4. **Built-in production guardrails included out of the box:** auto-derived `terminationGracePeriodSeconds` (170 s default), non-root `readOnlyRootFilesystem`, strict `NetworkPolicy` isolation (plus CoSec `onlyGateway` validation), `PodDisruptionBudget`, Actuator probes, and optional HPA/KEDA/ServiceMonitor.
 :::
@@ -316,19 +316,10 @@ networkPolicy:
     # scraper `from` would have to admit; an internal port of the HTTP port's number. A statement you write in config,
     # settings or env instead is yours alone: the chart checks none of it.
     onlyGateway: false
-    # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
-    # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
-    # with a custom `from`.
-    gatewayNamespace: ""
-    # Set true when the gateway runs in the release's own namespace: omits namespaceSelector from the default `from`
-    # entry, admitting app.kubernetes.io/component: gateway pods in the release's namespace alone. Mutually exclusive
-    # with gatewayNamespace and with a custom `from`.
-    sameNamespace: false
     # Who reaches the public port: the gateway's pods, labelled app.kubernetes.io/component: gateway, in the gateway's
-    # namespace, which you name via gatewayNamespace, sameNamespace: true, or an explicit `from` here (the chart does
-    # not render while the default entry's namespace is empty). An entry names its namespace by
-    # kubernetes.io/metadata.name, the label Kubernetes sets to the namespace's name; leave the namespaceSelector out
-    # when the gateway runs in the release's own namespace.
+    # namespace, which you name here (the chart does not render while the default entry's namespace is empty). An entry
+    # names its namespace by kubernetes.io/metadata.name, the label Kubernetes sets to the namespace's name; leave the
+    # namespaceSelector out when the gateway runs in the release's own namespace.
     from:
       - namespaceSelector:
           matchLabels:
@@ -348,12 +339,18 @@ networkPolicy:
             app.kubernetes.io/name: prometheus
 ```
 
-- `<name>-public` admits the gateway's pods, labelled `app.kubernetes.io/component: gateway`, in the gateway's namespace, to the HTTP port. Name that namespace: the chart does not render until you do, since a rule by pod labels in any namespace lets the owner of each namespace label a pod as the gateway's, and in gateway mode this rule is the service's only authentication. With the default gateway label, set `networkPolicy.public.gatewayNamespace` to the gateway's namespace, or `networkPolicy.public.sameNamespace: true` when it runs in the release's own namespace, without repeating `from`; both are mutually exclusive with each other and with a custom `from`. To match different labels or multiple entries, set `networkPolicy.public.from` directly: an entry names its namespace by `kubernetes.io/metadata.name`, the label Kubernetes sets to the namespace's name, in its `namespaceSelector`'s `matchLabels` or as an `In` expression, and an entry without a `namespaceSelector` admits the pods of the release's own namespace. While `onlyGateway` is true every entry names its namespace; with it false any rule renders but the default's unnamed one, which admits no pod. An empty list (`from: []`) admits every source to the public port, for a service that clients reach without a gateway, while the internal port stays restricted; it is refused with `onlyGateway: true`, which it contradicts. `from: null` is refused either way.
+- `<name>-public` admits the gateway's pods, labelled `app.kubernetes.io/component: gateway`, in the gateway's namespace, to the HTTP port. Name that namespace in `networkPolicy.public.from`: the chart does not render until you do, since a rule by pod labels in any namespace lets the owner of each namespace label a pod as the gateway's, and in gateway mode this rule is the service's only authentication. An entry names its namespace by `kubernetes.io/metadata.name`, the label Kubernetes sets to the namespace's name, in its `namespaceSelector`'s `matchLabels` or as an `In` expression; an entry without a `namespaceSelector` admits the pods of the release's own namespace. While `onlyGateway` is true every entry names its namespace and its pods by their labels; with it false any rule renders but the default's unnamed one, which admits no pod. An empty list (`from: []`) admits every source to the public port, for a service that clients reach without a gateway, while the internal port stays restricted; it is refused with `onlyGateway: true`, which it contradicts. `from: null` is refused either way.
 
   ```yaml
   networkPolicy:
     public:
-      gatewayNamespace: gateway
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
   ```
 
   The chart tells CoSec that only the gateway reaches the public port when you set `networkPolicy.public.onlyGateway: true` (and neither `config`, `settings` nor `env` states CoSec's boundary itself), and not otherwise: it is off by default, since it is a fact about the network the chart cannot see. A service in gateway mode does not start until that statement is made, here or in `config`, `settings` or `env`: CoSec refuses, naming `cosec.pipeline.identity.only-gateway-can-reach`. Set it once `from` admits the gateway's pods alone, the cluster's network plugin enforces NetworkPolicy and nothing reaches the pods around the pod network ([Run services in gateway mode](./security#run-services-in-gateway-mode)). When the chart states the boundary itself, it also sets `SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server`, so the service records the client's address and not the gateway's: the gateway must overwrite the forwarded headers a client sends. If you state the boundary yourself in `config`, `settings` or `env`, set `SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server` explicitly when you want the client's address recorded. A strategy of your own in `config`, `settings` or `env`, under this key or the deprecated `server.forward-headers-strategy`, is kept; the chart does not see one set elsewhere, such as in the image, in `envFrom` or as a `-D` option in `javaOpts` ([Record the client address](./security#record-the-client-address)).

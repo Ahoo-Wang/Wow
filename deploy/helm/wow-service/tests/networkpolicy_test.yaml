@@ -193,10 +193,24 @@ tests:
             - port: http
               protocol: TCP
 
-  - it: admits the gateway's pods in gatewayNamespace when using the default from
+  - it: admits the gateway's pods in the release's own namespace when namespaceSelector is omitted
     documentSelector:
       path: metadata.name
       value: eshop-basket-service-public
+    set:
+      networkPolicy.public.from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
+    asserts:
+      - equal:
+          path: spec.ingress[0].from
+          value:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/component: gateway
+
+  - it: refuses removed networkPolicy.public.gatewayNamespace key via schema
     set:
       networkPolicy.public.gatewayNamespace: edge-gw
       networkPolicy.public.from:
@@ -207,20 +221,10 @@ tests:
             matchLabels:
               app.kubernetes.io/component: gateway
     asserts:
-      - equal:
-          path: spec.ingress[0].from
-          value:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: edge-gw
-              podSelector:
-                matchLabels:
-                  app.kubernetes.io/component: gateway
+      - failedTemplate:
+          errorPattern: "(?i)additional propert.*gatewayNamespace"
 
-  - it: omits namespaceSelector when sameNamespace is true with the default from
-    documentSelector:
-      path: metadata.name
-      value: eshop-basket-service-public
+  - it: refuses removed networkPolicy.public.sameNamespace key via schema
     set:
       networkPolicy.public.sameNamespace: true
       networkPolicy.public.from:
@@ -231,9 +235,5 @@ tests:
             matchLabels:
               app.kubernetes.io/component: gateway
     asserts:
-      - equal:
-          path: spec.ingress[0].from
-          value:
-            - podSelector:
-                matchLabels:
-                  app.kubernetes.io/component: gateway
+      - failedTemplate:
+          errorPattern: "(?i)additional propert.*sameNamespace"

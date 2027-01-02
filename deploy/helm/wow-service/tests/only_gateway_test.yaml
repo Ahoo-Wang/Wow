@@ -201,70 +201,19 @@ tests:
       - failedTemplate:
           errorPattern: "networkPolicy.public.from\\[0\\] names no namespace"
 
-  - it: makes the statement when gatewayNamespace names the gateway's namespace
-    set:
-      networkPolicy.public.gatewayNamespace: gateway
-    asserts:
-      - equal:
-          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
-          value: "true"
-
-  - it: makes the statement when sameNamespace opts into the release's own namespace
-    set:
-      networkPolicy.public.sameNamespace: true
-    asserts:
-      - equal:
-          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
-          value: "true"
-
-  - it: omits the statement when sameNamespace is true and onlyGateway is off
-    set:
-      networkPolicy.public.onlyGateway: false
-      networkPolicy.public.sameNamespace: true
-    asserts:
-      - notExists:
-          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
-
-  - it: refuses setting both gatewayNamespace and sameNamespace
-    set:
-      networkPolicy.public.gatewayNamespace: gateway
-      networkPolicy.public.sameNamespace: true
-    asserts:
-      - failedTemplate:
-          errorPattern: "networkPolicy.public.gatewayNamespace and networkPolicy.public.sameNamespace are both set"
-
-  - it: refuses combining gatewayNamespace with a custom from
-    set:
-      networkPolicy.public.gatewayNamespace: gateway
-      networkPolicy.public.from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/component: custom-gateway
-    asserts:
-      - failedTemplate:
-          errorPattern: "networkPolicy.public.gatewayNamespace cannot be combined with a custom networkPolicy.public.from"
-
-  - it: refuses combining sameNamespace with a custom from
-    set:
-      networkPolicy.public.sameNamespace: true
-      networkPolicy.public.from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: gateway
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/component: gateway
-    asserts:
-      - failedTemplate:
-          errorPattern: "networkPolicy.public.sameNamespace cannot be combined with a custom networkPolicy.public.from"
-
   # What the chart's own objects let around the gateway (#8456): a Service of a node's port or a load balancer, which
   # forwards to the public port what reaches a node or the load balancer, and a monitor on the HTTP port, whose scraper
   # must be admitted to the public port. Each row states onlyGateway itself, whatever its default.
   - it: refuses the statement for a NodePort public Service
     set:
       networkPolicy.public.onlyGateway: true
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: &gatewayFrom
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
       publicService.type: NodePort
     asserts:
       - failedTemplate:
@@ -273,7 +222,7 @@ tests:
   - it: refuses the statement for a LoadBalancer public Service
     set:
       networkPolicy.public.onlyGateway: true
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: *gatewayFrom
       publicService.type: LoadBalancer
     asserts:
       - failedTemplate:
@@ -282,7 +231,7 @@ tests:
   - it: refuses the statement for a ServiceMonitor that scrapes the HTTP port
     set:
       networkPolicy.public.onlyGateway: true
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: *gatewayFrom
       metrics.port: 8080
       metrics.path: /actuator/prometheus
       metrics.serviceMonitor.enabled: true
@@ -293,7 +242,7 @@ tests:
   - it: refuses the statement for a PodMonitor that scrapes the HTTP port
     set:
       networkPolicy.public.onlyGateway: true
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: *gatewayFrom
       metrics.port: 8080
       metrics.path: /actuator/prometheus
       metrics.podMonitor.enabled: true
@@ -304,7 +253,7 @@ tests:
   - it: makes the statement for a ClusterIP public Service and the meters on a port of their own
     set:
       networkPolicy.public.onlyGateway: true
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: *gatewayFrom
       publicService.type: ClusterIP
       metrics.serviceMonitor.enabled: true
       metrics.podMonitor.enabled: true
@@ -316,7 +265,7 @@ tests:
   - it: takes a LoadBalancer and a monitor on the HTTP port without the statement, onlyGateway off
     set:
       networkPolicy.public.onlyGateway: false
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: *gatewayFrom
       publicService.type: LoadBalancer
       metrics.port: 8080
       metrics.podMonitor.enabled: true
@@ -338,7 +287,7 @@ tests:
   - it: checks nothing when config states it, the operator's own statement
     set:
       networkPolicy.public.onlyGateway: true
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: *gatewayFrom
       publicService.type: LoadBalancer
       metrics.port: 8080
       metrics.serviceMonitor.enabled: true
@@ -351,7 +300,7 @@ tests:
   - it: checks nothing when settings state the boundary itself, without emitting a duplicate key
     set:
       networkPolicy.public.onlyGateway: true
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: *gatewayFrom
       publicService.type: LoadBalancer
       metrics.port: 8080
       metrics.serviceMonitor.enabled: true
@@ -363,7 +312,7 @@ tests:
   - it: checks nothing when env states the boundary itself, without emitting a duplicate key
     set:
       networkPolicy.public.onlyGateway: true
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: *gatewayFrom
       publicService.type: LoadBalancer
       metrics.port: 8080
       metrics.serviceMonitor.enabled: true
@@ -377,7 +326,7 @@ tests:
   - it: makes the statement for an empty type, which the Service renders ClusterIP
     set:
       networkPolicy.public.onlyGateway: true
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: *gatewayFrom
       publicService.type: null
     asserts:
       - equal:
@@ -387,7 +336,7 @@ tests:
   - it: refuses the statement for an internal port of the HTTP port's number, which the internal policy admits others to
     set:
       networkPolicy.public.onlyGateway: true
-      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from: *gatewayFrom
       ports.internal: 8080
     asserts:
       - failedTemplate:
