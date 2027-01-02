@@ -89,6 +89,9 @@ test('a Node script under scripts/ runs the static checks', () => {
   for (const path of [
     'scripts/patch-coverage-local.mjs',
     'scripts/patch-coverage-local.test.mjs',
+    'scripts/example.js',
+    'scripts/example.cjs',
+    'scripts/nested/example.mjs',
   ])
     assert.deepEqual(on([path]), ['typescript'], path);
   assert.ok(none(['scripts/validate_wow_skills.py']));

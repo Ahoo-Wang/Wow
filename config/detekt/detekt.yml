@@ -37,6 +37,26 @@ style:
       - reason: 'TODO comments belong in the issue tracker, not in source code.'
         value: 'TODO'
     allowedPatterns: ''
+  ForbiddenSuppress:
+    active: true
+    rules:
+      - 'LargeClass'
+    # Test source sets are outside the main-code ceiling; the four main files below are documented cohesive units
+    # (one-lock, one-grammar, or one-table) whose LargeClass suppressions require review in this file.
+    excludes:
+      - '**/src/test/**'
+      - '**/src/integrationTest/**'
+      - '**/src/testFixtures/**'
+      - '**/src/functionalTest/**'
+      - '**/src/signatureTest/**'
+      # one-grammar — query filter DSL operator surface
+      - '**/src/main/kotlin/me/ahoo/wow/api/query/dsl/FilterDsl.kt'
+      # one-grammar — flat dataset filter-to-SQL compiler
+      - '**/src/main/kotlin/me/ahoo/wow/postgres/query/PostgresDatasetFilterCompiler.kt'
+      # one-grammar — JSONB snapshot filter-to-SQL compiler
+      - '**/src/main/kotlin/me/ahoo/wow/postgres/query/PostgresFilterCompiler.kt'
+      # one-table — dataset aggregation conformance matrix
+      - '**/src/main/kotlin/me/ahoo/wow/query/tck/DatasetAggregationCases.kt'
   MaxLineLength:
     maxLineLength: 300
   ReturnCount:

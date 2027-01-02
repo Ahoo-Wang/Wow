@@ -616,7 +616,7 @@ const RULES = [
   [/^scripts\/eslint-max-lines\.mjs$/, [TYPESCRIPT, SDK]],
   // The repository's own Node scripts: the static checks. Their tests run with
   // the CI scripts' on every pull request, whatever its scope (ci-scripts).
-  [/^scripts\/[^/]+\.mjs$/, [TYPESCRIPT]],
+  [/^scripts\/.+\.(?:js|mjs|cjs)$/, [TYPESCRIPT]],
   // Other Gradle modules and prose.
   [
     /^(?:test|config|deploy|docs|skills|scripts|\.(?:agents|claude)\/skills)\//,

@@ -27,7 +27,12 @@ import com.tngtech.archunit.library.freeze.FreezingArchRule
 import com.tngtech.archunit.library.freeze.TextFileBasedViolationStore
 import com.tngtech.archunit.library.freeze.ViolationStore
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.Properties
+import java.util.UUID
 
 /**
  * ArchUnit structural rules for `core/runtime`, frozen with `FreezingArchRule` in shrinking-only mode.
@@ -84,9 +89,7 @@ object RuntimeStructureRules {
 
     /** Fails when [storeDir] holds a rule that is none of [rules]: no rule reads its violations any more. */
     fun checkStoreKeys(storeDir: File, rules: Collection<ArchRule> = frozenRules()) {
-        val stored = Properties()
-        File(storeDir, STORED_RULES).inputStream().use { stored.load(it) }
-        val retired = stored.stringPropertyNames() - rules.map { it.description }.toSet()
+        val retired = readStoredRules(storeDir).stringPropertyNames() - rules.map { it.description }.toSet()
         if (retired.isNotEmpty()) {
             throw AssertionError(
                 "ArchUnit frozen store $storeDir holds ${retired.size} rule(s) that no longer exist; delete each from " +
@@ -97,12 +100,23 @@ object RuntimeStructureRules {
 
     /**
      * Takes the violations of [rules] that [classes] no longer have out of [storeDir]. It writes only after every rule
-     * held: one new violation, whatever else is resolved, fails and leaves the files as they are.
+     * held: one new violation, whatever else is resolved, fails and leaves the files as they are. So does a write that
+     * fails: the rules are tightened all at once or not at all.
      */
     fun tightenStore(rules: List<ArchRule>, classes: JavaClasses, storeDir: File) {
+        tightenStore(rules, classes, storeDir, ::writeViolationLines)
+    }
+
+    /** [writeViolations] writes the violations that are left of one rule to a new file; only a test passes its own. */
+    internal fun tightenStore(
+        rules: List<ArchRule>,
+        classes: JavaClasses,
+        storeDir: File,
+        writeViolations: (File, List<String>) -> Unit,
+    ) {
         requireStore(storeDir)
         checkStoreKeys(storeDir, rules)
-        val store = TighteningViolationStore(storeDir)
+        val store = TighteningViolationStore(storeDir, writeViolations)
         rules.forEach { FreezingArchRule.freeze(it).persistIn(store).check(classes) }
         store.persist()
     }
@@ -112,7 +126,7 @@ object RuntimeStructureRules {
      * sorted, as the order of the import differs by file system. Only a test may: it takes new violations in.
      */
     internal fun writeInitialStore(rules: List<ArchRule>, classes: JavaClasses, storeDir: File) {
-        val store = textStore(storeDir, allowCreation = true)
+        val store = TextFileBasedViolationStore().apply { initialize(storeProperties(storeDir, allowCreation = true)) }
         rules.forEach { rule -> store.save(rule, rule.evaluate(classes).failureReport.details.sorted()) }
     }
 
@@ -163,6 +177,7 @@ object RuntimeStructureRules {
 }
 
 private const val STORED_RULES = "stored.rules"
+private val UNESCAPED_LINE_BREAK = Regex("""(?<!\\)\n""")
 
 private fun storeProperties(storeDir: File, allowCreation: Boolean) = Properties().apply {
     setProperty("default.path", storeDir.absolutePath)
@@ -170,24 +185,45 @@ private fun storeProperties(storeDir: File, allowCreation: Boolean) = Properties
     setProperty("default.allowStoreUpdate", "true")
 }
 
-private fun textStore(storeDir: File, allowCreation: Boolean = false) =
-    TextFileBasedViolationStore().apply { initialize(storeProperties(storeDir, allowCreation)) }
+/** The index of the store: the file of violations by the description of its rule. */
+private fun readStoredRules(storeDir: File) = Properties().apply {
+    File(storeDir, STORED_RULES).inputStream().use { load(it) }
+}
+
+/** In the format of [TextFileBasedViolationStore]: a line for each violation, with embedded newlines escaped. */
+private fun writeViolationLines(file: File, violations: List<String>) =
+    file.writeText(violations.joinToString("\n", postfix = "\n") { it.replace("\n", "\\\n") })
+
+private fun readViolationLines(file: File): List<String> =
+    file.readText().replace("\r\n", "\n")
+        .split(UNESCAPED_LINE_BREAK)
+        .filter { it.isNotBlank() }
+        .map { it.replace("\\\n", "\n") }
+
+/** Puts [staged] in the place of [target], in one step wherever the file system can. */
+private fun replaceFile(staged: Path, target: Path) {
+    try {
+        Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING)
+    }
+}
 
 /**
- * The text store of a directory, which `FreezingArchRule` only reads. It saves to its store when a rule is not in it
- * yet, which is refused here unless the rule holds, and when a stored violation is resolved ([narrow]).
+ * The text store of a directory, which `FreezingArchRule` only reads. Reads `stored.rules` directly from [storeDir]
+ * on each lookup so atomic index swaps are visible immediately (avoiding ArchUnit's process-wide path cache).
  */
 private abstract class ReadOnlyViolationStore(private val storeDir: File) : ViolationStore {
-    private val delegate = TextFileBasedViolationStore()
+    override fun initialize(properties: Properties) = Unit
 
-    /** `FreezingArchRule` passes what `archunit.properties` says, which does not know the directory. */
-    override fun initialize(properties: Properties) =
-        delegate.initialize(storeProperties(storeDir, allowCreation = false))
+    override fun contains(rule: ArchRule): Boolean = readStoredRules(storeDir).containsKey(rule.description)
 
-    override fun contains(rule: ArchRule): Boolean = delegate.contains(rule)
-
-    /** The file of a rule without violations reads as one blank line. */
-    override fun getViolations(rule: ArchRule): List<String> = delegate.getViolations(rule).filter { it.isNotBlank() }
+    override fun getViolations(rule: ArchRule): List<String> {
+        val fileName = requireNotNull(readStoredRules(storeDir).getProperty(rule.description)) {
+            "ArchUnit frozen store $storeDir has no entry for '${rule.description}'."
+        }
+        return readViolationLines(File(storeDir, fileName))
+    }
 
     override fun save(rule: ArchRule, violations: List<String>) {
         if (contains(rule)) return narrow(rule, violations)
@@ -208,23 +244,50 @@ private class ShrinkingViolationStore(storeDir: File) : ReadOnlyViolationStore(s
         val stale = getViolations(rule).toMutableList().apply { violations.forEach { remove(it) } }
         throw AssertionError(
             "ArchUnit frozen store has ${stale.size} resolved/stale violation(s) for '${rule.description}'; " +
-                "run ./gradlew :architecture:freezeRuntimeStructure to take them out of archunit_store:\n" +
+                "once any new violations are fixed, run ./gradlew :architecture:freezeRuntimeStructure to take them " +
+                "out of archunit_store:\n" +
                 stale.joinToString("\n"),
         )
     }
 }
 
 /** Keeps what is left of each rule's violations in memory until [persist] writes it. */
-private class TighteningViolationStore(private val storeDir: File) : ReadOnlyViolationStore(storeDir) {
+private class TighteningViolationStore(
+    private val storeDir: File,
+    private val writeViolations: (File, List<String>) -> Unit,
+) : ReadOnlyViolationStore(storeDir) {
     private val narrowed = mutableMapOf<ArchRule, List<String>>()
 
     override fun narrow(rule: ArchRule, violations: List<String>) {
         narrowed[rule] = violations
     }
 
+    /**
+     * Writes each rule's violations to a new file, then replaces the index that names the files, which publishes all
+     * of them in one step. A failure before that takes the new files back; the old ones go only after it.
+     */
     fun persist() {
-        val store = textStore(storeDir)
-        narrowed.forEach { (rule, violations) -> store.save(rule, violations) }
+        if (narrowed.isEmpty()) return
+        val stored = readStoredRules(storeDir)
+        val staged = mutableListOf<File>()
+        val superseded = mutableListOf<File>()
+        try {
+            narrowed.forEach { (rule, violations) ->
+                val file = File(storeDir, UUID.randomUUID().toString())
+                staged.add(file)
+                writeViolations(file, violations.sorted())
+                stored.getProperty(rule.description)?.let { superseded.add(File(storeDir, it)) }
+                stored.setProperty(rule.description, file.name)
+            }
+            val stagedIndex = Files.createTempFile(storeDir.toPath(), "$STORED_RULES.", ".tmp").toFile()
+            staged.add(stagedIndex)
+            stagedIndex.outputStream().use { stored.store(it, "") }
+            replaceFile(stagedIndex.toPath(), File(storeDir, STORED_RULES).toPath())
+        } catch (t: Throwable) {
+            staged.forEach { it.delete() }
+            throw t
+        }
+        superseded.forEach { it.delete() }
     }
 }
 

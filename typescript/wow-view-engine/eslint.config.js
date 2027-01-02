@@ -211,6 +211,10 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/**/*.jsx', 'theme-check/**/*.jsx'],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+  },
+  {
     // The repository's ceiling, for what the 500 below leaves out: the message
     // catalogues, the three public entries, JavaScript and the theme check.
     files: [

@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.IOException
 import java.util.Properties
 
 class RuntimeStructureRulesTest {
@@ -152,8 +153,45 @@ class RuntimeStructureRulesTest {
         frozen.writeLines(violations + RESOLVED)
 
         RuntimeStructureRules.tightenStore(listOf(cycleRule), fixtures, store)
-        frozen.readLines().assert().isEqualTo(violations)
+        // What is left is in a new file, and the one it supersedes is gone.
+        val tightened = store.frozenFile(cycleRule)
+        tightened.readLines().assert().isEqualTo(violations)
+        frozen.exists().assert().isFalse()
+        store.texts().keys.assert().containsExactlyInAnyOrder(STORED_RULES, tightened.name)
         RuntimeStructureRules.checkFrozen(cycleRule, fixtures, store, listOf(cycleRule))
+
+        // With nothing resolved it writes nothing.
+        val before = store.texts()
+        RuntimeStructureRules.tightenStore(listOf(cycleRule), fixtures, store)
+        store.texts().assert().isEqualTo(before)
+    }
+
+    @Test
+    fun `tightenStore should leave the previous store intact when a staged write fails`(@TempDir store: File) {
+        val rules = listOf(cycleRule, nodeRule)
+        RuntimeStructureRules.writeInitialStore(rules, fixtures, store)
+        rules.map { store.frozenFile(it) }.forEach { it.writeLines(it.readLines() + RESOLVED) }
+        val before = store.texts()
+
+        val staged = mutableListOf<File>()
+        assertThrows<IOException> {
+            RuntimeStructureRules.tightenStore(rules, fixtures, store) { file, violations ->
+                // It fails after writing, so that the second file is there to be taken back as well.
+                file.writeLines(violations)
+                staged.add(file)
+                if (staged.size == 2) throw IOException("No space left on device")
+            }
+        }
+        staged.assert().hasSize(2)
+        store.texts().assert().isEqualTo(before)
+        rules.forEach { rule ->
+            assertThrows<AssertionError> { RuntimeStructureRules.checkFrozen(rule, fixtures, store, rules) }
+                .message.assert().contains("1 resolved/stale", RESOLVED)
+        }
+
+        // The same store tightens once the writes succeed.
+        RuntimeStructureRules.tightenStore(rules, fixtures, store)
+        rules.forEach { RuntimeStructureRules.checkFrozen(it, fixtures, store, rules) }
     }
 
     @Test

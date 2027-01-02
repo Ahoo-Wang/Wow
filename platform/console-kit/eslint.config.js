@@ -48,6 +48,10 @@ export default tseslint.config([
     },
   },
   {
+    files: ["**/*.jsx"],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+  },
+  {
     files: ["**/*.{ts,tsx,js,jsx,mjs,cjs}"],
     ignores: [
       "*.config.*",

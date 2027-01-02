@@ -43,8 +43,8 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/**/*.{ts,tsx,js,jsx,mjs,cjs}'],
-    ignores: ['**/*.{test,spec,stories}.{ts,tsx,js,jsx,mjs,cjs}'],
+    files: ['src/**/*.{ts,tsx,js,mjs,cjs}'],
+    ignores: ['**/*.{test,spec,stories}.{ts,tsx,js,mjs,cjs}'],
     rules: {
       'max-lines': [
         'error',

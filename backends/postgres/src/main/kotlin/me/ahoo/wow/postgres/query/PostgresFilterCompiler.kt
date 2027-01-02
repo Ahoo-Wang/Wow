@@ -80,7 +80,7 @@ import java.math.BigDecimal
  * Fields inside an `ELEMENT_MATCH` or an expanded aggregation element read the element: [enter] maps the element's
  * physical container to the SQL alias of the element row.
  */
-@Suppress("LargeClass") // LargeClass: one-grammar — JSONB snapshot filter-to-SQL compiler
+@Suppress("LargeClass")
 internal class PostgresFilterCompiler(
     private val query: AdmittedQuery<*>,
     private val parameters: SqlParameters,

@@ -18,7 +18,11 @@ import globals from 'globals';
 // has its own eslint.config.js, and `pnpm lint` runs ESLint inside each package.
 export default [
   {
-    files: ['eslint.config.js', '.github/scripts/**/*.mjs', 'scripts/**/*.mjs'],
+    files: [
+      'eslint.config.js',
+      '.github/scripts/**/*.mjs',
+      'scripts/**/*.{js,mjs,cjs}',
+    ],
     ...js.configs.recommended,
     languageOptions: {
       ecmaVersion: 2022,
@@ -27,11 +31,15 @@ export default [
     },
   },
   {
+    files: ['scripts/**/*.cjs'],
+    languageOptions: { sourceType: 'commonjs', globals: globals.node },
+  },
+  {
     // The CI checks and benchmark harnesses in .github/ are left out: they are
     // the repository's own tooling, shipped in no product, and several are far
     // over 600 code lines.
-    files: ['eslint.config.js', 'scripts/**/*.mjs'],
-    ignores: ['**/*.test.mjs'],
+    files: ['eslint.config.js', 'scripts/**/*.{js,mjs,cjs}'],
+    ignores: ['**/*.test.{js,mjs,cjs}'],
     rules: {
       'max-lines': [
         'error',

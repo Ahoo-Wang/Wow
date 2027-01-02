@@ -87,10 +87,10 @@ Checks already hold module boundaries, compatibility code and internal types on 
 
 ## Moving code
 
-Checks hold main code to 600 code lines, and what is over them only shrinks:
+Checks hold main code to 600 code lines; ESLint overrides and frozen runtime rules only shrink:
 
-- Detekt `LargeClass` refuses a larger Kotlin class (comments, blank lines and imports aside). `:architecture:test` requires a `// LargeClass: one-lock|one-grammar|one-table — <reason>` comment beside each `@Suppress("LargeClass")` in main code.
-- ESLint `max-lines` refuses a larger TypeScript or workspace script file. Lint holds each higher ceiling in an `eslint.config.js` to what its file has, so it shrinks with the file.
+- Detekt `LargeClass` refuses a larger Kotlin class (comments, blank lines and imports aside), and `ForbiddenSuppress` blocks `@Suppress("LargeClass")` in main code outside the documented `one-lock`/`one-grammar`/`one-table` exclusions in `config/detekt/detekt.yml`.
+- ESLint `max-lines` refuses a larger TypeScript, JavaScript, or root script file. Lint holds each higher ceiling in an `eslint.config.js` to what its file has, so it shrinks with the file.
 - `:architecture:check` freezes the cyclic package edges of `core/runtime` and its dependencies onto `me.ahoo.wow.runtime.node..`.
 
 Never split one monitor across files by passing a lock or a concrete owner into a helper slice. When a file has to be split:

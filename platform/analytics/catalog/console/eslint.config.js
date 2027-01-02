@@ -42,6 +42,10 @@ export default tseslint.config([
     rules: { "no-restricted-imports": ["error", engineEntries("|testing")] },
   },
   {
+    files: ["**/*.jsx"],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+  },
+  {
     // Every source but tests, configs, and what is generated or vendored.
     files: ["**/*.{ts,tsx,js,jsx,mjs,cjs}"],
     ignores: [
