@@ -74,7 +74,7 @@ The body carries `Review: deep <commit> <findings of medium or above> <link>`, `
 
 ## What a review holds a change to
 
-Checks already hold module boundaries, compatibility code and internal types on public signatures (`:architecture`), ABI dumps (`checkKotlinAbi`), and file size and licence headers (`repo-hygiene.mjs`). A review spends its time on what no check sees, and verifies what the body claims: it compares the lines, reads the dump ([how](documentation/designs/06-modules.md#7-接口清单)), opens the run.
+Checks already hold module boundaries, compatibility code and internal types on public signatures (`:architecture`), ABI dumps (`checkKotlinAbi`), code size (`detekt` and ESLint), and licence headers (`repo-hygiene.mjs`). A review spends its time on what no check sees, and verifies what the body claims: it compares the lines, reads the dump ([how](documentation/designs/06-modules.md#7-接口清单)), opens the run.
 
 - **One source.** Does this rule already live somewhere? Call it, or say why it must be written twice and hold both to one conformance test. Code that looks alike but would change for different reasons stays apart.
 - **The right place.** New code and a fix alike go into the layer and the class that own the matter, not to the call site. No branch by backend or type where a port can carry the difference. What an object can do is asked of the object, through a member that answers "cannot" by default, not guessed from its class or its wiring. A default on a `@WowSpi` port that answers as if the thing were done is a defect: a wrapper that forgets to pass the call on loses it without a word (#9787, #8560). Look at every wrapper of the port. Masking and access are decided once, where data crosses the boundary, not again in each caller.
@@ -87,7 +87,7 @@ Checks already hold module boundaries, compatibility code and internal types on 
 
 ## Moving code
 
-`repo-hygiene.mjs` refuses a new main source over 600 lines and lets no older one grow. When a file has to be split:
+Detekt `LargeClass` and ESLint `max-lines` refuse a main source over 600 code lines (comments, blank lines and Kotlin headers aside); existing TypeScript ceilings in `eslint.config.js` and frozen runtime structure violations in `:architecture` only shrink. A `@Suppress("LargeClass")` in main Kotlin code must carry an adjacent `// LargeClass: one-lock|one-grammar|one-table — <reason>` comment; never split one monitor across files by passing a lock or a concrete owner (`this`) into a helper slice. When a file has to be split:
 
 - The pull request only moves. Compare the removed lines with the added ones, ignoring whitespace, and list in the body every line that is not a move.
 - Move a responsibility with one reason to change, together with the lock that guards its state. When that would open most of its owner's private state, or cut through decisions made under one lock, leave it whole and say why.

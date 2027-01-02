@@ -98,7 +98,7 @@ test('some paths ask for a level by themselves, and some for none at any size', 
       'typescript/wow-view-engine/src/record/compile.ts',
       `${COMPILER}/aggregate/AccessResolver.kt`,
       // CI, build, deployment and rulers.
-      '.github/file-size-ratchet.json',
+      'test/architecture/src/signatureTest/resources/archunit_store/stored.rules',
       '.github/scripts/repo-hygiene.test.mjs',
       '.github/workflows/soak.yml',
       'codecov.yml',
@@ -624,7 +624,10 @@ test("whatever else a dependency bot's branch changes is read as anyone's", () =
     // Code and limits.
     'main code': modified('core/spi/src/main/A.kt', '-val a = 1', '+val a = 2'),
     'a check script': modified('.github/scripts/ci-scope.mjs', '+x'),
-    'an exception list': modified('.github/file-size-ratchet.json', '+1'),
+    'an exception list': modified(
+      'test/architecture/src/signatureTest/resources/archunit_store/stored.rules',
+      '+1',
+    ),
     'the limits of coverage': modified('codecov.yml', '+x'),
     // Nothing tells what these change, or it is no change of a line.
     ...Object.fromEntries(

@@ -226,6 +226,13 @@ export default tseslint.config(
     },
   },
   {
+    // The three public entries, outside the 500 above, keep the repository's ceiling.
+    files: ['src/index.ts', 'src/react/index.ts', 'src/ui/index.ts'],
+    rules: {
+      'max-lines': ['error', { max: 600, ...countCode }],
+    },
+  },
+  {
     // 函数长度绊线只管 src；测试与 story 不在其列。vendored 目录已由顶部 ignores 排除。
     files: ['src/**/*.{ts,tsx}'],
     rules: {

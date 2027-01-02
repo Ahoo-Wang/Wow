@@ -202,6 +202,7 @@ val signatureTest: SourceSet by sourceSets.creating {
 }
 
 dependencies {
+    "signatureTestImplementation"(libs.archunit.junit5)
     // Reads a class file's Kotlin metadata without loading the class.
     "signatureTestImplementation"(libs.asm)
     "signatureTestImplementation"(libs.kotlin.metadata.jvm)
@@ -222,9 +223,24 @@ val signatureTestTask = tasks.register<Test>("signatureTest") {
     inputs.files(dumped.map { File(it.projectDir, "api") })
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("abiDumps")
+    inputs.files(fileTree("src/signatureTest/resources"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .ignoreEmptyDirectories()
+        .withPropertyName("archunitStore")
 }
 
 tasks.named("check") { dependsOn(signatureTestTask) }
+
+// RuntimeStructureRulesTest only reads the frozen store: this task writes it, when a violation is resolved. What the
+// store gains is for the review to refuse.
+tasks.register<JavaExec>("freezeRuntimeStructure") {
+    description = "Writes the structural violations core/runtime has now to the frozen ArchUnit store."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    dependsOn(":runtime:compileKotlin")
+    classpath = signatureTest.runtimeClasspath
+    mainClass.set("me.ahoo.wow.architecture.RuntimeStructureRulesKt")
+    args(rootDir.path)
+}
 
 // detekt, which `check` runs, reads the signature rule's sources beside the unit tests'.
 configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> { source.from("src/signatureTest/kotlin") }

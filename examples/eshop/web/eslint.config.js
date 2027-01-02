@@ -23,6 +23,26 @@ export default tseslint.config([
     },
   },
   {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/**/*.{test,spec,stories}.{ts,tsx}"],
+    rules: {
+      "max-lines": [
+        "error",
+        { max: 600, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
+  {
+    // Over 600 code lines, at the count it has: the ceiling only shrinks.
+    files: ["src/pages/AdminPage.tsx"],
+    rules: {
+      "max-lines": [
+        "error",
+        { max: 797, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
+  {
     files: ["e2e/**/*.ts", "*.config.ts", "scripts/**/*.mjs"],
     extends: [js.configs.recommended, tseslint.configs.recommended],
     languageOptions: { globals: globals.node },

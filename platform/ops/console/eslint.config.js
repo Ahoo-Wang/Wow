@@ -17,6 +17,19 @@ const engineEntries = (extra) => ({
   ],
 });
 
+const maxCodeLines = (max) => ({
+  "max-lines": ["error", { max, skipBlankLines: true, skipComments: true }],
+});
+
+// Sources over 600 code lines, each at the count it has: a ceiling only shrinks.
+const grandfathered = {
+  "src/pages/TopologyPage.tsx": 1113,
+  "src/topology/TopologyInspector.tsx": 729,
+  "src/topology/TopologyL1Canvas.tsx": 624,
+  "src/topology/TopologyL2Canvas.tsx": 844,
+  "src/topology/topologyGraph.ts": 1205,
+};
+
 export default tseslint.config([
   globalIgnores(["dist", "coverage", "test-results", "playwright-report"]),
   {
@@ -40,6 +53,20 @@ export default tseslint.config([
     files: ["src/**/*.test.{ts,tsx}"],
     rules: { "no-restricted-imports": ["error", engineEntries("|testing")] },
   },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: [
+      "src/generated/**",
+      "src/components/ui/**",
+      "src/**/*.{test,spec,stories}.{ts,tsx}",
+      "src/**/testing.{ts,tsx}",
+    ],
+    rules: maxCodeLines(600),
+  },
+  ...Object.entries(grandfathered).map(([file, max]) => ({
+    files: [file],
+    rules: maxCodeLines(max),
+  })),
   {
     files: ["*.config.ts", "e2e/**/*.ts"],
     languageOptions: { globals: globals.node },

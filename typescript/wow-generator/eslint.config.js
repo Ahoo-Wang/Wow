@@ -149,4 +149,24 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['**/*.{test,spec}.ts'],
+    rules: {
+      'max-lines': [
+        'error',
+        { max: 600, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
+  {
+    // Over 600 code lines, at the count it has: the ceiling only shrinks.
+    files: ['src/manifest/schemaTypes.ts'],
+    rules: {
+      'max-lines': [
+        'error',
+        { max: 709, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
 );

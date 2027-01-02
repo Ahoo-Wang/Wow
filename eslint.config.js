@@ -26,4 +26,14 @@ export default [
       globals: globals.node,
     },
   },
+  {
+    files: ['eslint.config.js', 'scripts/**/*.mjs'],
+    ignores: ['**/*.test.mjs'],
+    rules: {
+      'max-lines': [
+        'error',
+        { max: 600, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
 ];

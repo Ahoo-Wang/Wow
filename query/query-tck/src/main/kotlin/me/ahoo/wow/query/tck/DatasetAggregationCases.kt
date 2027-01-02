@@ -81,7 +81,7 @@ import java.time.ZoneId
  * of families it is part of.
  */
 @WowSpi
-@Suppress("LargeClass")
+@Suppress("LargeClass") // LargeClass: one-table — dataset aggregation conformance matrix
 abstract class DatasetAggregationCases internal constructor() : DatasetRecordCases() {
     @Test
     fun `groups count, sum, average, bound, distinct-count and pick the first and last records`() = blocking {

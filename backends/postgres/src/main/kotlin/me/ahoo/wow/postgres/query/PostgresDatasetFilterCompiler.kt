@@ -74,7 +74,7 @@ import me.ahoo.wow.query.backend.toBigDecimalOrNull as coerceBigDecimalOrNull
  * `NULL` or `cardinality = 0`; `is-not-null` and `exists` require a non-null array with `cardinality > 0`, matching
  * `AbsentValues.AS_MISSING`).
  */
-@Suppress("LargeClass")
+@Suppress("LargeClass") // LargeClass: one-grammar — flat dataset filter-to-SQL compiler
 internal class PostgresDatasetFilterCompiler(
     private val admitted: AdmittedQuery<*>,
     private val table: PostgresDatasetTable,

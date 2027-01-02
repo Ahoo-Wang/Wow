@@ -212,7 +212,13 @@ test('the issue lists what the patrol reads, by number', () => {
       pull(16, { files: source(500), body: 'Review: deep abcdef1 1' }),
       pull(17, { files: [file('RELEASING.md')] }),
       pull(18, { files: [file('.github/RULES.md')] }),
-      pull(14, { files: [file('.github/file-size-ratchet.json')] }),
+      pull(14, {
+        files: [
+          file(
+            'test/architecture/src/signatureTest/resources/archunit_store/stored.rules',
+          ),
+        ],
+      }),
       pull(15, { files: [file('.github/scripts/ci-scope.mjs')] }),
       pull(19, { files: [file('.github/workflows/soak.yml')] }),
       pull(20, { files: [file('core/runtime/build.gradle.kts')] }),

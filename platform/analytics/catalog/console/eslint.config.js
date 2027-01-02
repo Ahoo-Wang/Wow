@@ -42,6 +42,21 @@ export default tseslint.config([
     rules: { "no-restricted-imports": ["error", engineEntries("|testing")] },
   },
   {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: [
+      "src/generated/**",
+      "src/components/ui/**",
+      "src/**/*.{test,spec,stories}.{ts,tsx}",
+      "src/**/testing.{ts,tsx}",
+    ],
+    rules: {
+      "max-lines": [
+        "error",
+        { max: 600, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
+  {
     files: ["*.config.ts", "e2e/**/*.ts"],
     languageOptions: { globals: globals.node },
   },

@@ -91,7 +91,7 @@ import kotlin.time.Duration
  *   a collection, its block naming fields relative to an element. A field under the element's own path, such as a
  *   generated `STATE__ITEMS__PRODUCT_ID` inside `STATE__ITEMS.elementMatch { }`, is read relative to it.
  */
-@Suppress("LargeClass")
+@Suppress("LargeClass") // LargeClass: one-grammar — query filter DSL operator surface
 @QueryDslMarker
 class FilterDsl internal constructor(
     /** The path [path] scopes this block's relative fields to; `null` outside any. */

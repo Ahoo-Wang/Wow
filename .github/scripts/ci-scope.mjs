@@ -110,7 +110,6 @@ export const EXEMPT_CI_SCRIPTS = new Set([
   '.github/scripts/docs-reference-kotlin.mjs',
   '.github/scripts/docs-reference-typescript.mjs',
   '.github/scripts/dokka-reuse.mjs',
-  '.github/scripts/file-size-ratchet.mjs',
   '.github/scripts/repo-hygiene.mjs',
   // PR-labeler, PR-safety, and nightly-triage scripts (not run by ci.yml).
   '.github/scripts/breaking-label.mjs',
