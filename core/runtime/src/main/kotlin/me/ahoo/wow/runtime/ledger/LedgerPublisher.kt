@@ -91,8 +91,9 @@ import kotlin.time.Duration.Companion.seconds
  *   `parkingId` and, when answering an operator command, [LedgerEntry.answering]. A plain standing entry's request id
  *   is a digest of the ops id, its visible content, and its ledger `revision` (no wall-clock time), so restarts and
  *   rebalances at the same revision deduplicate in ops while any ledger mutation (including reversible transitions such
- *   as `A -> B -> A`) naturally advances `revision` and yields a distinct request id. An operator answer carries its
- *   command id in both the entry (`answering`) and request id; a parking told again after another one goes under a
+ *   as `A -> B -> A`) naturally advances `revision` and yields a distinct request id. An operator answer carries the ops
+ *   `Parked` request commit version (`replyTo.version`) in both the entry (`answering`) and request id; a parking told
+ *   again after another one goes under a
  *   fresh one-shot nonce; each confirmation goes under a fresh id of its own; and each [reconcile] period uses its
  *   restart-stable period bucket so host config rollbacks self-heal within one period. The ops aggregate orders
  *   records of the same parking by `revision` alone (never `recordedAt`), ignores unchanged non-answer records, and
@@ -227,13 +228,15 @@ class LedgerPublisher internal constructor(
         )
         observed.revision = maxOf(observed.revision, view.entry.revision)
         observed.pendingAnswer = PendingAnswer(answer, view.entry.revision)
+        observed.told.add(view.entry.parkingId).flatMap { endOf(key, it) }.forEach { unsent.keep(it) }
         published[key] = observed
     }
 
     /**
-     * Publishes that [subscription] no longer parks [ref] as [parkingId], since [outcome]; [answering], the id of the
-     * operator's action this publishes the outcome of, or null. Another parking of [ref] ops was told of is left as it
-     * is.
+     * Publishes that [subscription] no longer parks [ref] as [parkingId], since [outcome]; [answering], the token of
+     * the operator's action this publishes the outcome of, or null. While publication is closed, an explicit
+     * [answering] resolution is kept in [unsent] so the reopen scan delivers it. Another parking of [ref] ops was told
+     * of is left as it is.
      */
     @InternalWowApi
     suspend fun resolved(
@@ -243,11 +246,18 @@ class LedgerPublisher internal constructor(
         parkingId: String,
         answering: String? = null,
     ) {
-        if (!open) return
+        val answer = answering?.takeIf { it.isNotBlank() }
         lock.withLock {
             val key = ParkedKey(subscription, ref)
+            if (!open) {
+                if (answer != null) {
+                    forgetTold(key, parkingId)
+                    unsent.keep(unsentOf(key, parkingId, outcome, answer))
+                }
+                return
+            }
             forgetTold(key, parkingId)
-            publishResolved(unsentOf(key, parkingId, outcome, answering))
+            publishResolved(unsentOf(key, parkingId, outcome, answer))
         }
     }
 

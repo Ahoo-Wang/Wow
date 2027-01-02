@@ -48,8 +48,8 @@ import me.ahoo.wow.api.annotation.Poko
  * - [recordedAt]: when the service published it (epoch milliseconds), informational only (never used for ordering).
  * - [revision]: the owning ledger's monotonic revision for this [parkingId] (`ParkedAggregate.revision`), starting at 0;
  *   an out-of-order record of an older revision for the same parking is ignored regardless of node clocks.
- * - [answering]: the id of the operator's ledger command this record answers, or null when published by a scan, notice,
- *   confirmation or drift reconciliation.
+ * - [answering]: the version of the ops `Parked` commit that recorded the operator request (`replyTo.version`), or null
+ *   when published by a scan, notice, confirmation or drift reconciliation.
  *
  * Fields may be added: the runtime's ledger publisher builds it, and a reader reads it from its JSON; the
  * constructor is internal to Wow.

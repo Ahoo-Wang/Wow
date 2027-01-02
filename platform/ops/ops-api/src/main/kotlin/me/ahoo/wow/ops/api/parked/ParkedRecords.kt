@@ -49,7 +49,8 @@ data class EntryRetrySpec(
  * its [nextRetryAt], what an operator marked it ([recoverable]) or asked of it ([request]), its [status] (`scheduled`,
  * `exhausted` or `unrecoverable`), when the service published it ([recordedAt], informational only), its monotonic
  * ledger [revision] for [parkingId] (ordering records of the same parking regardless of node clocks), and [answering],
- * the id of the operator's ledger command this record answers, or null; the entry's command topic is [context]'s.
+ * the version of the ops `Parked` commit that recorded the operator request (`replyTo.version`), or null; the entry's
+ * command topic is [context]'s.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */

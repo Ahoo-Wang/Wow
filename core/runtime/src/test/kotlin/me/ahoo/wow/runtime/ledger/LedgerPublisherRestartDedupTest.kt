@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.ledger
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.ledger.LedgerEntry
+import me.ahoo.wow.api.ledger.LedgerResolution
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -242,6 +243,66 @@ class LedgerPublisherRestartDedupTest {
             sent.size.assert().isEqualTo(1)
             ClusterCodec.mapper.treeToValue(sent.single().record, LedgerEntry::class.java)
                 .answering.assert().isEqualTo("4")
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `an explicit operator resolution while automatic publication is closed is delivered when the gate opens`():
+        Unit = runBlocking {
+        val sent = CopyOnWriteArrayList<CommandWire>()
+        val gated = LedgerPublisher(
+            SERVICE,
+            LedgerPublishing(automatic = true),
+            ops,
+            { sent += it },
+            clock,
+            available = { false },
+        )
+        gated.open.assert().isFalse()
+        gated.resolved(ID, cart("x1"), LedgerResolution.NOT_PARKED, "park-1", answering = "5")
+        sent.assert().isEmpty()
+
+        gated.refresh { true }
+        sent.size.assert().isEqualTo(1)
+        sent.single().type.assert().isEqualTo("ops.parked.RecordResolved")
+        val resolution = ClusterCodec.mapper.treeToValue(sent.single().record, LedgerResolution::class.java)
+        resolution.outcome.assert().isEqualTo(LedgerResolution.NOT_PARKED)
+        resolution.parkingId.assert().isEqualTo("park-1")
+    }
+
+    @Test
+    fun `a closed-gate remembered answer whose parking resolves before reopen emits RecordResolved and stops tracking`():
+        Unit = runBlocking {
+        try {
+            appender.append("x1")
+            runtime.start(setOf(0, 1))
+            eventually { ledger.list(ID).size == 1 }
+            val sent = CopyOnWriteArrayList<CommandWire>()
+            val gated = LedgerPublisher(
+                SERVICE,
+                LedgerPublishing(automatic = true),
+                ops,
+                { sent += it },
+                clock,
+                available = { false },
+            )
+            val view = checkNotNull(ops.get(ID, cart("x1")))
+            val parkingId = view.entry.parkingId
+            gated.parked(view, answering = "4")
+            // Entry leaves the ledger before the gate opens.
+            ops.skip(ID, cart("x1"), parkingId).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+            sent.assert().isEmpty()
+
+            gated.refresh { true }
+            sent.size.assert().isEqualTo(1)
+            sent.single().type.assert().isEqualTo("ops.parked.RecordResolved")
+            ClusterCodec.mapper.treeToValue(sent.single().record, LedgerResolution::class.java)
+                .parkingId.assert().isEqualTo(parkingId)
+            // Follow-up scan sends nothing more.
+            gated.scan()
+            sent.size.assert().isEqualTo(1)
         } finally {
             runtime.stop()
         }
