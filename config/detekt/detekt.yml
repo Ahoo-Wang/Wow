@@ -7,6 +7,9 @@ comments:
     active: true
     allowParamOnConstructorProperties: true
 complexity:
+  LargeClass:
+    active: true
+    threshold: 600
   LongParameterList:
     active: false
   NestedBlockDepth:

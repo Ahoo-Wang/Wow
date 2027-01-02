@@ -20,13 +20,14 @@ import com.tngtech.archunit.lang.ArchCondition
 import com.tngtech.archunit.lang.ArchRule
 import com.tngtech.archunit.lang.ConditionEvents
 import com.tngtech.archunit.lang.SimpleConditionEvent
-import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
+import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.library.dependencies.Slice
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition
 import com.tngtech.archunit.library.freeze.FreezingArchRule
 import com.tngtech.archunit.library.freeze.TextFileBasedViolationStore
 import com.tngtech.archunit.library.freeze.ViolationStore
 import java.io.File
+import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -59,11 +60,12 @@ object RuntimeStructureRules {
             .should(noCyclicSliceDependencies())
             .`as`("PACKAGE_CYCLES: runtime top-level feature packages must be free of dependency cycles")
 
+    /** Each top-level class outside `node` and each one in it that it depends on are one violation. */
     fun nodeIsCompositionRootRule(): ArchRule =
-        noClasses()
+        classes()
             .that().resideInAPackage("$RUNTIME..")
             .and().resideOutsideOfPackage("$RUNTIME.node..")
-            .should().dependOnClassesThat().resideInAPackage("$RUNTIME.node..")
+            .should(noDependencyOnNode())
             .`as`(
                 "NODE_IS_COMPOSITION_ROOT: runtime packages outside node must not depend on $RUNTIME.node..",
             )
@@ -72,9 +74,9 @@ object RuntimeStructureRules {
     fun frozenRules(): List<ArchRule> = listOf(packageCyclesRule(), nodeIsCompositionRootRule())
 
     /**
-     * Fails unless the violations of [rule] are the ones [storeDir] holds: a new one fails, and so does a stored one
-     * that is resolved, and with [expectedRules] a stored rule that is none of them. It never writes to [storeDir];
-     * [tightenStore] does.
+     * Fails unless the violations of [rule] are the ones [storeDir] holds: a new one fails, and when there is none so
+     * does a stored one that is resolved; with [expectedRules], first of all, a stored rule that is none of them. It
+     * never writes to [storeDir]; [tightenStore] does.
      */
     fun checkFrozen(
         rule: ArchRule,
@@ -84,7 +86,9 @@ object RuntimeStructureRules {
     ) {
         requireStore(storeDir)
         expectedRules?.let { checkStoreKeys(storeDir, it) }
-        FreezingArchRule.freeze(rule).persistIn(ShrinkingViolationStore(storeDir)).check(classes)
+        val store = ShrinkingViolationStore(storeDir)
+        FreezingArchRule.freeze(rule).persistIn(store).check(classes)
+        store.failIfStale()
     }
 
     /** Fails when [storeDir] holds a rule that is none of [rules]: no rule reads its violations any more. */
@@ -107,16 +111,20 @@ object RuntimeStructureRules {
         tightenStore(rules, classes, storeDir, ::writeViolationLines)
     }
 
-    /** [writeViolations] writes the violations that are left of one rule to a new file; only a test passes its own. */
+    /**
+     * [writeViolations] writes the violations that are left of one rule to a new file, and [moveFile] puts the new
+     * index in the place of the old one; only a test passes its own.
+     */
     internal fun tightenStore(
         rules: List<ArchRule>,
         classes: JavaClasses,
         storeDir: File,
         writeViolations: (File, List<String>) -> Unit,
+        moveFile: (Path, Path) -> Unit = ::replaceFile,
     ) {
         requireStore(storeDir)
         checkStoreKeys(storeDir, rules)
-        val store = TighteningViolationStore(storeDir, writeViolations)
+        val store = TighteningViolationStore(storeDir, writeViolations, moveFile)
         rules.forEach { FreezingArchRule.freeze(it).persistIn(store).check(classes) }
         store.persist()
     }
@@ -174,6 +182,35 @@ object RuntimeStructureRules {
                 return false
             }
         }
+
+    /**
+     * Reports an edge between two top-level classes once, whichever of their nested, anonymous or lambda classes and
+     * whichever signatures make it: compiler-generated names would change the frozen violations with every refactoring.
+     */
+    private fun noDependencyOnNode(): ArchCondition<JavaClass> =
+        object : ArchCondition<JavaClass>("not depend on $RUNTIME.node..") {
+            private val emitted = mutableSetOf<String>()
+
+            override fun init(allObjectsToTest: Collection<JavaClass>) {
+                emitted.clear()
+            }
+
+            override fun check(item: JavaClass, events: ConditionEvents) {
+                val origin = item.topLevelName()
+                item.directDependenciesFromSelf
+                    .map { it.targetClass }
+                    .filter { it.packageName == "$RUNTIME.node" || it.packageName.startsWith("$RUNTIME.node.") }
+                    .map { it.topLevelName() }
+                    .distinct()
+                    .sorted()
+                    .forEach { target ->
+                        val message = "$origin -> $target depends on $RUNTIME.node.."
+                        if (emitted.add(message)) events.add(SimpleConditionEvent.violated(item, message))
+                    }
+            }
+
+            private fun JavaClass.topLevelName(): String = name.substringBefore('$')
+        }
 }
 
 private const val STORED_RULES = "stored.rules"
@@ -200,12 +237,16 @@ private fun readViolationLines(file: File): List<String> =
         .filter { it.isNotBlank() }
         .map { it.replace("\\\n", "\n") }
 
-/** Puts [staged] in the place of [target], in one step wherever the file system can. */
-private fun replaceFile(staged: Path, target: Path) {
+/** Puts [staged] in the place of [target] in one step, or fails: any other move could leave a store with no index. */
+internal fun replaceFile(staged: Path, target: Path) {
     try {
         Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING)
+    } catch (e: AtomicMoveNotSupportedException) {
+        throw IOException(
+            "Cannot atomically replace $target on this filesystem; run :architecture:freezeRuntimeStructure on a " +
+                "filesystem supporting atomic rename",
+            e,
+        )
     }
 }
 
@@ -238,16 +279,25 @@ private abstract class ReadOnlyViolationStore(private val storeDir: File) : Viol
     protected abstract fun narrow(rule: ArchRule, violations: List<String>)
 }
 
-/** A resolved violation is a difference from the committed store: it fails, and the files stay as they are. */
+/**
+ * A resolved violation is a difference from the committed store: it fails, and the files stay as they are. It fails in
+ * [failIfStale], after the rule was checked: thrown from [narrow], it would hide the new violations of the same rule.
+ */
 private class ShrinkingViolationStore(storeDir: File) : ReadOnlyViolationStore(storeDir) {
+    private var staleFailure: AssertionError? = null
+
     override fun narrow(rule: ArchRule, violations: List<String>) {
         val stale = getViolations(rule).toMutableList().apply { violations.forEach { remove(it) } }
-        throw AssertionError(
+        staleFailure = AssertionError(
             "ArchUnit frozen store has ${stale.size} resolved/stale violation(s) for '${rule.description}'; " +
                 "once any new violations are fixed, run ./gradlew :architecture:freezeRuntimeStructure to take them " +
                 "out of archunit_store:\n" +
                 stale.joinToString("\n"),
         )
+    }
+
+    fun failIfStale() {
+        staleFailure?.let { throw it }
     }
 }
 
@@ -255,6 +305,7 @@ private class ShrinkingViolationStore(storeDir: File) : ReadOnlyViolationStore(s
 private class TighteningViolationStore(
     private val storeDir: File,
     private val writeViolations: (File, List<String>) -> Unit,
+    private val moveFile: (Path, Path) -> Unit,
 ) : ReadOnlyViolationStore(storeDir) {
     private val narrowed = mutableMapOf<ArchRule, List<String>>()
 
@@ -282,7 +333,7 @@ private class TighteningViolationStore(
             val stagedIndex = Files.createTempFile(storeDir.toPath(), "$STORED_RULES.", ".tmp").toFile()
             staged.add(stagedIndex)
             stagedIndex.outputStream().use { stored.store(it, "") }
-            replaceFile(stagedIndex.toPath(), File(storeDir, STORED_RULES).toPath())
+            moveFile(stagedIndex.toPath(), File(storeDir, STORED_RULES).toPath())
         } catch (t: Throwable) {
             staged.forEach { it.delete() }
             throw t

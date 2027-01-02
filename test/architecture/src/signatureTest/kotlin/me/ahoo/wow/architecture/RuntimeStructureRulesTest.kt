@@ -18,6 +18,7 @@ import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.lang.ArchRule
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.archfixture.JavaNodeBridge
+import me.ahoo.wow.runtime.archfixture.NodeLambdaCaller
 import me.ahoo.wow.runtime.archfixture.alpha.Alpha
 import me.ahoo.wow.runtime.archfixture.beta.Beta
 import me.ahoo.wow.runtime.archfixture.entry.Entry
@@ -28,6 +29,8 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileSystems
 import java.util.Properties
 
 class RuntimeStructureRulesTest {
@@ -82,6 +85,24 @@ class RuntimeStructureRulesTest {
     }
 
     @Test
+    fun `a class and those the compiler makes of it should be refused as one edge between top-level classes`() {
+        val caller = NodeLambdaCaller(NodeTarget())
+        val types: List<Class<*>> =
+            listOf(NodeLambdaCaller::class.java, caller.suspendLambda.javaClass, caller.anonymous.javaClass)
+        types.map { it.name }.assert()
+            .doesNotHaveDuplicates()
+            .allMatch { it.startsWith(NodeLambdaCaller::class.java.name) }
+
+        val edge = "me.ahoo.wow.runtime.archfixture.NodeLambdaCaller -> " +
+            "me.ahoo.wow.runtime.node.archfixture.NodeTarget depends on me.ahoo.wow.runtime.node.."
+        // Each of them alone makes the edge, and all of them together make it once.
+        types.forEach { type ->
+            nodeRule.violations(ClassFileImporter().importClasses(type)).assert().containsExactly(edge)
+        }
+        nodeRule.violations(ClassFileImporter().importClasses(types)).assert().containsExactly(edge)
+    }
+
+    @Test
     fun `runtime classes compiled from Java should be held to the rules beside Kotlin's`(@TempDir root: File) {
         root.writeCompiled("java", JavaNodeBridge::class.java)
         assertThrows<IllegalStateException> { RuntimeStructureRules.importRuntimeClasses(root) }
@@ -120,6 +141,20 @@ class RuntimeStructureRulesTest {
         assertThrows<AssertionError> { checkFixtures() }.message.assert()
             .contains(violations.first())
             .doesNotContain(violations.last())
+    }
+
+    @Test
+    fun `checkFrozen should report a new violation rather than a stale entry of the same rule`(@TempDir store: File) {
+        RuntimeStructureRules.writeInitialStore(listOf(cycleRule), fixtures, store)
+        val frozen = store.frozenFile(cycleRule)
+        val violations = frozen.readLines()
+        frozen.writeLines(violations.drop(1) + RESOLVED)
+        val before = store.texts()
+
+        assertThrows<AssertionError> { RuntimeStructureRules.checkFrozen(cycleRule, fixtures, store) }.message.assert()
+            .contains(violations.first())
+            .doesNotContain("resolved/stale", RESOLVED)
+        store.texts().assert().isEqualTo(before)
     }
 
     @Test
@@ -175,12 +210,17 @@ class RuntimeStructureRulesTest {
 
         val staged = mutableListOf<File>()
         assertThrows<IOException> {
-            RuntimeStructureRules.tightenStore(rules, fixtures, store) { file, violations ->
-                // It fails after writing, so that the second file is there to be taken back as well.
-                file.writeLines(violations)
-                staged.add(file)
-                if (staged.size == 2) throw IOException("No space left on device")
-            }
+            RuntimeStructureRules.tightenStore(
+                rules,
+                fixtures,
+                store,
+                writeViolations = { file, violations ->
+                    // It fails after writing, so that the second file is there to be taken back as well.
+                    file.writeLines(violations)
+                    staged.add(file)
+                    if (staged.size == 2) throw IOException("No space left on device")
+                },
+            )
         }
         staged.assert().hasSize(2)
         store.texts().assert().isEqualTo(before)
@@ -192,6 +232,38 @@ class RuntimeStructureRulesTest {
         // The same store tightens once the writes succeed.
         RuntimeStructureRules.tightenStore(rules, fixtures, store)
         rules.forEach { RuntimeStructureRules.checkFrozen(it, fixtures, store, rules) }
+    }
+
+    @Test
+    fun `tightenStore should leave the previous store intact when its index cannot be replaced atomically`(
+        @TempDir store: File,
+        @TempDir elsewhere: File,
+    ) {
+        val rules = listOf(cycleRule, nodeRule)
+        RuntimeStructureRules.writeInitialStore(rules, fixtures, store)
+        rules.map { store.frozenFile(it) }.forEach { it.writeLines(it.readLines() + RESOLVED) }
+        val before = store.texts()
+
+        // The JDK refuses an atomic move into another file system provider, where a move that is not atomic succeeds.
+        val archive = File(elsewhere, "store.zip").toPath()
+        val failure = FileSystems.newFileSystem(archive, mapOf("create" to "true")).use { zip ->
+            assertThrows<IOException> {
+                RuntimeStructureRules.tightenStore(
+                    rules,
+                    fixtures,
+                    store,
+                    writeViolations = { file, violations -> file.writeLines(violations) },
+                    moveFile = { staged, _ -> replaceFile(staged, zip.getPath("/$STORED_RULES")) },
+                )
+            }
+        }
+        failure.message.assert().contains("Cannot atomically replace", ":architecture:freezeRuntimeStructure")
+        failure.cause.assert().isInstanceOf(AtomicMoveNotSupportedException::class.java)
+        store.texts().assert().isEqualTo(before)
+        rules.forEach { rule ->
+            assertThrows<AssertionError> { RuntimeStructureRules.checkFrozen(rule, fixtures, store, rules) }
+                .message.assert().contains("1 resolved/stale", RESOLVED)
+        }
     }
 
     @Test

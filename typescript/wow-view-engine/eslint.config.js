@@ -164,7 +164,7 @@ export default tseslint.config(
     // test/、dev/、examples/、theme-check/ 不在 tsconfig 项目内，保持非类型检查规则。
     files: [
       'test/**/*.{ts,tsx}',
-      'theme-check/**/*.ts',
+      'theme-check/**/*.{ts,tsx}',
       'dev/**/*.{ts,tsx}',
       'examples/**/*.{ts,tsx}',
     ],
