@@ -15,7 +15,6 @@ package me.ahoo.wow.runtime.wait
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.CommandResult
@@ -33,33 +32,41 @@ import java.util.concurrent.atomic.AtomicLong
  * this node does not hold (ended, timed out, or never here) is dropped. It holds at most the bound each registration
  * names: a registration beyond it is refused.
  *
- * It also counts the sends to a command topic that outlived their waits ([sendsLeft]), which the node bounds apart from
+ * It also counts and bounds the sends to a command topic currently in flight on this node ([sendsInFlight]), apart from
  * its waits.
  */
 @InternalWowApi
 class WaitRegistry {
     private val waits = ConcurrentHashMap<String, Waiting>()
     private val registered = AtomicInteger()
-    private val left = AtomicInteger()
+    private val sends = AtomicInteger()
 
     /** The waits registered now. */
     val size: Int get() = registered.get()
 
     /**
-     * The sends to a command topic whose waits ended (at their deadline, or with their caller) before the send
-     * returned, and that have not returned yet (#7496): each holds its command and, while the producer cannot hand it
-     * over, a thread. [RelayedSends] bounds them by the waits' own limit ([WaitOptions.maxRegistered]), apart from the
-     * waits: at it a command for a command topic is refused as busy, and no other.
+     * The sends to a command topic currently in flight on this node, whether their waits are still active or ended
+     * before the send returned (#7496): each holds its command and, while the producer cannot hand it over, a thread.
+     * [RelayedSends] acquires a permit here before starting each send, bounded by [WaitOptions.maxRegistered] apart
+     * from the waits: at it a command for a command topic is refused at once as busy, and no other.
      */
-    val sendsLeft: Int get() = left.get()
+    val sendsInFlight: Int get() = sends.get()
 
-    /** Whether fewer than [max] sends outlived their waits ([sendsLeft]). */
-    internal fun sendsBelow(max: Int): Boolean = left.get() < max
+    /** Acquires a permit to start a send to a command topic while fewer than [max] sends are in flight. */
+    internal fun tryAcquireSend(max: Int): Boolean {
+        var count = sends.get()
+        while (count < max) {
+            if (sends.compareAndSet(count, count + 1)) {
+                return true
+            }
+            count = sends.get()
+        }
+        return false
+    }
 
-    /** Counts [send], a send to a command topic its wait left before it returned ([sendsLeft]), until it completes. */
-    internal fun left(send: Job) {
-        left.incrementAndGet()
-        send.invokeOnCompletion { left.decrementAndGet() }
+    /** Releases a permit acquired by [tryAcquireSend]. */
+    internal fun releaseSend() {
+        sends.decrementAndGet()
     }
 
     /**

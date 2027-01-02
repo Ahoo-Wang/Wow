@@ -17,6 +17,8 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +47,9 @@ import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
@@ -65,8 +69,9 @@ import kotlin.time.Duration.Companion.seconds
  * answers at the deadline whether or not its send has started to block by then. Neither depends on how soon a thread
  * runs the send.
  *
- * The sends left so are bounded by the waits' own limit, at which a command for a command topic is refused as busy at
- * once and a local one is not, and one that fails once its wait ended is logged.
+ * In-flight command-topic sends (including those left behind after their waits end) are bounded by the waits' own limit,
+ * at which a command for a command topic is refused as busy at once and a local one is not, and one that fails once its
+ * wait ended is logged.
  */
 class BlockedRelaySendTest {
     data class Place(val items: Int)
@@ -206,7 +211,7 @@ class BlockedRelaySendTest {
                     .await()
             }
             left.timedOutAtAccepted()
-            waits.sendsLeft.assert().isEqualTo(1)
+            waits.sendsInFlight.assert().isEqualTo(1)
 
             // Its wait has a minute: answered within the test's bound only if no send blocks it.
             val refused = withTimeoutOrNull(10.seconds) {
@@ -227,7 +232,7 @@ class BlockedRelaySendTest {
 
             // Once the left send returns, a relayed command is sent again.
             handOff.countDown()
-            eventually { waits.sendsLeft == 0 }
+            eventually { waits.sendsInFlight == 0 }
             val accepted = withTimeout(10.seconds) {
                 capped.acceptRelayed(command(WaitPlan.ACCEPTED, id = "c-3"), function, peer)
             }
@@ -269,11 +274,86 @@ class BlockedRelaySendTest {
                     "java.lang.IllegalStateException.",
             )
             logged.throwableProxy.message.assert().isEqualTo("The broker refused the connection.")
-            eventually { waits.sendsLeft == 0 }
+            eventually { waits.sendsInFlight == 0 }
         } finally {
             logger.detachAppender(appender)
             handOff.countDown()
             withTimeout(10.seconds) { coordinator.join() }
+            coordinator.close()
+        }
+    }
+
+    private class GatedRelay {
+        val gates = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+        val inFlight = AtomicInteger()
+        val peakInFlight = AtomicInteger()
+        val entered = AtomicInteger()
+        val relay = object : CommandRelay {
+            override val topic: String = TOPIC
+            override suspend fun send(command: Command<*>, wait: WaitContext?) {
+                val gate = gates.computeIfAbsent(command.id) { CompletableDeferred() }
+                val active = inFlight.incrementAndGet()
+                peakInFlight.accumulateAndGet(active, ::maxOf)
+                entered.incrementAndGet()
+                try {
+                    gate.await()
+                } finally {
+                    inFlight.decrementAndGet()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `concurrent ACCEPTED sends reserve pre-send permits up to the limit and return permits on cancellation`():
+        Unit = runBlocking {
+        val limit = 2
+        val gated = GatedRelay()
+        val capped = coordinatorOf(WaitOptions(maxRegistered = limit))
+        try {
+            val first = async(Dispatchers.Default) {
+                capped.acceptRelayed(command(WaitPlan.ACCEPTED, 1.minutes, "a-1"), function, gated.relay)
+            }
+            val second = async(Dispatchers.Default) {
+                capped.acceptRelayed(command(WaitPlan.ACCEPTED, 1.minutes, "a-2"), function, gated.relay)
+            }
+            eventually { gated.entered.get() == limit }
+            val overLimit = withTimeout(3.seconds) {
+                capped.acceptRelayed(command(WaitPlan.ACCEPTED, 1.minutes, "a-3"), function, gated.relay)
+            }
+            overLimit.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            overLimit.error!!.code.assert().isEqualTo(ResultCodes.BUSY)
+            gated.peakInFlight.get().assert().isEqualTo(limit)
+            gated.entered.get().assert().isEqualTo(limit)
+
+            gated.gates.getValue("a-1").cancel()
+            assertThrows<CancellationException> { first.await() }
+            val fourth = async(Dispatchers.Default) {
+                capped.acceptRelayed(command(WaitPlan.ACCEPTED, 1.minutes, "a-4"), function, gated.relay)
+            }
+            eventually { gated.entered.get() == 3 }
+            gated.peakInFlight.get().assert().isEqualTo(limit)
+            fourth.cancelAndJoin()
+            gated.gates.getValue("a-4").complete(Unit)
+            gated.gates.getValue("a-2").complete(Unit)
+            second.await().status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            eventually { waits.sendsInFlight == 0 }
+
+            val throwing = object : CommandRelay {
+                override val topic: String = TOPIC
+                override suspend fun send(command: Command<*>, wait: WaitContext?) = error("synchronous failure")
+            }
+            capped.acceptRelayed(command(WaitPlan.ACCEPTED, 1.minutes, "a-err"), function, throwing)
+                .error!!.code.assert().isEqualTo(ResultCodes.UNKNOWN)
+            waits.sendsInFlight.assert().isZero()
+            gated.gates["a-5"] = CompletableDeferred(Unit)
+            withTimeout(3.seconds) {
+                capped.acceptRelayed(command(WaitPlan.ACCEPTED, 1.minutes, "a-5"), function, gated.relay)
+            }.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        } finally {
+            gated.gates.values.forEach { it.complete(Unit) }
+            withTimeout(10.seconds) { capped.join() }
+            capped.close()
             coordinator.close()
         }
     }

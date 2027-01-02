@@ -136,8 +136,9 @@ class WaitProperties {
     /**
      * The most waits the node holds at once, which bounds their memory: beyond it a command whose plan waits past
      * ACCEPTED is not run and is answered `wow.command.busy` (429, with `Retry-After`), FAILED at ACCEPTED. It also
-     * bounds, apart, the sends to command topics that outlived their waits while the broker did not answer: beyond it
-     * a command for a command topic is answered the same way, and no other.
+     * bounds, apart, the sends to command topics the node has in flight, whether or not their waits have ended, a
+     * plan answered at ACCEPTED included: beyond it a command for a command topic is answered the same way and not
+     * sent, and no other.
      */
     var maxRegistered: Int = WaitOptions.DEFAULT_MAX_REGISTERED
 

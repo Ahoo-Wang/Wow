@@ -167,8 +167,8 @@ class WaitCoordinator(
     internal fun stopDetached() = accepted.stop()
 
     /**
-     * The commands executing, or sent to a command topic, in this coordinator's scope, their waits ended or not; of the
-     * sends, those whose waits ended are also counted for the node, and bounded ([WaitRegistry.sendsLeft]).
+     * The commands executing, or sent to a command topic, in this coordinator's scope, their waits ended or not; the
+     * sends in flight are also counted for the node, and bounded ([WaitRegistry.sendsInFlight]).
      */
     val executing: Int get() = executions.coroutineContext.job.children.count()
 
