@@ -13,5 +13,5 @@
 
 package me.ahoo.wow.runtime.node.archfixture
 
-/** What only the composition root may know; `JavaNodeBridge`, outside it, does. */
+/** Synthetic violation target inside the runtime `node` package. */
 class NodeTarget

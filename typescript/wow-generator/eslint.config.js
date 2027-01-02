@@ -13,10 +13,8 @@
 
 import js from '@eslint/js';
 import { createNodeResolver, importX } from 'eslint-plugin-import-x';
-import { builtinRules } from 'eslint/use-at-your-own-risk';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
-import { codeLineCeilings } from '../../scripts/eslint-max-lines.mjs';
 
 /**
  * A zone keeping a layer from importing any module of the package outside
@@ -161,8 +159,14 @@ export default tseslint.config(
       ],
     },
   },
-  // Over 600 code lines, at the count it has: the ceiling only shrinks.
-  ...codeLineCeilings(import.meta.url, builtinRules.get('max-lines'), {
-    'src/manifest/schemaTypes.ts': 709,
-  }),
+  // Grandfathered file over 600 code lines; keep capped at its current size.
+  {
+    files: ['src/manifest/schemaTypes.ts'],
+    rules: {
+      'max-lines': [
+        'error',
+        { max: 709, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
 );

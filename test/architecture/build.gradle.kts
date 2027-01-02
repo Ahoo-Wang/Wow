@@ -235,10 +235,9 @@ val signatureTestTask = tasks.register<Test>("signatureTest") {
 
 tasks.named("check") { dependsOn(signatureTestTask) }
 
-// RuntimeStructureRulesTest only reads the frozen store: this task takes the resolved violations out of it. With a new
-// violation anywhere it fails and writes nothing.
+// RuntimeStructureRulesTest keeps the store read-only; this task enables updates to remove resolved violations.
 tasks.register<JavaExec>("freezeRuntimeStructure") {
-    description = "Takes the structural violations core/runtime has resolved out of the frozen ArchUnit store."
+    description = "Removes resolved core/runtime structural violations from the frozen ArchUnit store."
     group = LifecycleBasePlugin.VERIFICATION_GROUP
     dependsOn(":runtime:compileKotlin", ":runtime:compileJava")
     classpath = signatureTest.runtimeClasspath

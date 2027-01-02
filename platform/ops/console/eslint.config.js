@@ -4,8 +4,6 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 import { globalIgnores } from "eslint/config";
-import { builtinRules } from "eslint/use-at-your-own-risk";
-import { codeLineCeilings } from "../../../scripts/eslint-max-lines.mjs";
 
 // The view engine through its public entries only, as the compensation
 // dashboard reaches it: the root, /react, /ui, the router adapter and the CSS
@@ -19,7 +17,7 @@ const engineEntries = (extra) => ({
   ],
 });
 
-// Sources over 600 code lines, each at the count it has: a ceiling only shrinks.
+// Grandfathered sources over 600 code lines; keep each capped at its current size.
 const grandfathered = {
   "src/pages/TopologyPage.tsx": 1113,
   "src/topology/TopologyInspector.tsx": 729,
@@ -73,11 +71,12 @@ export default tseslint.config([
       ],
     },
   },
-  ...codeLineCeilings(
-    import.meta.url,
-    builtinRules.get("max-lines"),
-    grandfathered,
-  ),
+  ...Object.entries(grandfathered).map(([file, max]) => ({
+    files: [file],
+    rules: {
+      "max-lines": ["error", { max, skipBlankLines: true, skipComments: true }],
+    },
+  })),
   {
     files: ["*.config.ts", "e2e/**/*.ts"],
     languageOptions: { globals: globals.node },
