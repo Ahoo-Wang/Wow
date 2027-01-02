@@ -22,6 +22,7 @@ import me.ahoo.wow.clickhouse.ClickHouseSql.identifier
 import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.spi.Ddl
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * A table or view of the Sink: its [name], the stored [columns] it has, or null when only its existence or
@@ -216,7 +217,7 @@ class ClickHouseSinkSchema(
     val flatFingerprint: String by lazy {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(flatDefinition(identifier(state)).toByteArray(Charsets.UTF_8))
-        digest.joinToString("") { "%02x".format(it) }.take(FINGERPRINT_LENGTH)
+        HexFormat.of().formatHex(digest).take(FINGERPRINT_LENGTH)
     }
 
     /**

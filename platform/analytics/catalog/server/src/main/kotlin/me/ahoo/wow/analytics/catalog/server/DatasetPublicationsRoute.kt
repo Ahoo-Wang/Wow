@@ -31,6 +31,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.Clock
+import java.util.HexFormat
 
 /**
  * One page of the feed: the publications of [channel], the [cursor] to poll from next, whether the answer is
@@ -230,7 +231,7 @@ class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi, private 
             if (since != null) putLong(since)
             putLong(cursor)
             putString(storeCursor)
-            return digest.digest().take(DIGEST_BYTES).joinToString("") { "%02x".format(it) }
+            return HexFormat.of().formatHex(digest.digest(), 0, DIGEST_BYTES)
         }
     }
 

@@ -34,6 +34,7 @@ import org.gradle.process.ExecOperations
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
 
@@ -214,8 +215,8 @@ internal abstract class GenerateKubernetes @Inject constructor(private val exec:
         private fun sourceOf(document: String): String =
             document.lines().firstOrNull { it.startsWith("# Source:") }?.removePrefix("# Source:")?.trim() ?: "a document"
 
-        private fun sha256(file: File): String = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
-            .joinToString("") { "%02x".format(it) }
+        private fun sha256(file: File): String =
+            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file.readBytes()))
 
         /** The service's name in the generated [values]: the chart's release, after which it names every object. */
         fun serviceOf(values: File): String = SERVICE.find(values.readText())?.groupValues?.get(1)

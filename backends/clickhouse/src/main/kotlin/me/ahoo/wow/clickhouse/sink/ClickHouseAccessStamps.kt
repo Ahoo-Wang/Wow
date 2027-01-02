@@ -20,6 +20,7 @@ import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * Re-stamps existing `_state` rows of a [ClickHouseSink] without touching `_state_events` or `_events` history.
@@ -133,7 +134,7 @@ internal object ClickHouseAccessStamps {
             digest.update(row.access.toByteArray(Charsets.UTF_8))
             digest.update('\n'.code.toByte())
         }
-        val hex = digest.digest().joinToString("") { "%02x".format(it) }
+        val hex = HexFormat.of().formatHex(digest.digest())
         return "stamp:$timestamp-$seq-$instanceId:$hex"
     }
 

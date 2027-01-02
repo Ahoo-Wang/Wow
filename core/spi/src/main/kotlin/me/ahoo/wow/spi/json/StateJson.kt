@@ -61,6 +61,7 @@ import tools.jackson.databind.type.MapType
 import tools.jackson.databind.util.Converter
 import tools.jackson.databind.util.NameTransformer
 import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.stream.BaseStream
 
 /**
@@ -239,7 +240,8 @@ object StateJson {
 
     /** The first 64 bits of the SHA-256 hash of [text], as 16 hex characters. */
     internal fun fingerprintOf(text: String): String =
-        hex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))).take(FINGERPRINT_CHARS)
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
+            .take(FINGERPRINT_CHARS)
 
     /** The hex characters of a fingerprint: the hash's first 8 bytes. */
     private const val FINGERPRINT_CHARS = 16
@@ -252,8 +254,6 @@ object StateJson {
 
     /** Whether [rawClass] is one of the JDK's or Kotlin's own, not the domain's. */
     fun isPlatform(rawClass: Class<*>): Boolean = PLATFORM_PACKAGES.any { rawClass.name.startsWith(it) }
-
-    private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
     private fun JsonInclude.Value?.isCustom(): Boolean = this != null &&
         (valueInclusion == JsonInclude.Include.CUSTOM || contentInclusion == JsonInclude.Include.CUSTOM)

@@ -15,6 +15,7 @@ package me.ahoo.wow.query.store
 
 import me.ahoo.wow.api.annotation.WowSpi
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * The names of the indexes a store manages for a [me.ahoo.wow.query.index.QueryIndexPlan]: a readable stem, then
@@ -49,7 +50,7 @@ object QueryIndexNames {
      */
     fun managed(prefix: String, readable: String, definition: String, declared: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest("$definition\n$declared".toByteArray(Charsets.UTF_8))
-        val fingerprint = digest.joinToString("") { "%02x".format(it) }.take(FINGERPRINT_CHARS)
+        val fingerprint = HexFormat.of().formatHex(digest).take(FINGERPRINT_CHARS)
         return stemOf(prefix, readable) + MARK + fingerprint
     }
 

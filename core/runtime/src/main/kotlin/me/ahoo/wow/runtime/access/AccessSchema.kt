@@ -19,6 +19,7 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.log.EventStreamRecord
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * The attributes the streams of an aggregate's history up to [version] hold at claim [epoch]: what a stamp wrote there,
@@ -48,8 +49,7 @@ object AccessSchema {
 
     /** A short hash of [schema], for a name. */
     fun hashOf(schema: String): String =
-        MessageDigest.getInstance("SHA-256").digest(schema.toByteArray()).take(HASH_BYTES)
-            .joinToString("") { "%02x".format(it) }
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(schema.toByteArray()), 0, HASH_BYTES)
 
     private fun kindOf(type: Class<*>): String = when {
         type.isEnum -> "enum"

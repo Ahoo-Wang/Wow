@@ -22,6 +22,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * The Last-Known-Good copy of what a node applied, for a start while the catalog is unreachable. [schemaVersion] is the
@@ -120,10 +121,11 @@ internal class DatasetCatalogLkgStore(val path: Path) {
         internal fun pathFor(basePath: Path, options: DatasetCatalogOptions): Path {
             val fileName = requireNotNull(basePath.fileName) { "LKG snapshot path [$basePath] has no file name." }
             val uri = ShownEndpoint.stripUserInfo(HttpCatalogFeedClient.buildUri(options, since = null))
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest(uri.toString().toByteArray(StandardCharsets.UTF_8))
-                .take(DIGEST_BYTES)
-                .joinToString("") { "%02x".format(it) }
+            val digest = HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray(StandardCharsets.UTF_8)),
+                0,
+                DIGEST_BYTES,
+            )
             return basePath.resolveSibling("$fileName.$digest")
         }
     }

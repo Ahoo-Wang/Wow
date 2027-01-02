@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.node.ParkedView
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.json.CommandBodyJson
 import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -340,7 +341,7 @@ internal fun ledgerDigest(service: String, key: ParkedKey, content: String): Str
     val bytes = MessageDigest.getInstance("SHA-256")
         .digest("${parkedIdOf(service, key)}\n$content".toByteArray())
     // The framework's own request id, `wow:ledger:<sha-256>`: no caller's request id may start with it (#7064).
-    return "${DerivedIds.PREFIX}ledger:" + bytes.joinToString("") { "%02x".format(it) }
+    return "${DerivedIds.PREFIX}ledger:" + HexFormat.of().formatHex(bytes)
 }
 
 /**

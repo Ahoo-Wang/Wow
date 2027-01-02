@@ -18,6 +18,7 @@ import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseSql.identifier
 import me.ahoo.wow.spi.json.WowJson
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /** A sensitive value of a Wow table: its [path], the [event] and [revision] it is of (empty and 0 for none), its [level] and [mask]. */
 @InternalWowApi
@@ -328,7 +329,5 @@ object ClickHouseCatalog {
     )
 
     internal fun sha256(text: String): String =
-        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") {
-            "%02x".format(it)
-        }
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
 }

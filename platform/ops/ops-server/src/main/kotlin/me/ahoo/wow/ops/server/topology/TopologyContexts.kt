@@ -32,6 +32,7 @@ import me.ahoo.wow.ops.api.topology.TopologySubscription
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.json.JsonMapper
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * Projects a service's [Manifest] into typed [SyncTopology] commands (one per context, without `$defs` JSON Schemas),
@@ -140,5 +141,5 @@ internal object TopologyContexts {
         )
 
     private fun sha256Hex(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 }
