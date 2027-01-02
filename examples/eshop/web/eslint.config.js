@@ -25,8 +25,12 @@ export default tseslint.config([
     },
   },
   {
-    files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/**/*.{test,spec,stories}.{ts,tsx}"],
+    files: ["**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+    ignores: [
+      "e2e/**",
+      "*.config.*",
+      "src/**/*.{test,spec,stories}.{ts,tsx,js,jsx,mjs,cjs}",
+    ],
     rules: {
       "max-lines": [
         "error",

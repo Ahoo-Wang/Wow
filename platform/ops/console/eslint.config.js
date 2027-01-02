@@ -52,13 +52,15 @@ export default tseslint.config([
     rules: { "no-restricted-imports": ["error", engineEntries("|testing")] },
   },
   {
-    // Whatever ESLint visits but the tests, and what is generated or vendored.
+    // Every source but tests, configs, and what is generated or vendored.
+    files: ["**/*.{ts,tsx,js,jsx,mjs,cjs}"],
     ignores: [
       "e2e/**",
+      "*.config.*",
       "src/generated/**",
       "src/components/ui/**",
-      "src/**/*.{test,spec,stories}.{ts,tsx}",
-      "src/**/testing.{ts,tsx}",
+      "src/**/*.{test,spec,stories}.{ts,tsx,js,jsx,mjs,cjs}",
+      "src/**/testing.{ts,tsx,js,jsx,mjs,cjs}",
     ],
     rules: {
       "max-lines": [

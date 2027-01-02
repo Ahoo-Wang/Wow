@@ -58,6 +58,7 @@ function reports(ceiling, codeLines) {
 
 test('a ceiling its file is under is refused, and growth is left to max-lines', () => {
   for (const [codeLines, message] of [
+    [0, '0 code lines need no override; delete it'],
     [590, '590 code lines need no override; delete it'],
     [600, '600 code lines need no override; delete it'],
     [601, '601 code lines; lower the ceiling of 624'],
@@ -70,6 +71,16 @@ test('a ceiling its file is under is refused, and growth is left to max-lines', 
       message ? [{ loc: LOC, message }] : [],
       `${codeLines} code lines`,
     );
+});
+
+test('a ceiling that is no integer over the default limit is refused', () => {
+  for (const ceiling of [0, 500, 600, 624.5, '624', undefined]) {
+    assert.throws(
+      () => codeLineCeilings(import.meta.url, maxLines, { [FILE]: ceiling }),
+      /must be an integer over 600/,
+      `ceiling ${ceiling}`,
+    );
+  }
 });
 
 test('each file has a block of its own, which max-lines holds to its ceiling', () => {

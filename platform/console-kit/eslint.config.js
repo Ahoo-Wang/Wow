@@ -48,10 +48,11 @@ export default tseslint.config([
     },
   },
   {
-    files: ["src/**/*.{ts,tsx}"],
+    files: ["**/*.{ts,tsx,js,jsx,mjs,cjs}"],
     ignores: [
-      "src/**/*.{test,spec,stories}.{ts,tsx}",
-      "src/**/testing.{ts,tsx}",
+      "*.config.*",
+      "src/**/*.{test,spec,stories}.{ts,tsx,js,jsx,mjs,cjs}",
+      "src/**/testing.{ts,tsx,js,jsx,mjs,cjs}",
       "src/components/ui/**",
     ],
     rules: {

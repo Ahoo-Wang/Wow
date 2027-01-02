@@ -32,17 +32,15 @@ class LargeClassSuppressionRulesTest {
 
     @Test
     fun `sources without a suppression should pass`(@TempDir root: File) {
-        val sample = WowProject("sample", "sample")
-        LargeClassSuppressionRules.scannedFileCount(root, listOf(sample)).assert().isZero()
-        root.writeSource(sample.dir, "me/ahoo/wow/sample/Small.kt", "package me.ahoo.wow.sample\n\nclass Small\n")
-        LargeClassSuppressionRules.scannedFileCount(root, listOf(sample)).assert().isOne()
-        LargeClassSuppressionRules.sites(root, listOf(sample)).assert().isEmpty()
-        LargeClassSuppressionRules.violations(root, listOf(sample)).assert().isEmpty()
+        LargeClassSuppressionRules.scannedFileCount(root).assert().isZero()
+        root.writeSource(MODULE, "me/ahoo/wow/sample/Small.kt", "package me.ahoo.wow.sample\n\nclass Small\n")
+        LargeClassSuppressionRules.scannedFileCount(root).assert().isOne()
+        LargeClassSuppressionRules.sites(root).assert().isEmpty()
+        LargeClassSuppressionRules.violations(root).assert().isEmpty()
     }
 
     @Test
     fun `only a line comment in the exact form beside the annotation should explain it`(@TempDir root: File) {
-        val sample = WowProject("sample", "sample")
         val reason = "LargeClass: one-lock — one monitor"
         listOf(
             """@Suppress("LargeClass") // $reason""" to true,
@@ -63,28 +61,49 @@ class LargeClassSuppressionRulesTest {
             "val text = \"// $reason\"\n@Suppress(\"LargeClass\")" to false,
             "val size = 1 // $reason\n@Suppress(\"LargeClass\")" to false,
         ).forEach { (source, explained) ->
-            root.writeSource(sample.dir, "me/ahoo/wow/sample/Sample.kt", "$source\nclass Sample\n")
-            LargeClassSuppressionRules.sites(root, listOf(sample)).assert().describedAs(source).hasSize(1)
-            LargeClassSuppressionRules.violations(root, listOf(sample)).isEmpty()
+            root.writeSource(MODULE, "me/ahoo/wow/sample/Sample.kt", "$source\nclass Sample\n")
+            LargeClassSuppressionRules.sites(root).assert().describedAs(source).hasSize(1)
+            LargeClassSuppressionRules.violations(root).isEmpty()
                 .assert().describedAs(source).isEqualTo(explained)
         }
+    }
 
-        // The suppression that a comment inside the annotation names is none.
-        root.writeSource(
-            sample.dir,
-            "me/ahoo/wow/sample/Sample.kt",
-            "@Suppress(\"LongMethod\" /* previously \"LargeClass\" */)\nclass Sample\n",
-        )
-        LargeClassSuppressionRules.sites(root, listOf(sample)).assert().isEmpty()
+    @Test
+    fun `only a LargeClass literal that a Suppress annotation takes should be a site`(@TempDir root: File) {
+        val raw = "\"\"\""
+        listOf(
+            "val plain = \"LargeClass\"" to 0,
+            "val raw = $raw@Suppress(\"LargeClass\")$raw" to 0,
+            "val escaped = \"@Suppress(\\\"LargeClass\\\")\"" to 0,
+            "// @Suppress(\"LargeClass\")" to 0,
+            "@Suppress(\"LongMethod\" /* previously \"LargeClass\" */)" to 0,
+            "@Suppress(\"not \\\"LargeClass\\\"\")" to 0,
+            "@JvmName(\"LargeClass\")" to 0,
+            "@Suppress(\"LongMethod\") val plain = \"LargeClass\"" to 0,
+            "@file:[JvmName(\"LargeClass\") Suppress(\"LongMethod\")]" to 0,
+            "@file:[Suppress(\"LongMethod\") JvmName(\"LargeClass\")]" to 0,
+            "@sample.Suppress(\"LargeClass\")" to 0,
+            "@Suppress(names = [\"LargeClass\"])" to 1,
+            "@Suppress(\"\", \"LargeClass\")" to 1,
+            "@Suppress(${raw}LargeClass$raw)" to 1,
+            "@get:Suppress(\"LargeClass\")" to 1,
+            "@file : kotlin . Suppress /* why */ (\"LargeClass\")" to 1,
+            "@[Suppress(\"LargeClass\")]" to 1,
+            "@file:[JvmName(\"Queries\") kotlin.Suppress(\"LargeClass\")]" to 1,
+            "@file:[JvmName(\"]\") JvmMultifileClass Suppress(\"LongMethod\", \"LargeClass\")]" to 1,
+        ).forEach { (source, sites) ->
+            root.writeSource(MODULE, "me/ahoo/wow/sample/Sample.kt", "$source\n")
+            LargeClassSuppressionRules.sites(root).assert().describedAs(source).hasSize(sites)
+            LargeClassSuppressionRules.violations(root).assert().describedAs(source).hasSize(sites)
+        }
     }
 
     @Test
     fun `unexplained or invalid LargeClass suppressions should fail while valid rationales and literals pass`(
         @TempDir root: File,
     ) {
-        val sample = WowProject("sample", "sample")
         root.writeSource(
-            sample.dir,
+            MODULE,
             "me/ahoo/wow/sample/Allowed.kt",
             """
             package me.ahoo.wow.sample
@@ -95,13 +114,15 @@ class LargeClassSuppressionRulesTest {
             class PrecedingLineReason
             class LiteralOnly {
                 val text = "@Suppress(\"LargeClass\")"
+                val plain = "LargeClass"
+                val raw = ${"\"\"\""}@Suppress("LargeClass")${"\"\"\""}
             }
             """.trimIndent(),
         )
-        LargeClassSuppressionRules.violations(root, listOf(sample)).assert().isEmpty()
+        LargeClassSuppressionRules.violations(root).assert().isEmpty()
 
         root.writeSource(
-            sample.dir,
+            MODULE,
             "me/ahoo/wow/sample/Bare.kt",
             """
             package me.ahoo.wow.sample
@@ -110,7 +131,7 @@ class LargeClassSuppressionRulesTest {
             """.trimIndent(),
         )
         root.writeSource(
-            sample.dir,
+            MODULE,
             "me/ahoo/wow/sample/BadCategory.kt",
             """
             package me.ahoo.wow.sample
@@ -118,14 +139,13 @@ class LargeClassSuppressionRulesTest {
             class BadCategory
             """.trimIndent(),
         )
-        LargeClassSuppressionRules.violations(root, listOf(sample)).assert().hasSize(2)
+        LargeClassSuppressionRules.violations(root).assert().hasSize(2)
     }
 
     @Test
     fun `file and multi-line suppressions should need a rationale of their own`(@TempDir root: File) {
-        val sample = WowProject("sample", "sample")
         root.writeSource(
-            sample.dir,
+            MODULE,
             "me/ahoo/wow/sample/Sites.kt",
             """
             @file:Suppress("LargeClass")
@@ -143,17 +163,16 @@ class LargeClassSuppressionRulesTest {
             """.trimIndent(),
         )
         val path = "sample/src/main/kotlin/me/ahoo/wow/sample/Sites.kt"
-        LargeClassSuppressionRules.sites(root, listOf(sample)).assert()
+        LargeClassSuppressionRules.sites(root).assert()
             .containsExactly("$path:1", "$path:3", "$path:4", "$path:7")
-        LargeClassSuppressionRules.violations(root, listOf(sample)).map { it.substringBefore(": ") }.assert()
+        LargeClassSuppressionRules.violations(root).map { it.substringBefore(": ") }.assert()
             .containsExactly("$path:1", "$path:4")
     }
 
     @Test
     fun `a grouped file annotation and a Kotlin source beside Java's should need a rationale`(@TempDir root: File) {
-        val sample = WowProject("sample", "sample")
         root.writeSource(
-            sample.dir,
+            MODULE,
             "me/ahoo/wow/sample/Grouped.kt",
             "@file:[JvmName(\"Queries\") Suppress(\"LargeClass\")]\n\npackage me.ahoo.wow.sample\n",
         )
@@ -161,15 +180,46 @@ class LargeClassSuppressionRulesTest {
             parentFile.mkdirs()
             writeText("package me.ahoo.wow.sample\n\n@Suppress(\"LargeClass\")\nclass BesideJava\n")
         }
-        LargeClassSuppressionRules.scannedFileCount(root, listOf(sample)).assert().isEqualTo(2)
-        LargeClassSuppressionRules.violations(root, listOf(sample)).map { it.substringBefore(": ") }.assert()
+        LargeClassSuppressionRules.scannedFileCount(root).assert().isEqualTo(2)
+        LargeClassSuppressionRules.violations(root).map { it.substringBefore(": ") }.assert()
             .containsExactly(
                 "sample/src/main/java/me/ahoo/wow/sample/BesideJava.kt:3",
                 "sample/src/main/kotlin/me/ahoo/wow/sample/Grouped.kt:1",
             )
     }
 
+    @Test
+    fun `standalone src main trees outside root projects should be scanned while evals and build outputs are skipped`(
+        @TempDir root: File,
+    ) {
+        File(root, "test/publication-consumer/catalog-domain/src/main/kotlin/com/example/Product.kt").apply {
+            parentFile.mkdirs()
+            writeText("package com.example\n@Suppress(\"LargeClass\")\nclass Product\n")
+        }
+        File(root, "test/benchmarks/axon-server/src/main/kotlin/me/ahoo/wow/benchmark/axon/Account.kt").apply {
+            parentFile.mkdirs()
+            writeText("package me.ahoo.wow.benchmark.axon\n@Suppress(\"LargeClass\")\nclass Account\n")
+        }
+        File(root, "skills/wow-migrate/evals/sample/src/main/kotlin/Legacy.kt").apply {
+            parentFile.mkdirs()
+            writeText("@Suppress(\"LargeClass\")\nclass Legacy\n")
+        }
+        File(root, "core/kernel/build/generated/src/main/kotlin/Gen.kt").apply {
+            parentFile.mkdirs()
+            writeText("@Suppress(\"LargeClass\")\nclass Gen\n")
+        }
+        LargeClassSuppressionRules.scannedFileCount(root).assert().isEqualTo(2)
+        LargeClassSuppressionRules.violations(root).map { it.substringBefore(": ") }.assert()
+            .containsExactly(
+                "test/benchmarks/axon-server/src/main/kotlin/me/ahoo/wow/benchmark/axon/Account.kt:2",
+                "test/publication-consumer/catalog-domain/src/main/kotlin/com/example/Product.kt:2",
+            )
+    }
+
     private companion object {
         const val REPOSITORY_ROOT = "wow-test.repository.root"
+
+        /** The module the sources of a test are written into. */
+        const val MODULE = "sample"
     }
 }

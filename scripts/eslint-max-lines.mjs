@@ -29,7 +29,9 @@ const tightCeiling = maxLines => ({
   meta: { type: 'suggestion', schema: [{ type: 'integer' }] },
   create(context) {
     const [ceiling] = context.options;
+    let reported = false;
     const report = ({ loc, data: { actual } }) => {
+      reported = true;
       // A file over its ceiling is for the plain `max-lines` to refuse.
       if (actual >= ceiling) return;
       context.report({
@@ -40,12 +42,24 @@ const tightCeiling = maxLines => ({
             : `${actual} code lines; lower the ceiling of ${ceiling}`,
       });
     };
-    return maxLines.create(
+    const visitor = maxLines.create(
       Object.create(context, {
         options: { value: [{ max: 0, ...CODE_LINES }] },
         report: { value: report },
       }),
     );
+    return {
+      ...visitor,
+      'Program:exit'(node) {
+        visitor['Program:exit']?.(node);
+        // A file without a code line is not over 0, so `max-lines` is silent.
+        if (!reported)
+          context.report({
+            loc: { line: 1, column: 0 },
+            message: '0 code lines need no override; delete it',
+          });
+      },
+    };
   },
 });
 
@@ -53,7 +67,8 @@ const tightCeiling = maxLines => ({
  * The configuration blocks that hold each file of `ceilings`, `{ file: max }`,
  * to exactly the code lines it has. The files are relative to `configUrl`, the
  * `import.meta.url` of the configuration, and `maxLines` is the `max-lines` of
- * the ESLint that reads it. Throws for a file that is not there.
+ * the ESLint that reads it. Throws for a file that is not there, and for a
+ * ceiling that is no integer over 600.
  */
 export function codeLineCeilings(configUrl, maxLines, ceilings) {
   const plugins = {
@@ -63,6 +78,10 @@ export function codeLineCeilings(configUrl, maxLines, ceilings) {
     if (!existsSync(new URL(file, configUrl)))
       throw new Error(
         `${file}: there is no such file; delete its max-lines ceiling`,
+      );
+    if (!(Number.isInteger(max) && max > LIMIT))
+      throw new Error(
+        `${file}: max-lines ceiling ${max} must be an integer over ${LIMIT}; delete it`,
       );
     return {
       files: [file],

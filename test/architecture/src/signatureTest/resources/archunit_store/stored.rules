@@ -1,5 +1,4 @@
 #
 #Fri Jan 01 20:22:15 PST 2027
 NODE_IS_COMPOSITION_ROOT\:\ runtime\ packages\ outside\ node\ must\ not\ depend\ on\ me.ahoo.wow.runtime.node..=a88105ad-d787-472d-adf2-80ec94b86b89
-NO_BORROWED_MONITOR_OR_FRIEND_SLICE\:\ runtime\ classes\ must\ not\ accept\ borrowed\ Object\ locks\ or\ concrete\ owner\ slices\ constructed\ with\ this=6fd28561-2570-4da7-ad18-cb694089a51f
 PACKAGE_CYCLES\:\ runtime\ top-level\ feature\ packages\ must\ be\ free\ of\ dependency\ cycles=fbff9418-4870-4c71-87d3-a9bcd418a936

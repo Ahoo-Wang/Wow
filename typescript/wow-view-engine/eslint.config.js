@@ -212,8 +212,12 @@ export default tseslint.config(
   },
   {
     // The repository's ceiling, for what the 500 below leaves out: the message
-    // catalogues and the three public entries.
-    files: ['src/**/*.{ts,tsx}'],
+    // catalogues, the three public entries, JavaScript and the theme check.
+    files: [
+      'src/**/*.{ts,tsx,js,jsx,mjs,cjs}',
+      'theme-check/**/*.{ts,tsx,js,jsx,mjs,cjs}',
+    ],
+    ignores: ['**/*.{test,spec,stories}.{ts,tsx,js,jsx,mjs,cjs}'],
     rules: {
       'max-lines': ['error', { max: 600, ...countCode }],
     },

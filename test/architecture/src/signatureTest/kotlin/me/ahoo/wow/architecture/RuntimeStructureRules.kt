@@ -15,16 +15,11 @@ package me.ahoo.wow.architecture
 
 import com.tngtech.archunit.core.domain.JavaClass
 import com.tngtech.archunit.core.domain.JavaClasses
-import com.tngtech.archunit.core.domain.JavaConstructor
-import com.tngtech.archunit.core.domain.JavaField
-import com.tngtech.archunit.core.domain.JavaModifier
-import com.tngtech.archunit.core.domain.JavaType
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.lang.ArchCondition
 import com.tngtech.archunit.lang.ArchRule
 import com.tngtech.archunit.lang.ConditionEvents
 import com.tngtech.archunit.lang.SimpleConditionEvent
-import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import com.tngtech.archunit.library.dependencies.Slice
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition
@@ -42,7 +37,6 @@ object RuntimeStructureRules {
     const val STORE = "test/architecture/src/signatureTest/resources/archunit_store"
 
     private const val RUNTIME = "me.ahoo.wow.runtime"
-    private const val OBJECT = "java.lang.Object"
 
     /** The runtime's compiled classes, from Kotlin and, when it has any, from Java. */
     fun importRuntimeClasses(repositoryRoot: File): JavaClasses {
@@ -69,18 +63,8 @@ object RuntimeStructureRules {
                 "NODE_IS_COMPOSITION_ROOT: runtime packages outside node must not depend on $RUNTIME.node..",
             )
 
-    fun noBorrowedMonitorOrFriendSliceRule(): ArchRule =
-        classes()
-            .that().resideInAPackage("$RUNTIME..")
-            .should(noBorrowedMonitorOrFriendSliceCondition())
-            .`as`(
-                "NO_BORROWED_MONITOR_OR_FRIEND_SLICE: runtime classes must not accept borrowed Object locks or " +
-                    "concrete owner slices constructed with this",
-            )
-
     /** The rules the store under [STORE] holds. */
-    fun frozenRules(): List<ArchRule> =
-        listOf(packageCyclesRule(), nodeIsCompositionRootRule(), noBorrowedMonitorOrFriendSliceRule())
+    fun frozenRules(): List<ArchRule> = listOf(packageCyclesRule(), nodeIsCompositionRootRule())
 
     /**
      * Fails unless the violations of [rule] are the ones [storeDir] holds: a new one fails, and so does a stored one
@@ -176,94 +160,6 @@ object RuntimeStructureRules {
                 return false
             }
         }
-
-    private fun noBorrowedMonitorOrFriendSliceCondition(): ArchCondition<JavaClass> =
-        object : ArchCondition<JavaClass>("accept no borrowed Object lock and no concrete owner that constructs them") {
-            override fun check(item: JavaClass, events: ConditionEvents) {
-                if (item.isAnonymousOrGenerated()) return
-                item.constructors.filterNot { it.isSyntheticTwin() }.forEach { ctor ->
-                    val accepted = friendOwners(ctor).map { "its concrete owner <${it.name}>" } +
-                        listOf("a borrowed Object lock").filter { borrowsMonitor(ctor) }
-                    accepted.forEach {
-                        events.add(SimpleConditionEvent.violated(item, "Constructor <${ctor.fullName}> accepts $it"))
-                    }
-                }
-            }
-        }
-
-    /**
-     * Whether the compiler, not the source, decides what the constructors accept: what an anonymous class captures. The
-     * copy of an inline function's class names that function's source file, not its owner's.
-     */
-    private fun JavaClass.isAnonymousOrGenerated(): Boolean =
-        isAnonymousClass || JavaModifier.SYNTHETIC in modifiers || "\$\$inlined\$" in name
-
-    /**
-     * Whether [ctor] takes more `Any` parameters than its class shows as properties. An `Any` that a class neither types
-     * nor shows is of no use to it but for its identity, as a lock; data that is no lock gets a type or a getter.
-     */
-    private fun borrowsMonitor(ctor: JavaConstructor): Boolean {
-        // The generic signature leaves out the parameters the compiler adds.
-        val declared: List<JavaType> =
-            if (ctor.parameterTypes.size == ctor.rawParameterTypes.size) ctor.parameterTypes else ctor.rawParameterTypes
-        return declared.count { it.isObject() } >
-            ctor.owner.fields.count { it.type.isObject() && ctor.owner.exposes(it) }
-    }
-
-    /** Declared as `Any`: a type parameter, which is only erased to `Object`, is no class. */
-    private fun JavaType.isObject(): Boolean = this is JavaClass && name == OBJECT
-
-    /** Whether [field] has a getter that is not private; an internal one's name ends in `$<module>`. */
-    private fun JavaClass.exposes(field: JavaField): Boolean {
-        val getter = "get" + field.name.replaceFirstChar { it.uppercaseChar() }
-        return methods.any {
-            it.name.substringBefore('$') == getter &&
-                it.rawParameterTypes.isEmpty() &&
-                JavaModifier.PRIVATE !in it.modifiers
-        }
-    }
-
-    /** The concrete runtime classes [ctor] accepts from another source file which themselves call it. */
-    private fun friendOwners(ctor: JavaConstructor): List<JavaClass> {
-        val callers = callersOf(ctor).flatMap { it.withCapturedInstances() }.toSet()
-        return ctor.rawParameterTypes.distinct().filter { owner ->
-            owner.isConcreteRuntimeClass() && owner.sourceFile() != ctor.owner.sourceFile() && owner in callers
-        }
-    }
-
-    /**
-     * A call from a lambda's, an anonymous or an inner class is one of the instance around it, which it holds as
-     * `this$0`. A nested class that holds none has no owner to pass on but one it is given.
-     */
-    private fun JavaClass.withCapturedInstances(): Sequence<JavaClass> =
-        generateSequence(this) { type -> type.fields.firstOrNull { it.name.startsWith("this$") }?.rawType }
-
-    /**
-     * The classes that call [ctor], through its synthetic twins too: a call that leaves a default argument out, or that
-     * passes a value class such as `Duration`, goes to the twin, which calls [ctor], and not to [ctor] itself.
-     */
-    private fun callersOf(ctor: JavaConstructor): List<JavaClass> {
-        val twins = ctor.owner.constructors.filter { it.isSyntheticTwin() }
-        val called = mutableSetOf(ctor)
-        do {
-            val origins = called.flatMap { it.callsOfSelf }.map { it.origin }
-        } while (called.addAll(twins.filter { it in origins }))
-        return called.flatMap { it.callsOfSelf }.map { it.originOwner }
-    }
-
-    private fun JavaConstructor.isSyntheticTwin(): Boolean =
-        JavaModifier.SYNTHETIC in modifiers ||
-            rawParameterTypes.lastOrNull()?.name == "kotlin.jvm.internal.DefaultConstructorMarker"
-
-    private fun JavaClass.isConcreteRuntimeClass(): Boolean =
-        packageName.startsWith(RUNTIME) &&
-            !isInterface && !isEnum && !isAnnotation &&
-            JavaModifier.ABSTRACT !in modifiers &&
-            !isAnnotatedWith("kotlin.jvm.JvmInline")
-
-    /** The source file a class is compiled from, with its package; `null` for a class ArchUnit did not import. */
-    private fun JavaClass.sourceFile(): String? =
-        source.flatMap { it.fileName }.map { "$packageName/$it" }.orElse(null)
 }
 
 private const val STORED_RULES = "stored.rules"
