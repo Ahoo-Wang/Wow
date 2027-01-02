@@ -467,11 +467,12 @@ export async function handleAnalysisQuery(
   }
 
   const finalState = runtime.getSnapshot();
+  const failed = finalState.query.status === 'error';
   const analysisView =
-    finalState.result?.data.kind === 'analysis'
+    !failed && finalState.result?.data.kind === 'analysis'
       ? finalState.result.data.view
       : null;
-  const rowCount = analysisView ? analysisView.rows.length : 0;
+  const rowCount = analysisView ? analysisView.rows.length : null;
   return toToolJsonObject({
     ok: true,
     targetId: binding.targetId,

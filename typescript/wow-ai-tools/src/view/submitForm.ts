@@ -37,7 +37,7 @@ import {
 import { callerMarkOf } from './caller.js';
 import { isSensitiveFieldOnForm, redactSensitiveValues } from './redact.js';
 import { sentOf, shownSubmit } from './submitFormShown.js';
-import { submitHintOf } from './submitHints.js';
+import { runSubmitSafely, submitHintOf } from './submitHints.js';
 import {
   ABORTED_HINT,
   buildTextResolver,
@@ -504,15 +504,18 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
       frozen.sessionId === plan.snapshot.sessionId &&
       frozen.sent === plan.shown.sent,
     execute: async (_args, ctx, plan) => {
-      const result = await plan.handle.submit!({ signal: ctx.signal });
+      const host = deps.registry.getHostContext();
+      const resolver = buildTextResolver(
+        host.textWords,
+        undefined,
+        host.engine,
+      );
+      const result = await runSubmitSafely(
+        options => plan.handle.submit!(options),
+        ctx.signal,
+      );
       if (!result.ok) {
         // The engine's own reasons are keys, said in the host's words.
-        const host = deps.registry.getHostContext();
-        const resolver = buildTextResolver(
-          host.textWords,
-          undefined,
-          host.engine,
-        );
         const refused = toolError(
           result.code,
           resolveText(result.message, resolver),

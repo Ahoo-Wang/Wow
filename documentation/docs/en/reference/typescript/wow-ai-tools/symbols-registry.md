@@ -32,7 +32,7 @@ Every name `@ahoo-wang/wow-ai-tools/registry` exports, with its kind and the fir
 | `FormRiskLevel` | type | Risk level of submitting a registered form. | — |
 | `FormSnapshot` | interface | Live snapshot of a mounted form used for inspection, prefill, and anti-TOCTOU checks. | — |
 | `FormSubmitResult` | type | Structured outcome returned by `FormToolHandle.submit`. | — |
-| `FormToolHandle` | interface | Headless handle bridging a command form or action dialog into `ViewToolRegistry`. | — |
+| `FormToolHandle` | interface | Headless handle bridging a command form or action dialog into `ViewToolRegistry`; a thrown `submit` error speaks for one write, so multi-write handles must catch later failures and return a `FormSubmitResult`. | — |
 | `HostDatasetList` | interface | The datasets a host serves, exposed by host context for catalog discovery. | — |
 | `HostDatasetSummary` | interface | Dataset summary item optionally exposed by host context for catalog discovery. | — |
 | `PendingActionFormOptions` | interface | Options configuring `useRegisterPendingActionForm`. | — |

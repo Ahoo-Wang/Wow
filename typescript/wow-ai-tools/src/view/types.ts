@@ -437,7 +437,7 @@ export interface FormOptionSearchResult {
   readonly nextCursor: string | null;
 }
 
-/** Headless handle bridging a command form or action dialog into {@link ViewToolRegistry}. @experimental */
+/** Headless handle bridging a command form or action dialog into {@link ViewToolRegistry}; a thrown `submit` error speaks for one write, so multi-write handles must catch later failures and return a {@link FormSubmitResult}. @experimental */
 export interface FormToolHandle {
   readonly formId: string;
   isOpen(): boolean;

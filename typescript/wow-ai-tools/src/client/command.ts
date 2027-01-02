@@ -70,6 +70,22 @@ interface PlannedCommand {
   readonly resolvedMode: CommandResolvedMode;
 }
 
+function projectHop(hop: {
+  readonly stage: string;
+  readonly context?: string | null;
+  readonly subscription?: string | null;
+}) {
+  return redactToolValue(
+    toToolJsonValue({
+      stage: hop.stage,
+      ...(hop.context !== undefined ? { context: hop.context } : {}),
+      ...(hop.subscription !== undefined
+        ? { subscription: hop.subscription }
+        : {}),
+    }),
+  );
+}
+
 /**
  * Builds the `wow_command_execute` tool with allowlist enforcement,
  * Manifest `$defs` validation, `preferForm` mode freezing, and anti-TOCTOU
@@ -405,10 +421,22 @@ export function createWowCommandTool(
               ...readOptions(ctx.signal),
             });
 
+            const acceptedOnly =
+              !result.duplicate && result.hop.stage === 'accepted';
             const redactedResults = redactToolValue(
               toToolJsonValue(result.results),
             );
             const warnings: string[] = [];
+            if (acceptedOnly) {
+              warnings.push(
+                'Command was only accepted for asynchronous processing; this response does not confirm whether it committed. Inspect state or call again with the same command, target, version and body and wait: "committed" (the tool reuses the request id itself) before assuming it was applied.',
+              );
+            }
+            if (result.chainEnded === true) {
+              warnings.push(
+                'Command wait chain ended before reaching all planned hops (chainEnded: true); check pending hops before assuming downstream work completed.',
+              );
+            }
             if (result.duplicate) {
               warnings.push(
                 'Command was deduplicated as an already-committed request (duplicate: true); no duplicate state change was applied.',
@@ -430,14 +458,21 @@ export function createWowCommandTool(
               requestId,
               aggregateId: result.ref.id,
               version: result.version ?? null,
-              status: result.status,
+              status: acceptedOnly ? 'accepted' : result.status,
+              hop: projectHop(result.hop),
+              ...(result.chainEnded !== undefined
+                ? { chainEnded: result.chainEnded }
+                : {}),
+              ...(result.pending !== undefined
+                ? { pending: result.pending.map(projectHop) }
+                : {}),
               duplicate: result.duplicate,
               results: redactedResults,
               ...(warnings.length > 0 ? { warnings } : {}),
             };
             return {
               output,
-              decided: result.duplicate || result.hop.stage !== 'accepted',
+              decided: !acceptedOnly,
             };
           },
         });

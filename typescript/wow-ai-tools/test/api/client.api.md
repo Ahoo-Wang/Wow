@@ -295,8 +295,12 @@ export type WowCommandExecuteOutput = {
     readonly aggregateId: string;
     readonly version: number | null;
     readonly status: string;
+    readonly hop: ToolJsonValue;
+    readonly chainEnded?: boolean;
+    readonly pending?: readonly ToolJsonValue[];
     readonly duplicate: boolean;
     readonly results: ToolJsonValue;
+    readonly warnings?: readonly string[];
 };
 
 // @public

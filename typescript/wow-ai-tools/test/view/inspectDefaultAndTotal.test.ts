@@ -86,7 +86,7 @@ async function surface(
     ((await inspect()).views as readonly ToolJsonObject[]).map(
       ({ id, isDefault }) => [id, isDefault],
     );
-  return { engine, inspect, defaults };
+  return { engine, runtime, inspect, defaults };
 }
 
 describe('the default view, as view_inspect lists it (#10463)', () => {
@@ -144,7 +144,7 @@ describe('the total of a table, as view_inspect says it (#10504)', () => {
 
   it.each<[string, object, unknown, boolean]>([
     ['an exact total', { total: 4, exact: true }, 4, true],
-    ['a total the source says nothing of', { total: 4 }, 4, true],
+    ['a total the source says nothing of', { total: 4 }, 4, false],
     ['a lower bound', { total: 4, exact: false }, 4, false],
     ['no total', { exact: false }, null, false],
   ])('%s', async (_n, facts, total, exact) => {
@@ -153,5 +153,37 @@ describe('the total of a table, as view_inspect says it (#10504)', () => {
     expect(out.query).toMatchObject({ paging: { total, exact } });
     const warned = JSON.stringify(out.warnings ?? []).includes('approximate');
     expect(warned).toBe(total !== null && !exact);
+  });
+
+  it('treats unknown exactness (exact omitted with no counted pages) as non-exact and emits approximate warning', async () => {
+    const { runtime, inspect } = await surface('record');
+    const baseSnap = runtime.getSnapshot();
+    const recordData = baseSnap.result!.data;
+    if (recordData.kind !== 'record') throw new Error('expected record data');
+    vi.spyOn(runtime, 'getSnapshot').mockReturnValue({
+      ...baseSnap,
+      result: {
+        ...baseSnap.result!,
+        data: {
+          ...recordData,
+          view: {
+            ...recordData.view,
+            paging: {
+              mode: 'paged',
+              index: 1,
+              size: 30,
+              total: 4,
+              hasNext: true,
+            },
+          },
+        },
+      },
+    });
+
+    const out = await inspect();
+    expect(out.query).toMatchObject({
+      paging: { total: 4, exact: false, pages: null },
+    });
+    expect(JSON.stringify(out.warnings ?? [])).toContain('approximate');
   });
 });

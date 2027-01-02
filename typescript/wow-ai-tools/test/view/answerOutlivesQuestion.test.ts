@@ -504,7 +504,7 @@ describe('a kanban over a withheld lane field stays closed', () => {
           hint: expect.stringContaining('view_query(refresh: true)'),
         });
       expect(await call('view_query', { targetId: 'view' })).toMatchObject({
-        rowCount: 0,
+        rowCount: status === 'error' ? null : 0,
       });
       expect(
         await call('view_explore', { targetId: 'view', action: 'export_csv' }),

@@ -102,16 +102,20 @@ const MARKS = [
  */
 export function extractChartInsights(
   chart: ChartData | undefined,
+  options?: { readonly cutPeriods?: readonly unknown[] },
 ): ToolJsonObject | undefined {
   if (!chart) return undefined;
   const marked = chart as Partial<Record<(typeof MARKS)[number], unknown>>;
   return toToolJsonObject({
     ...Object.fromEntries(MARKS.map(mark => [mark, marked[mark]])),
-    ...familyInsights(chart),
+    ...familyInsights(chart, options?.cutPeriods),
   });
 }
 
-function familyInsights(chart: ChartData): ToolJsonObject {
+function familyInsights(
+  chart: ChartData,
+  cutPeriods?: readonly unknown[],
+): ToolJsonObject {
   switch (chart.type) {
     case 'metric':
       return toToolJsonObject({
@@ -264,7 +268,13 @@ function familyInsights(chart: ChartData): ToolJsonObject {
       });
 
     case 'calendar': {
-      const vals = chart.days.map(day => day.value);
+      const excluded = new Set<unknown>(cutPeriods ?? []);
+      if (chart.unfinished !== undefined) excluded.add(chart.unfinished.at);
+      const finished =
+        excluded.size === 0
+          ? chart.days
+          : chart.days.filter(day => !excluded.has(day.at));
+      const vals = finished.map(day => day.value);
       return toToolJsonObject({
         type: chart.type,
         dayCount: chart.days.length,
@@ -309,8 +319,17 @@ export function chartInsightsShown(
   config: AnalysisViewConfig,
   withholdsAlias: WithholdsPath,
   answer: BoardAnswer | undefined,
+  columns?: readonly {
+    readonly alias: string;
+    readonly cutPeriods?: readonly unknown[];
+  }[],
 ): ToolJsonObject | undefined {
-  const insights = extractChartInsights(chart);
+  const dateAlias =
+    chart?.type === 'calendar' ? config.chart.calendar?.date : undefined;
+  const cutPeriods = dateAlias
+    ? columns?.find(col => col.alias === dateAlias)?.cutPeriods
+    : undefined;
+  const insights = extractChartInsights(chart, { cutPeriods });
   if (!chart || !insights) return undefined;
   if (chartShowsSensitive(config, withholdsAlias))
     return toToolJsonObject({ type: chart.type, withheld: WITHHELD });
@@ -351,6 +370,8 @@ function toldByRange(chart: ChartData, answer: BoardAnswer): readonly string[] {
         ...along(spec.heatmap?.x, 'xCount'),
         ...along(spec.heatmap?.y, 'yCount'),
       ];
+    case 'calendar':
+      return along(spec.calendar?.date, 'min', 'max', 'unfinished');
     default:
       return dates.length > 0 ? ['period', 'trendPoints', 'unfinished'] : [];
   }

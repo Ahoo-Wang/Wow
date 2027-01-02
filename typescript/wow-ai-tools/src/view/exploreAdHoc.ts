@@ -326,6 +326,7 @@ function analysisAnswer(
               config,
               withholdsAlias,
               undefined,
+              view.columns,
             ),
           }
         : {}),

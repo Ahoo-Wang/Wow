@@ -10,9 +10,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { CartesianData, ChartData } from '@ahoo-wang/wow-view-engine';
+import type {
+  AnalysisViewConfig,
+  CalendarData,
+  CartesianData,
+  ChartData,
+} from '@ahoo-wang/wow-view-engine';
 import { describe, expect, it } from 'vitest';
-import { extractChartInsights } from '../../src/view/insights.js';
+import {
+  chartInsightsShown,
+  extractChartInsights,
+} from '../../src/view/insights.js';
 
 const line = (extra: Partial<CartesianData> = {}): CartesianData => ({
   type: 'cartesian',
@@ -123,5 +131,175 @@ describe('what a chart says it leaves out (#10679)', () => {
     const funnel = extractChartInsights({ type: 'funnel', stages: many });
     expect(funnel?.stages).toHaveLength(10);
     expect(funnel?.stageCount).toBe(12);
+  });
+});
+
+describe('calendar extrema parity with unfinished periods', () => {
+  const calendar = (extra: Partial<CalendarData> = {}): CalendarData => ({
+    type: 'calendar',
+    days: [
+      { at: '2026-09-16', date: '2026-09-16', value: 120 },
+      { at: '2026-09-17', date: '2026-09-17', value: 340 },
+      { at: '2026-09-18', date: '2026-09-18', value: 15 },
+    ],
+    years: [2026],
+    low: 15,
+    high: 340,
+    ...extra,
+  });
+
+  it('computes min and max across all days when every period is complete', () => {
+    expect(extractChartInsights(calendar())).toMatchObject({
+      type: 'calendar',
+      dayCount: 3,
+      years: [2026],
+      min: 15,
+      max: 340,
+    });
+  });
+
+  it('excludes the unfinished period from calendar min and max while keeping dayCount and unfinished mark', () => {
+    expect(
+      extractChartInsights(
+        calendar({
+          unfinished: { at: '2026-09-18' },
+        }),
+      ),
+    ).toMatchObject({
+      type: 'calendar',
+      dayCount: 3,
+      years: [2026],
+      unfinished: { at: '2026-09-18' },
+      min: 120,
+      max: 340,
+    });
+  });
+
+  it('excludes an unfinished period that would otherwise be the calendar max', () => {
+    expect(
+      extractChartInsights(
+        calendar({
+          days: [
+            { at: '2026-09-16', date: '2026-09-16', value: 120 },
+            { at: '2026-09-17', date: '2026-09-17', value: 200 },
+            { at: '2026-09-18', date: '2026-09-18', value: 999 },
+          ],
+          low: 120,
+          high: 999,
+          unfinished: { at: '2026-09-18' },
+        }),
+      ),
+    ).toMatchObject({
+      type: 'calendar',
+      dayCount: 3,
+      min: 120,
+      max: 200,
+    });
+  });
+
+  it('returns null min and max when all calendar periods are unfinished', () => {
+    expect(
+      extractChartInsights({
+        type: 'calendar',
+        days: [{ at: '2026-09-18', date: '2026-09-18', value: 15 }],
+        years: [2026],
+        low: 15,
+        high: 15,
+        unfinished: { at: '2026-09-18' },
+      }),
+    ).toMatchObject({
+      type: 'calendar',
+      dayCount: 1,
+      years: [2026],
+      unfinished: { at: '2026-09-18' },
+      min: null,
+      max: null,
+    });
+  });
+
+  it('withholds calendar min, max, and unfinished when the date range is withheld by a board', () => {
+    const config = {
+      kind: 'analysis',
+      groups: [{ type: 'date-histogram', field: 'createdAt', alias: 'day' }],
+      metrics: [{ type: 'count', alias: 'orders' }],
+      chart: {
+        type: 'calendar',
+        calendar: { date: 'day', value: 'orders' },
+      },
+    } as unknown as AnalysisViewConfig;
+    const shown = chartInsightsShown(
+      calendar({ unfinished: { at: '2026-09-18' } }),
+      config,
+      () => false,
+      { config, withheld: new Set(['createdAt']) },
+    );
+    expect(shown).toMatchObject({
+      type: 'calendar',
+      dayCount: 3,
+      years: [2026],
+    });
+    expect(shown).not.toHaveProperty('min');
+    expect(shown).not.toHaveProperty('max');
+    expect(shown).not.toHaveProperty('unfinished');
+  });
+
+  it('excludes clipped boundary days (cutPeriods) alongside unfinished periods, matching calendarSentence', () => {
+    const config = {
+      kind: 'analysis',
+      groups: [{ type: 'date-histogram', field: 'createdAt', alias: 'day' }],
+      metrics: [{ type: 'count', alias: 'orders' }],
+      chart: {
+        type: 'calendar',
+        calendar: { date: 'day', value: 'orders' },
+      },
+    } as unknown as AnalysisViewConfig;
+    const chartData = calendar({
+      days: [
+        { at: '2026-07-19', date: '2026-07-19', value: 10 },
+        { at: '2026-07-20', date: '2026-07-20', value: 200 },
+        { at: '2026-07-21', date: '2026-07-21', value: 300 },
+        { at: '2026-07-22', date: '2026-07-22', value: 5 },
+      ],
+      low: 5,
+      high: 300,
+      unfinished: { at: '2026-07-22' },
+    });
+
+    const shown = chartInsightsShown(
+      chartData,
+      config,
+      () => false,
+      undefined,
+      [{ alias: 'day', cutPeriods: ['2026-07-19'] }],
+    );
+    expect(shown).toMatchObject({
+      type: 'calendar',
+      dayCount: 4,
+      min: 200,
+      max: 300,
+    });
+
+    // When all days are either cut or unfinished, min and max degrade to null.
+    const allExcluded = chartInsightsShown(
+      calendar({
+        days: [
+          { at: '2026-07-19', date: '2026-07-19', value: 10 },
+          { at: '2026-07-22', date: '2026-07-22', value: 5 },
+        ],
+        low: 5,
+        high: 10,
+        unfinished: { at: '2026-07-22' },
+      }),
+      config,
+      () => false,
+      undefined,
+      [{ alias: 'day', cutPeriods: ['2026-07-19'] }],
+    );
+    expect(allExcluded).toMatchObject({
+      type: 'calendar',
+      dayCount: 2,
+      min: null,
+      max: null,
+    });
   });
 });

@@ -402,7 +402,7 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
     expect(badPageSize.code).toBe('validation_failed');
     defSpy.mockRestore();
 
-    // 7. finalState with result: null and query.error -> rowCount: 0, queryError
+    // 7. finalState with result: null and query.error -> rowCount: null, queryError
     const baseSnap = rt.getSnapshot();
     const snapSpy = vi.spyOn(rt, 'getSnapshot').mockReturnValue({
       ...baseSnap,
@@ -418,7 +418,7 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
       callCtx(),
     )) as ToolJsonObject;
     expect(errOut.ok).toBe(true);
-    expect(errOut.rowCount).toBe(0);
+    expect(errOut.rowCount).toBeNull();
     expect(errOut.queryError).toBe('ERR_REC');
     snapSpy.mockRestore();
 
@@ -660,7 +660,7 @@ describe('queryView, queryRecord, and queryAnalysis coverage', () => {
       callCtx(),
     )) as ToolJsonObject;
     expect(resErr.ok).toBe(true);
-    expect(resErr.rowCount).toBe(0);
+    expect(resErr.rowCount).toBeNull();
     expect(resErr.queryError).toBe('ERR_ANA');
     snapSpy.mockRestore();
     defSpy.mockRestore();
