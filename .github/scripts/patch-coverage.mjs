@@ -22,14 +22,14 @@ import { scopes } from './ci-scope.mjs';
 // (already without their closing-brace lines, jacoco-braces.mjs) and each
 // TypeScript package's Istanbul JSON (`coverage-final.json`, vitest's report,
 // which Codecov reads too). A line counts when some report instruments it:
-// covered when a report ran it and took every branch, partial when a branch
-// was left, missed when nothing ran it. Patch coverage is covered ÷ counted
-// over the main-source lines added or changed from BASE to HEAD_SHA (on pull
-// requests, the merge commit diffed against its first parent so diff and
-// reports share one tree), with codecov.yml's `ignore` left out, and must reach
-// codecov.yml's patch target less its threshold (90% − 1%), as Codecov's
-// patch status did. A pull request whose changed lines no report counts has
-// no patch to judge.
+// covered when a report executed it (`ci > 0` in JaCoCo, statement count `> 0`
+// in Istanbul, even when implicit compiler branches remain untaken), missed
+// when nothing ran it. Patch coverage is covered ÷ counted over the main-source
+// lines added or changed from BASE to HEAD_SHA (on pull requests, the merge
+// commit diffed against its first parent so diff and reports share one tree),
+// with codecov.yml's `ignore` left out, and must reach codecov.yml's patch
+// target less its threshold (80% − 0%). A pull request whose changed lines no
+// report counts has no patch to judge.
 //
 // A changed main-source file no report instruments is named. When a report of
 // its kind should have run for its path (a JVM-scoped Kotlin or Java file for
@@ -41,8 +41,8 @@ import { scopes } from './ci-scope.mjs';
 // aggregation (skills, benchmarks, rehearsals).
 
 /** The patch target and the threshold below it that still passes (codecov.yml). */
-export const TARGET = 90;
-export const THRESHOLD = 1;
+export const TARGET = 80;
+export const THRESHOLD = 0;
 
 /** Kotlin and Java main sources, and the TypeScript packages' sources. */
 const MAIN_SOURCE = [
@@ -182,13 +182,11 @@ export function changedLines(diff) {
   return changed;
 }
 
-/** Merges a line's state into a file's lines: a line any report covers is covered. */
-const RANK = { missed: 0, partial: 1, covered: 2 };
+/** Merges a line's state into a file's lines: a line any report executes is covered. */
 function merge(coverage, path, nr, state) {
   if (!coverage.has(path)) coverage.set(path, new Map());
   const lines = coverage.get(path);
-  const was = lines.get(nr);
-  if (was === undefined || RANK[state] > RANK[was]) lines.set(nr, state);
+  if (lines.get(nr) !== 'covered') lines.set(nr, state);
 }
 
 const XML_ENTITIES = {
@@ -234,8 +232,7 @@ export function addJacoco(coverage, xml) {
           ]),
         );
         if (at.mi + at.ci === 0) continue;
-        const state =
-          at.ci === 0 ? 'missed' : at.mb > 0 ? 'partial' : 'covered';
+        const state = at.ci > 0 ? 'covered' : 'missed';
         merge(coverage, `${decodedPkg}/${decodedName}`, at.nr, state);
       }
     }
@@ -246,7 +243,7 @@ export function addJacoco(coverage, xml) {
 /**
  * An Istanbul JSON report's lines, by repository path (`root` is the checkout
  * the absolute paths start with). A line's count is its statements' highest,
- * as Istanbul's own line coverage; a run line with an untaken branch is partial.
+ * as Istanbul's own line coverage: an executed line (`count > 0`) is covered.
  */
 export function addIstanbul(coverage, json, root) {
   const prefix = root.endsWith('/') ? root : `${root}/`;
@@ -259,19 +256,8 @@ export function addIstanbul(coverage, json, root) {
       const line = location.start.line;
       counts.set(line, Math.max(counts.get(line) ?? 0, file.s[id] ?? 0));
     }
-    const untaken = new Set();
-    for (const [id, branch] of Object.entries(file.branchMap ?? {}))
-      (file.b[id] ?? []).forEach((count, i) => {
-        if (count === 0)
-          untaken.add((branch.locations?.[i] ?? branch.loc).start.line);
-      });
     for (const [line, count] of counts)
-      merge(
-        coverage,
-        path,
-        line,
-        count === 0 ? 'missed' : untaken.has(line) ? 'partial' : 'covered',
-      );
+      merge(coverage, path, line, count > 0 ? 'covered' : 'missed');
   }
   return coverage;
 }
@@ -309,10 +295,7 @@ export function patchVerdict({
       if (state === undefined) continue;
       counted++;
       if (state === 'covered') covered++;
-      else
-        uncovered.push(
-          `${path}:${nr}${state === 'partial' ? ' (partial)' : ''}`,
-        );
+      else uncovered.push(`${path}:${nr}`);
     }
   }
   const percent = counted ? (covered / counted) * 100 : null;

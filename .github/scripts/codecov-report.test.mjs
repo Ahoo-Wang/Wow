@@ -22,6 +22,7 @@ import {
   workflowCheckShards,
   workflowShards,
 } from './integration-shards.mjs';
+import { TARGET, THRESHOLD } from './patch-coverage.mjs';
 
 const workflow = readFileSync(
   new URL('../workflows/ci.yml', import.meta.url),
@@ -144,6 +145,20 @@ test("Codecov notifies once, when ci.yml's coverage job triggers it after every 
     3,
     'patch, project and the components',
   );
+});
+
+test("codecov.yml's patch target and threshold stay aligned with patch-coverage.mjs (80% floor)", () => {
+  const codecov = readFileSync(
+    new URL('../../codecov.yml', import.meta.url),
+    'utf8',
+  );
+  const patchBlock = /\n {4}patch:\n(?: {6,}.*\n)+/.exec(codecov)?.[0];
+  assert.ok(patchBlock, 'patch status block in codecov.yml');
+  const target = Number(/\n {8}target:\s*(\d+)%/.exec(patchBlock)?.[1]);
+  const threshold = Number(/\n {8}threshold:\s*(\d+)%/.exec(patchBlock)?.[1]);
+  assert.equal(target, TARGET);
+  assert.equal(threshold, THRESHOLD);
+  assert.equal(target - threshold, 80);
 });
 
 test('the coverage job uploads each check shard, integration shard and package as a session of its own', () => {

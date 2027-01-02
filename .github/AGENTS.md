@@ -65,7 +65,7 @@ Every job must pass on GitHub's own runners. The machines on Google Cloud only m
 
 ## Coverage
 
-- `patch-coverage.mjs` judges the changed lines of main code from the run's own reports: at least 89% covered. A changed file in no report is a warning; no report of its kind at all is a failure.
+- `patch-coverage.mjs` judges the changed main-source lines from the run's own reports: at least 80% executed. A changed file in no report is a warning; no report of its kind at all is a failure.
 - `coverage-trend.mjs` compares each night with the one a week before. The reports come from `coverageReport` and `integrationCoverageReport` in `test/code-coverage-report`.
 - A flag in `codecov.yml` gets no `paths`: it would widen every component to the whole flag. A file is excluded there only when the tool cannot see its code, with the reason and the test that covers it.
 

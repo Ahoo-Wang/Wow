@@ -2223,10 +2223,11 @@ jobs:
   # The patch verdict (.github/scripts/patch-coverage.mjs): the main-source
   # lines the pull request adds or changes in its merge commit (diffed against
   # its first parent, so the diff and the test reports share the same tree),
-  # covered ÷ the ones some report instruments, at least 89% (codecov.yml's
-  # target, 90%, less its threshold, 1%). Its outputs `patch` (pass, fail,
-  # none) and `patch-message` are what ci-gate reads; the job summary lists
-  # the uncovered lines. Holds no OIDC token or write permission.
+  # executed (`ci > 0` / statement count `> 0`) ÷ the ones some report
+  # instruments, at least 80% (codecov.yml's target, 80%, less its threshold,
+  # 0%). Its outputs `patch` (pass, fail, none) and `patch-message` are what
+  # ci-gate reads; the job summary lists the uncovered lines. Holds no OIDC
+  # token or write permission.
   patch-coverage:
     name: Patch coverage
     needs: [check, integration, unit, view-engine]

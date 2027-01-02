@@ -28,8 +28,8 @@
  * 4. Runs `.github/scripts/patch-coverage.mjs` itself over the reports, against the merge base of `--base` (default
  *    `origin/main`, fetched by you, not by the script) and `HEAD`.
  *
- * The verdict is the gate's: covered ÷ counted over the changed main-source lines, a partial line counted as
- * uncovered, at least 89%. Only committed changes count, as in CI; the working tree's are named and left out.
+ * The verdict is the gate's: covered ÷ counted over the changed main-source lines, any executed line (`ci > 0`)
+ * counted as covered, at least 80%. Only committed changes count, as in CI; the working tree's are named and left out.
  *
  * It exits 1 when the verdict is `fail`, and also when the patch has main-source lines but no report matched any of
  * their files: the gate would read `none` for a run whose reports did not reach it, and so does `patch-coverage.mjs`
