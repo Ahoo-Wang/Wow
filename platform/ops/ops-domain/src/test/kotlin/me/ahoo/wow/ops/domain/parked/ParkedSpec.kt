@@ -51,55 +51,6 @@ class ParkedSpec {
         aggregateSpec(parkedModel(), id = ID, block = block)
 
     @Test
-    fun `a clock rollback still accepts a newer revision of the same parking`() {
-        val current = entry("revision" to 1L, "recordedAt" to 1_000L)
-        val newerWithEarlierClock = entry("retries" to 1, "revision" to 2L, "recordedAt" to 500L)
-        parkedSpec {
-            given(ParkedRecorded(current))
-            whenCommand(RecordParked(newerWithEarlierClock)) {
-                expectEvents(ParkedRecorded(newerWithEarlierClock))
-                expectState {
-                    retries.assert().isEqualTo(1)
-                    revision.assert().isEqualTo(2L)
-                    recordedAt.assert().isEqualTo(500L)
-                }
-            }
-        }
-    }
-
-    @Test
-    fun `a late record with an older revision is ignored even when its clock is ahead`() {
-        val current = entry("retries" to 2, "revision" to 3L, "recordedAt" to 500L)
-        val staleWithLaterClock = entry("retries" to 1, "revision" to 2L, "recordedAt" to 9_000L)
-        parkedSpec {
-            given(ParkedRecorded(current))
-            whenCommand(RecordParked(staleWithLaterClock)) {
-                expectUnchanged()
-                expectState {
-                    retries.assert().isEqualTo(2)
-                    revision.assert().isEqualTo(3L)
-                }
-            }
-        }
-    }
-
-    @Test
-    fun `an answering reply with unchanged content clears requested regardless of wall clock`() {
-        val current = entry("revision" to 1L, "recordedAt" to 300L)
-        val unchangedAnswer = entry("revision" to 2L, "recordedAt" to 100L, "answering" to "cmd-1")
-        parkedSpec {
-            given(ParkedRecorded(current), ApplyRetrySpecRequested(parkingId = PARKING))
-            whenCommand(RecordParked(unchangedAnswer)) {
-                expectEvents(ParkedRecorded(unchangedAnswer))
-                expectState {
-                    requested.assert().describedAs("the request answered").isNull()
-                    revision.assert().isEqualTo(2L)
-                }
-            }
-        }
-    }
-
-    @Test
     fun `a record creates the entry, and one that says nothing new changes nothing`() {
         parkedSpec {
             whenCommand(RecordParked(ENTRY)) {

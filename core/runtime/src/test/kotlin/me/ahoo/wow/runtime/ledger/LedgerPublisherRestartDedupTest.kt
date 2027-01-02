@@ -42,6 +42,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
@@ -179,6 +180,108 @@ class LedgerPublisherRestartDedupTest {
         }
     }
 
+    @Test
+    fun `gate reopen after revision-only hold derives requestId from the current revision matching a fresh publisher`():
+        Unit = runBlocking {
+        try {
+            val sent = CopyOnWriteArrayList<CommandWire>()
+            val publisher = LedgerPublisher(
+                SERVICE,
+                LedgerPublishing(automatic = true),
+                ops,
+                { sent += it },
+                clock,
+                available = { true },
+            )
+            appender.append("x1")
+            runtime.start(setOf(0, 1))
+            eventually { ledger.list(ID).size == 1 }
+            publisher.refresh { true }
+            val initialWire = sent.single()
+            // hold() bumps ledger revision without changing visible fields.
+            ledger.hold(ID, cart("x1"), 42L).assert().isTrue()
+            val held = checkNotNull(ledger.parked(ID, cart("x1")))
+            held.revision.assert().isEqualTo(1L)
+
+            publisher.refresh { false }
+            clock.advance(30.seconds)
+            publisher.refresh { true }
+            sent.size.assert().isEqualTo(2)
+            val reopenedWire = sent.last()
+            reopenedWire.requestId.assert().isNotEqualTo(initialWire.requestId)
+            val fresh = CopyOnWriteArrayList<CommandWire>()
+            LedgerPublisher(SERVICE, LedgerPublishing(), ops, { fresh += it }, clock).publish(held)
+            reopenedWire.requestId.assert().isEqualTo(fresh.single().requestId)
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `an unchanged operator answer issued while automatic publication is closed is delivered when the gate opens`():
+        Unit = runBlocking {
+        try {
+            appender.append("x1")
+            runtime.start(setOf(0, 1))
+            eventually { ledger.list(ID).size == 1 }
+            val sent = CopyOnWriteArrayList<CommandWire>()
+            val gated = LedgerPublisher(
+                SERVICE,
+                LedgerPublishing(automatic = true),
+                ops,
+                { sent += it },
+                clock,
+                available = { false },
+            )
+            gated.open.assert().isFalse()
+            val view = checkNotNull(ops.get(ID, cart("x1")))
+            gated.parked(view, answering = "4")
+            sent.assert().isEmpty()
+
+            gated.refresh { true }
+            sent.size.assert().isEqualTo(1)
+            ClusterCodec.mapper.treeToValue(sent.single().record, LedgerEntry::class.java)
+                .answering.assert().isEqualTo("4")
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `a delayed older-revision notice does not consume a newer failed operator answer`(): Unit = runBlocking {
+        try {
+            appender.append("x1")
+            runtime.start(setOf(0, 1))
+            eventually { ledger.list(ID).size == 1 }
+            val rev0 = checkNotNull(ledger.parked(ID, cart("x1")))
+            val rev1 = checkNotNull(ops.applyRetrySpec(ID, cart("x1"), spec)).entry
+            val rev2View = checkNotNull(ops.applyRetrySpec(ID, cart("x1"), spec))
+            rev2View.entry.revision.assert().isGreaterThan(rev1.revision)
+
+            val fail = AtomicBoolean(true)
+            val sent = CopyOnWriteArrayList<CommandWire>()
+            val publisher = LedgerPublisher(SERVICE, LedgerPublishing(), ops, { wire ->
+                if (fail.get()) error("broker unavailable")
+                sent += wire
+            }, clock)
+            publisher.parked(rev2View, answering = "7")
+            sent.assert().isEmpty()
+
+            // Broker recovers, then a delayed notice from rev0 arrives: ignored without consuming answer "7".
+            fail.set(false)
+            publisher.parked(ParkedView(rev0, spec, testGroup("group")))
+            sent.assert().isEmpty()
+
+            publisher.scan()
+            sent.size.assert().isEqualTo(1)
+            val delivered = ClusterCodec.mapper.treeToValue(sent.single().record, LedgerEntry::class.java)
+            delivered.revision.assert().isEqualTo(rev2View.entry.revision)
+            delivered.answering.assert().isEqualTo("7")
+        } finally {
+            runtime.stop()
+        }
+    }
+
     /** Minimal model of ops kernel requestId dedupe + Parked.recorded semantics. */
     private class FakeOps {
         private val committed = HashSet<String>()
@@ -194,22 +297,28 @@ class LedgerPublisherRestartDedupTest {
             }
             val incoming = ClusterCodec.mapper.treeToValue(wire.record, LedgerEntry::class.java)
             val current = state
-            val holds = current != null &&
+            val holds = holds(current, incoming)
+            if (!shouldCommit(current, incoming, holds)) {
+                noChanges++
+                return
+            }
+            val sameParking = current != null && incoming.parkingId == current.parkingId
+            committed += wire.requestId
+            state = incoming
+            if (!sameParking || incoming.answering != null || !holds) requested = null
+        }
+
+        private fun holds(current: LedgerEntry?, incoming: LedgerEntry): Boolean =
+            current != null &&
                 current.copyWith(recordedAt = 0, revision = 0, answering = null) ==
                 incoming.copyWith(recordedAt = 0, revision = 0, answering = null)
-            val shouldCommit = when {
-                current != null && incoming.parkingId == current.parkingId && incoming.revision < current.revision ->
-                    false
-                holds -> requested != null && incoming.answering != null
-                else -> true
-            }
-            if (shouldCommit) {
-                committed += wire.requestId
-                state = incoming
-                requested = null
-            } else {
-                noChanges++
-            }
+
+        private fun shouldCommit(current: LedgerEntry?, incoming: LedgerEntry, holds: Boolean): Boolean = when {
+            current == null || incoming.parkingId != current.parkingId -> true
+            incoming.revision < current.revision -> false
+            incoming.revision > current.revision -> true
+            holds -> requested != null && incoming.answering != null
+            else -> true
         }
     }
 

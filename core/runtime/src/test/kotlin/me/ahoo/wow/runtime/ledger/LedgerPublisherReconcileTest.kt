@@ -150,20 +150,20 @@ class LedgerPublisherReconcileTest {
     }
 
     @Test
-    fun `a new or changed entry gets a one-shot 5m confirmation that heals cross-node clock skew`(): Unit =
+    fun `a new or changed entry gets a one-shot 5m confirmation that heals a lost or reordered record`(): Unit =
         runBlocking {
             try {
-                // Simulate ops holding a previous record whose recordedAt was 2 seconds ahead of this node's clock
-                // (Parked.kt ignores differing entries with recordedAt < state.recordedAt). Also simulate a 10-minute
-                // initial broker outage (L1) and a failed confirmation send (L6) so confirmation arms from first
-                // successful delivery and retries on failure.
+                // Simulate a 10-minute initial broker outage (confirmation arms from first successful delivery), then
+                // a first delivered record lost downstream before ops commits it, plus a failed confirmation send that
+                // retries 30s later under a fresh request id.
                 val fail = AtomicBoolean(true)
                 val accepted = mutableListOf<LedgerEntry>()
                 val publisher = LedgerPublisher(SERVICE, LedgerPublishing(), ops, { wire ->
                     if (fail.get()) error("broker unavailable")
                     val entry = ClusterCodec.mapper.treeToValue(wire.record, LedgerEntry::class.java)
                     sent += wire
-                    if (entry.recordedAt >= clock.millis() - 1_000L && sent.size >= 2) {
+                    // Drop the first delivered record before ops commits it; confirmation heals it.
+                    if (sent.size >= 2) {
                         accepted += entry
                     }
                 }, clock)
@@ -174,7 +174,6 @@ class LedgerPublisherReconcileTest {
                 sent.assert().isEmpty()
                 clock.advance(10.minutes)
                 fail.set(false)
-                val heldRecordedAt = clock.millis() + 2_000L
                 publisher.scan()
                 sent.size.assert().isEqualTo(1)
                 accepted.assert().isEmpty()
@@ -194,8 +193,6 @@ class LedgerPublisherReconcileTest {
                 publisher.scan()
                 sent.size.assert().isEqualTo(2)
                 sent[1].requestId.assert().isNotEqualTo(sent[0].requestId)
-                ClusterCodec.mapper.treeToValue(sent[1].record, LedgerEntry::class.java)
-                    .recordedAt.assert().isGreaterThanOrEqualTo(heldRecordedAt)
                 accepted.size.assert().isEqualTo(1)
 
                 // After confirmation succeeds, subsequent scans stay quiet until the 24h drift reconcile.

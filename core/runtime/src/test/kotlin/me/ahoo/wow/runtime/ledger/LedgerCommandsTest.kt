@@ -152,9 +152,18 @@ class LedgerCommandsTest {
 
     private fun lastRecord(): JsonNode = sent.last().record
 
-    /** This command under another id, as the ops saga sends each request. */
-    private fun CommandWire.withId(id: String): CommandWire =
-        CommandWire(type, id, requestId, ref, body, causation = causation, operator = operator, replyTo = replyTo)
+    /** This command under another id and ops request version, as the ops saga sends each request. */
+    private fun CommandWire.withId(id: String, requestVersion: Int = replyTo?.version ?: 2): CommandWire =
+        CommandWire(
+            type,
+            id,
+            requestId,
+            ref,
+            body,
+            causation = causation,
+            operator = operator,
+            replyTo = replyTo?.let { ReplyTo(it.context, it.subscription, it.ref, requestVersion, it.partition) },
+        )
 
     /** The parking the ledger holds of [ref]. */
     private suspend fun parkingOf(ref: AggregateRef): String =
@@ -314,10 +323,10 @@ class LedgerCommandsTest {
         commands.execute(wire(spec)).assert().isNull()
         val applied = sent.last()
         // The same spec again, as the console sends a spec it shows unchanged: the entry stays as it was.
-        commands.execute(wire(spec).withId("c-2")).assert().isNull()
+        commands.execute(wire(spec).withId("c-2", requestVersion = 3)).assert().isNull()
         val answer = sent.last()
         answer.type.assert().isEqualTo(applied.type)
-        answer.record["answering"].asString().assert().isEqualTo("c-2")
+        answer.record["answering"].asString().assert().isEqualTo("3")
         answer.record["revision"].asLong().assert().isGreaterThan(applied.record["revision"].asLong())
         listOf("recordedAt", "revision", "answering").forEach { field ->
             (answer.record as ObjectNode).remove(field)

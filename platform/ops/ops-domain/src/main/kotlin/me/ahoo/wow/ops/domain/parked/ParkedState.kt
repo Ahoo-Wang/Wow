@@ -31,8 +31,9 @@ import me.ahoo.wow.ops.api.parked.SkipRequested
  * One service's entry of one parked aggregate, as its ledger last published it: the ops view, whose
  * snapshot is the read model an operator queries. While parked, it is the entry's [ParkedEntry]; once resolved,
  * [status] is [ParkedStatus.RESOLVED] with the [outcome]. [requested] is the last action an operator asked of the
- * owning service (`retry`, `skip`, `mark-recoverable` or `apply-retry-spec`), until the service publishes the entry
- * again. [refusedAction], [refusalCode] and [refusalReason] say why the service refused the last request,
+ * owning service (`retry`, `skip`, `mark-recoverable` or `apply-retry-spec`), until the service publishes a record
+ * with changed visible content, an explicit `answering` reply matching the current request, a refusal, or a
+ * resolution. [refusedAction], [refusalCode] and [refusalReason] say why the service refused the last request,
  * until the next request or the entry's resolution. [errorType] is what [reason] says failed, which an operator
  * groups the entries by.
  *
@@ -157,6 +158,18 @@ class ParkedState {
         listOf(service, context, subscription, aggregate) ==
             listOf(this.service, this.context, this.subscription, this.aggregate)
 
+    /**
+     * Whether [record] carries an explicit `answering` token that answers the current pending request: a numeric token
+     * names the `Parked` commit version that requested the action (`requestVersion`), so a late reply to an earlier
+     * overlapping request leaves a newer pending request intact.
+     */
+    fun answersCurrent(record: ParkedEntry): Boolean {
+        val answering = record.answering ?: return false
+        val expected = requestVersion ?: return true
+        val version = answering.toIntOrNull() ?: return true
+        return version >= expected
+    }
+
     /** The fields of [record] this state keeps, in the order [holds] compares them; it never builds an entry. */
     private fun heldFields(record: ParkedEntry): List<Any?> = with(record) {
         listOf(
@@ -167,6 +180,13 @@ class ParkedState {
 
     fun onSourcing(event: ParkedRecorded) {
         val entry = event.entry
+        val sameParking = !resolved && entry.parkingId == parkingId
+        val unchanged = holds(entry)
+        val clearsRequest = when {
+            !sameParking -> true
+            entry.answering != null -> answersCurrent(entry)
+            else -> !unchanged
+        }
         service = entry.service
         context = entry.context
         subscription = entry.subscription
@@ -189,7 +209,9 @@ class ParkedState {
         revision = entry.revision
         outcome = null
         resolvedAt = null
-        requested = null
+        if (clearsRequest) {
+            requested = null
+        }
     }
 
     /** Resolved; [resolvedParkingIds] keeps its parking, so a late record of it changes nothing. */

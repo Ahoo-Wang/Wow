@@ -89,6 +89,7 @@ internal class OpsModel {
             record.parkingId in resolvedParkingIds -> false
             held == null || record.parkingId != held.parkingId -> true
             record.revision < held.revision -> false
+            record.revision > held.revision -> true
             held.copyWith(recordedAt = 0, revision = 0, answering = null) ==
                 record.copyWith(recordedAt = 0, revision = 0, answering = null) -> false
             else -> true

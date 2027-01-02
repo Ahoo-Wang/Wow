@@ -127,7 +127,7 @@ class LedgerPublisher internal constructor(
     private val availability: Duration = options.interval,
     /** How often an unchanged delivered entry is re-sent for drift reconciliation. */
     private val reconcile: Duration = RECONCILE_INTERVAL,
-    /** One-shot confirmation delay after a new or changed entry is first published, to heal cross-node clock skew. */
+    /** One-shot confirmation delay after a new or changed entry is first published, to heal lost or reordered records and host config rollbacks. */
     private val confirm: Duration = CONFIRM_DELAY,
     /** How long [resolvedAutomatic] waits for its send, holding the lane of the aggregate a retry resolved. */
     private val immediateTimeout: Duration = IMMEDIATE_TIMEOUT,
@@ -193,14 +193,41 @@ class LedgerPublisher internal constructor(
     }
 
     /**
-     * Publishes [view]'s entry as parked; [answering], the id of the operator's action this publishes the outcome of,
-     * or null. An entry the action left as it was goes under a request id of its own to that action, so ops takes it
-     * as the answer it is, not as the entry's first publication again.
+     * Publishes [view]'s entry as parked; [answering], the token of the operator's action this publishes the outcome
+     * of, or null. A blank [answering] is ignored so accepted blank-id ledger commands never fail after mutating the
+     * ledger. While publication is closed, an explicit [answering] is retained so the catch-up scan on reopen delivers
+     * it.
      */
     @InternalWowApi
     suspend fun parked(view: ParkedView, answering: String? = null) {
-        if (answering == null && view.context == options.context) return
-        if (open) lock.withLock { publishParked(view, answering, read = false) }
+        val answer = answering?.takeIf { it.isNotBlank() }
+        if (answer == null && view.context == options.context) return
+        lock.withLock {
+            if (!open) {
+                if (answer != null) {
+                    rememberPendingAnswer(view, answer)
+                }
+                return
+            }
+            publishParked(view, answer, read = false)
+        }
+    }
+
+    /** Keeps an explicit operator [answer] while the publication gate is closed so the reopen scan delivers it. */
+    private fun rememberPendingAnswer(view: ParkedView, answer: String) {
+        val key = ParkedKey(view.id, view.entry.ref)
+        val content = view.toLedgerEntry(service, 0L).copyWith(recordedAt = 0, revision = 0, answering = null)
+        val before = published[key]
+        val observed = before?.takeIf { it.record == content } ?: observeEntry(
+            content = content,
+            revision = view.entry.revision,
+            before = before,
+            nonce = null,
+            confirms = confirm.isPositive(),
+        )
+        observed.revision = maxOf(observed.revision, view.entry.revision)
+        observed.pendingAnswer = PendingAnswer(answer, view.entry.revision)
+        published[key] = observed
     }
 
     /**
@@ -481,20 +508,20 @@ class LedgerPublisher internal constructor(
     ) {
         val key = ParkedKey(view.id, view.entry.ref)
         val parkingId = view.entry.parkingId
-        val now = clock.millis()
         val before = published[key]
-        val effectiveAnswer = pendingAnswerOf(before, parkingId, answering)
-        val record = view.toLedgerEntry(service, now, effectiveAnswer)
+        if (isStaleRevisionNotice(before, parkingId, view.entry.revision, answering, anew)) return
+        val now = clock.millis()
+        val effectiveAnswer = pendingAnswerOf(before, parkingId, view.entry.revision, answering)
+        val record = view.toLedgerEntry(service, now, effectiveAnswer?.id)
         val content = record.copyWith(recordedAt = 0, revision = 0, answering = null)
         val observed = before?.takeIf { it.record == content } ?: observeEntry(
-            service = service,
-            key = key,
             content = content,
             revision = record.revision,
             before = before,
             nonce = if (anew || retellsEarlierParking(before, parkingId)) ids.next() else null,
             confirms = confirm.isPositive(),
         )
+        observed.revision = maxOf(observed.revision, record.revision)
         published[key] = observed
         // Before the send: one that fails may have arrived all the same.
         observed.told.add(parkingId).flatMap { endOf(key, it) }.forEach { unsent.keep(it) }
@@ -505,7 +532,7 @@ class LedgerPublisher internal constructor(
         // Before the send too: ops may have taken what waits to end the parking, and now opens it again.
         unsent.renew(key, parkingId) { resolutionRequestId(service, key, it.slotKey, ids.next()) }
         val confirmation = if (confirms) ids.next() else null
-        val requestId = requestIdOf(service, key, observed, effectiveAnswer, confirmation, driftBucket)
+        val requestId = requestIdOf(service, key, record, observed, effectiveAnswer?.id, confirmation, driftBucket)
         val sent = trySend(key, Ledger.RECORD_PARKED, mapOf(Ledger.ENTRY to record), requestId)
         recordDelivery(observed, now, effectiveAnswer, sent, confirms, read, confirm)
     }

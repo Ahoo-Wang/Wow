@@ -87,20 +87,23 @@ internal fun ParkedView.toLedgerEntry(service: String, now: Long, answering: Str
     answering = answering,
 )
 
+/** An undelivered operator answer [id] bound to at least ledger [revision], so older notices never consume it. */
+internal data class PendingAnswer(val id: String, val revision: Long)
+
 /**
  * An entry as a [LedgerPublisher] published it last: its normalized visible content ([record], with `recordedAt = 0`,
- * `revision = 0`, `answering = null`), its deterministic [baseDigest] (which includes the ledger revision), its
- * delivery, and the parkings of it ops was [told] of, this one among them.
+ * `revision = 0`, `answering = null`), the highest ledger [revision] observed for its parking, its delivery, and the
+ * parkings of it ops was [told] of, this one among them.
  */
 internal class Observed(
     val record: LedgerEntry,
-    val baseDigest: String,
+    var revision: Long,
     val told: ToldParkings,
     val nonce: String? = null,
     var sentAt: Long? = null,
     var needsConfirm: Boolean = false,
     var confirmAt: Long? = null,
-    var pendingAnswer: String? = null,
+    var pendingAnswer: PendingAnswer? = null,
 ) {
     /**
      * Whether ops surely has the parking [parkingId] as this node published it: nothing of it is left to send, so
@@ -280,11 +283,34 @@ internal fun resolutionRequestId(service: String, key: ParkedKey, slotKey: Strin
     ledgerDigest(service, key, "$slotKey\n$once")
 
 /**
- * The operator command id to carry on this publication: [answering] when given, else an undelivered answer still
- * pending on the same [parkingId] (#9042).
+ * Whether an incoming non-answer, non-re-told publication is a delayed notice of an older [revision] on the same
+ * [parkingId] than already observed: ignored so it neither emits a stale record nor consumes a newer pending answer.
  */
-internal fun pendingAnswerOf(before: Observed?, parkingId: String, answering: String?): String? =
-    answering ?: before?.takeIf { it.record.parkingId == parkingId }?.pendingAnswer
+internal fun isStaleRevisionNotice(
+    before: Observed?,
+    parkingId: String,
+    revision: Long,
+    answering: String?,
+    anew: Boolean,
+): Boolean = answering == null && !anew && before != null &&
+    before.record.parkingId == parkingId && revision < before.revision
+
+/**
+ * The operator answer to carry on this publication: [answering] when given, else an undelivered answer still pending
+ * on the same [parkingId] whose minimum revision is met by [revision] (#9042).
+ */
+internal fun pendingAnswerOf(
+    before: Observed?,
+    parkingId: String,
+    revision: Long,
+    answering: String?,
+): PendingAnswer? {
+    val existing = before?.takeIf { it.record.parkingId == parkingId }?.pendingAnswer
+    if (answering != null) {
+        return existing?.takeIf { it.revision > revision } ?: PendingAnswer(answering, revision)
+    }
+    return existing?.takeIf { revision >= it.revision }
+}
 
 /** Whether [parkingId] was told before on this entry after another parking took its place. */
 internal fun retellsEarlierParking(before: Observed?, parkingId: String): Boolean =
@@ -322,39 +348,39 @@ internal fun ledgerDigest(service: String, key: ParkedKey, content: String): Str
  * fresh [nonce] when a parking is re-told after another one; [confirms] when its first delivery is sent once more.
  */
 internal fun observeEntry(
-    service: String,
-    key: ParkedKey,
     content: LedgerEntry,
     revision: Long,
     before: Observed?,
     nonce: String?,
     confirms: Boolean,
 ): Observed {
-    val baseDigest = ledgerDigest(service, key, CommandBodyJson.text(content.copyWith(revision = revision)))
     val told = before?.told ?: ToldParkings()
-    return Observed(content, baseDigest, told, nonce = nonce, needsConfirm = confirms)
+    return Observed(content, revision, told, nonce = nonce, needsConfirm = confirms)
 }
 
 /**
- * The request id [observed] goes under when sent: that of an operator's [answer], of a [confirmation] (an id new for
- * each), of a [driftBucket], of a re-told parking's [Observed.nonce], or its deterministic [Observed.baseDigest].
+ * The request id [record] goes under when sent: always derived from the actual [record] (including its current ledger
+ * `revision`, with `recordedAt = 0` and `answering = null`), qualified by an operator's [answer], a [confirmation]
+ * (fresh per attempt), a [driftBucket], or a re-told parking's [Observed.nonce].
  */
 internal fun requestIdOf(
     service: String,
     key: ParkedKey,
+    record: LedgerEntry,
     observed: Observed,
     answer: String?,
     confirmation: String?,
     driftBucket: Long?,
 ): String {
+    val normalized = CommandBodyJson.text(record.copyWith(recordedAt = 0, answering = null))
     val sending = when {
         answer != null -> "answering:$answer"
         confirmation != null -> "confirm:$confirmation"
         driftBucket != null -> "reconcile:$driftBucket"
         observed.nonce != null -> "anew:${observed.nonce}"
-        else -> return observed.baseDigest
+        else -> return ledgerDigest(service, key, normalized)
     }
-    return ledgerDigest(service, key, "${CommandBodyJson.text(observed.record)}\n$sending")
+    return ledgerDigest(service, key, "$normalized\n$sending")
 }
 
 /**
@@ -365,7 +391,7 @@ internal fun requestIdOf(
 internal fun recordDelivery(
     observed: Observed,
     now: Long,
-    effectiveAnswer: String?,
+    effectiveAnswer: PendingAnswer?,
     sent: Boolean,
     confirms: Boolean,
     read: Boolean,
@@ -386,7 +412,11 @@ internal fun recordDelivery(
         observed.told.delivered(parkingId, confirms = read && held)
     }
     if (effectiveAnswer != null) {
-        observed.pendingAnswer = if (sent) null else effectiveAnswer
+        observed.pendingAnswer = if (sent) {
+            observed.pendingAnswer?.takeIf { it.revision > effectiveAnswer.revision }
+        } else {
+            effectiveAnswer
+        }
     }
 }
 

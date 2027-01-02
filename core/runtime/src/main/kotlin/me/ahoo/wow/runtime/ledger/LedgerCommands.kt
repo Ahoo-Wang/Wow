@@ -83,9 +83,10 @@ internal class LedgerCommands(
                 "The ${wire.type} ${wire.id} names no aggregate: ${invalid.message}"
             )
         }
-        if (wire.causation == null || wire.replyTo?.context != opsContext) {
+        val replyTo = wire.replyTo
+        if (wire.causation == null || replyTo?.context != opsContext) {
             logger.warn {
-                "Refused the ${wire.type} ${wire.id} on $ref: it comes from ${wire.replyTo?.context ?: "no saga"}, " +
+                "Refused the ${wire.type} ${wire.id} on $ref: it comes from ${replyTo?.context ?: "no saga"}, " +
                     "not the $opsContext saga; if the ops service runs as another context, make that the ops " +
                     "publication context."
             }
@@ -95,16 +96,24 @@ internal class LedgerCommands(
             )
         }
         // The scans leave the entry to the action, which publishes what came of it.
-        val action = Action(subscription, ref, wire.id, command.parkingId)
+        // Correlate parked answers by the ops Parked commit version (`replyTo.version`), never blank even if wire.id is.
+        val action = Action(subscription, ref, wire.id, command.parkingId, replyTo.version.toString())
         val publisher = publisher() ?: return run(command, action)
         return publisher.acting(subscription, ref) { run(command, action) }
     }
 
     /**
-     * An operator's action, the command [id], on [subscription]'s entry of [ref], on its parking [parkingId] alone: what
-     * its outcome is published under ([LedgerPublisher.parked]'s and [LedgerPublisher.resolved]'s `answering`).
+     * An operator's action, the command [id] (requested at ops commit version [answering]), on [subscription]'s entry
+     * of [ref], on its parking [parkingId] alone: what its outcome is published under ([LedgerPublisher.parked]'s and
+     * [LedgerPublisher.resolved]'s `answering`).
      */
-    private class Action(val subscription: SubscriptionId, val ref: AggregateRef, val id: String, val parkingId: String)
+    private class Action(
+        val subscription: SubscriptionId,
+        val ref: AggregateRef,
+        val id: String,
+        val parkingId: String,
+        val answering: String,
+    )
 
     private suspend fun run(command: LedgerCommand, action: Action): ErrorInfo? {
         val subscription = action.subscription
@@ -201,13 +210,14 @@ internal class LedgerCommands(
         if (view == null) {
             publishResolved(action, LedgerResolution.NOT_PARKED)
         } else {
-            publisher()?.parked(view, action.id)
+            publisher()?.parked(view, action.answering)
         }
     }
 
     /** Publishes that the parking [action] names came to [outcome]. */
     private suspend fun publishResolved(action: Action, outcome: String) {
-        publisher()?.resolved(action.subscription, action.ref, outcome, action.parkingId, answering = action.id)
+        val token = action.id.ifBlank { action.answering }
+        publisher()?.resolved(action.subscription, action.ref, outcome, action.parkingId, answering = token)
     }
 
     private companion object {
