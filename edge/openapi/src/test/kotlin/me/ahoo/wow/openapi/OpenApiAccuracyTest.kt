@@ -100,26 +100,79 @@ class OpenApiAccuracyTest {
                 .contains("taken from the body's `sku` property.")
                 .doesNotContain("the server chooses", "names no aggregate id", "generated")
         }
-        // Nullable create IDs (required nullable, optional nullable, nullable $ref) generate only when value is null.
+        // Nullable create IDs (required nullable, optional nullable, nullable $ref, allOf-split) generate only when the
+        // decoded command's property evaluates to null (constructor defaults or Nulls.SKIP may keep a non-null value).
         listOf(
             "/shop/cart/stock-required-nullable",
             "/shop/cart/stock-optional-nullable",
             "/shop/cart/stock-nullable-ref",
+            "/shop/cart/stock-all-of-nullable",
         ).forEach { path ->
             desc(path).assert().describedAs(path)
-                .contains("taken from the body's `sku` property; when its value is null, an id is generated.")
+                .contains(
+                    "taken from the body's `sku` property; when the decoded command's `sku` evaluates to null, " +
+                        "an id is generated.",
+                )
                 .doesNotContain("the server chooses", "names no aggregate id", "when omitted")
         }
-        // Computed read-only IDs state that the service computes them from the command.
+        // Computed read-only IDs (including allOf-split readOnly + nullable layers) state service computation.
         desc("/shop/cart/receive-computed").assert()
             .contains("computed by the service from the command (`item`).")
             .doesNotContain("taken from the body's", "the server chooses", "generated")
-        desc("/shop/cart/create-computed-nullable").assert()
-            .contains("computed by the service from the command (`item`); when its value is null, an id is generated.")
-            .doesNotContain("taken from the body's", "the server chooses")
+        listOf("/shop/cart/create-computed-nullable", "/shop/cart/create-all-of-computed-nullable").forEach { path ->
+            desc(path).assert().describedAs(path)
+                .contains(
+                    "computed by the service from the command (`item`); when the decoded command's `item` evaluates " +
+                        "to null, an id is generated.",
+                )
+                .doesNotContain("taken from the body's", "the server chooses")
+        }
         // Path ID command mentions neither body ID nor missing aggregate ID.
         desc("/shop/cart/{id}/put-item").assert()
             .doesNotContain("taken from the body's", "computed by the service", "names no aggregate id")
+    }
+
+    @Test
+    fun `projection schema should preserve conjunction when anyOf and oneOf coexist in either key order`() {
+        val anyThenOne = linkedMapOf<String, Any?>(
+            "anyOf" to listOf(mapOf("type" to "string", "minLength" to 2), mapOf("type" to "null")),
+            "oneOf" to listOf(mapOf("type" to "string", "pattern" to "^[A-Z]+$"), mapOf("type" to "null")),
+        )
+        val oneThenAnyWithAll = linkedMapOf<String, Any?>(
+            "oneOf" to listOf(mapOf("type" to "string", "pattern" to "^[A-Z]+$"), mapOf("type" to "null")),
+            "anyOf" to listOf(mapOf("type" to "string", "minLength" to 2), mapOf("type" to "null")),
+            "allOf" to listOf(mapOf("maxLength" to 3)),
+        )
+        val manifest = MANIFEST.copyWith(
+            defs = MANIFEST.defs + mapOf(
+                "sample.Cart\$State" to mapOf(
+                    "type" to "object",
+                    "required" to listOf("code", "tag"),
+                    "properties" to mapOf("code" to anyThenOne, "tag" to oneThenAnyWithAll),
+                ),
+            ),
+        )
+        val doc = ManifestOpenApi.write(manifest)
+        OpenApiChecks.check(doc)
+        val querySchema = responseSchema(doc, "/shop/cart/snapshot/query", "post")
+        val singleBranch = (querySchema["anyOf"] as List<Map<String, Any?>>)[3]
+
+        listOf(
+            """{"aggregateId":"c-1","state":{"code":"AB","tag":"XYZ"}}""",
+            """{"aggregateId":"c-1","state":{"code":null,"tag":null}}""",
+            """{"aggregateId":"c-1","state":{"code":"AB"}}""",
+        ).forEach { valid ->
+            validateInline(doc, singleBranch, valid).assert().describedAs(valid).isEmpty()
+        }
+        listOf(
+            """{"aggregateId":"c-1","state":{"code":"A"}}""",
+            """{"aggregateId":"c-1","state":{"code":"ab"}}""",
+            """{"aggregateId":"c-1","state":{"tag":"A"}}""",
+            """{"aggregateId":"c-1","state":{"tag":"ab"}}""",
+            """{"aggregateId":"c-1","state":{"tag":"ABCD"}}""",
+        ).forEach { invalid ->
+            validateInline(doc, singleBranch, invalid).assert().describedAs(invalid).isNotEmpty()
+        }
     }
 
     @Test
@@ -167,8 +220,10 @@ class OpenApiAccuracyTest {
             bodyCommand("StockRequiredNullable", Creation.REQUIRED, "sku"),
             bodyCommand("StockOptionalNullable", Creation.ALLOWED, "sku"),
             bodyCommand("StockNullableRef", Creation.REQUIRED, "sku"),
+            bodyCommand("StockAllOfNullable", Creation.REQUIRED, "sku"),
             bodyCommand("ReceiveComputed", Creation.NONE, "item"),
             bodyCommand("CreateComputedNullable", Creation.REQUIRED, "item"),
+            bodyCommand("CreateAllOfComputedNullable", Creation.REQUIRED, "item"),
         )
         return MANIFEST.copyWith(
             contexts = MANIFEST.contexts.map { context ->
@@ -179,40 +234,42 @@ class OpenApiAccuracyTest {
                     },
                 )
             },
-            defs = MANIFEST.defs + mapOf(
-                "sample.Sku" to mapOf("type" to "string"),
-                "sample.Restock" to objectDef("sku", mapOf("type" to "string"), required = true),
-                "sample.RenameStock" to objectDef("item_sku", mapOf("type" to "string"), required = true),
-                "sample.UpsertDefaulted" to objectDef("sku", mapOf("type" to "string"), required = false),
-                "sample.StockRequired" to objectDef("sku", mapOf("type" to "string"), required = true),
-                "sample.StockRequiredNullable" to objectDef(
-                    "sku",
-                    mapOf("type" to listOf("string", "null")),
-                    required = true,
-                ),
-                "sample.StockOptionalNullable" to objectDef(
-                    "sku",
-                    mapOf("type" to listOf("string", "null")),
-                    required = false,
-                ),
-                "sample.StockNullableRef" to objectDef(
-                    "sku",
-                    mapOf("anyOf" to listOf(mapOf("\$ref" to "#/$" + "defs/sample.Sku"), mapOf("type" to "null"))),
-                    required = true,
-                ),
-                "sample.ReceiveComputed" to objectDef(
-                    "item",
-                    mapOf("type" to "string", "readOnly" to true),
-                    required = true,
-                ),
-                "sample.CreateComputedNullable" to objectDef(
-                    "item",
-                    mapOf("type" to listOf("string", "null"), "readOnly" to true),
-                    required = false,
-                ),
-            ),
+            defs = MANIFEST.defs + bodyIdDefs(),
         )
     }
+
+    private fun bodyIdDefs(): Map<String, Map<String, Any?>> = mapOf(
+        "sample.Sku" to mapOf("type" to "string"),
+        "sample.Restock" to objectDef("sku", mapOf("type" to "string"), required = true),
+        "sample.RenameStock" to objectDef("item_sku", mapOf("type" to "string"), required = true),
+        "sample.UpsertDefaulted" to objectDef("sku", mapOf("type" to "string"), required = false),
+        "sample.StockRequired" to objectDef("sku", mapOf("type" to "string"), required = true),
+        "sample.StockRequiredNullable" to objectDef("sku", mapOf("type" to listOf("string", "null")), required = true),
+        "sample.StockOptionalNullable" to objectDef("sku", mapOf("type" to listOf("string", "null")), required = false),
+        "sample.StockNullableRef" to objectDef(
+            "sku",
+            mapOf("anyOf" to listOf(mapOf("\$ref" to "#/$" + "defs/sample.Sku"), mapOf("type" to "null"))),
+            required = true,
+        ),
+        "sample.StockAllOfNullable" to mapOf(
+            "allOf" to listOf(
+                objectDef("sku", mapOf("type" to "string"), required = false),
+                objectDef("sku", mapOf("type" to listOf("string", "null")), required = false),
+            ),
+        ),
+        "sample.ReceiveComputed" to objectDef("item", mapOf("type" to "string", "readOnly" to true), required = true),
+        "sample.CreateComputedNullable" to objectDef(
+            "item",
+            mapOf("type" to listOf("string", "null"), "readOnly" to true),
+            required = false,
+        ),
+        "sample.CreateAllOfComputedNullable" to mapOf(
+            "allOf" to listOf(
+                objectDef("item", mapOf("type" to listOf("string", "null")), required = false),
+                objectDef("item", mapOf("readOnly" to true), required = false),
+            ),
+        ),
+    )
 
     private fun objectDef(name: String, prop: Map<String, Any?>, required: Boolean): Map<String, Any?> =
         mapOf("type" to "object", "properties" to mapOf(name to prop)) +

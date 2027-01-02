@@ -293,10 +293,21 @@ internal class ErrorResponses(
         val JOB_COMMAND: List<String> = COMMAND + FrameworkCodes.SCHEDULE_JOB_INVALID
 
         /**
+         * Undecided failures a read authorizer (or dataset policy) can answer any read route with independently of
+         * host [OpenApiOptions.filterCodes]: rate-limited (429), authorizer unavailable (503), or upstream peer
+         * unavailable (503).
+         */
+        private val READ_AUTHORIZER_OUTAGES: List<String> = listOf(
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+            FrameworkCodes.AUTH_UNAVAILABLE,
+            FrameworkCodes.PEER_UNAVAILABLE,
+        )
+
+        /**
          * The codes a state read or a trace answers: a parameter it cannot read, or a replay longer than
          * the node's bound, is a query error; whatever the caller may not see is not found; a replay
          * runs under the log store's query bulkhead; a log that lost a version or holds one twice is
-         * `wow.aggregate.history-incomplete`.
+         * `wow.aggregate.history-incomplete`; and the read authorizer's undecided outages ([READ_AUTHORIZER_OUTAGES]).
          */
         val STATE: List<String> = listOf(
             FrameworkCodes.AUTH_UNAUTHENTICATED,
@@ -307,7 +318,7 @@ internal class ErrorResponses(
             FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE,
             FrameworkCodes.QUERY_BUSY,
             FrameworkCodes.STORAGE_UNAVAILABLE,
-        )
+        ) + READ_AUTHORIZER_OUTAGES
 
         /** The query codes only an operator's route answers, which no public document lists: the drop's. */
         private val OPS_ONLY = setOf(FrameworkCodes.QUERY_INDEXES_UNSETTLED)
@@ -319,9 +330,10 @@ internal class ErrorResponses(
 
         /**
          * The codes a query answers: the query codes but a dataset's own and a state read's,
-         * `wow.query.not-found` a `single` one that matches nothing among them, and `wow.query.dataset-unavailable`
-         * a model's too: its snapshot table or events index removed (the snapshot gateway's `unavailable`, #7317;
-         * #10433), or its snapshot or log table one the store's `query-data-source` does not see (#10345).
+         * `wow.query.not-found` a `single` one that matches nothing among them, `wow.query.dataset-unavailable`
+         * a model's too (its snapshot table or events index removed, #7317, #10433, or its snapshot or log table one
+         * the store's `query-data-source` does not see, #10345), and the read authorizer's undecided outages
+         * ([READ_AUTHORIZER_OUTAGES]).
          */
         val QUERY: List<String> = listOf(FrameworkCodes.AUTH_UNAUTHENTICATED, FrameworkCodes.AUTH_FORBIDDEN) +
             FrameworkErrors.ALL.map { it.code }.filter {
@@ -330,65 +342,59 @@ internal class ErrorResponses(
             } +
             FrameworkCodes.STORAGE_UNAVAILABLE +
             // A streamed `list` while the node stops (QueryHandler's stream, #7317): one operation takes every kind.
-            FrameworkCodes.NODE_CLOSING
+            FrameworkCodes.NODE_CLOSING +
+            READ_AUTHORIZER_OUTAGES
 
         /**
-         * The codes a dataset query answers: a query's, `wow.query.busy` among them (the host runs a dataset's queries
-         * under the datasets' bulkhead, as a model's under its store's) and `wow.query.dataset-unavailable`, a dataset
-         * served but not queryable now; `wow.query.dataset-not-found`, one not served to the caller; and
-         * `wow.request.rate-limited`, `wow.auth.unavailable`, and `wow.peer.unavailable`, when the dataset's
-         * authorizer/policy or a governed source's authorizer or owning service cannot decide access.
+         * The codes a dataset query answers: a query's ([QUERY], including `wow.query.busy`,
+         * `wow.query.dataset-unavailable`, and [READ_AUTHORIZER_OUTAGES], which also cover governed source authorizers
+         * and owning services) plus `wow.query.dataset-not-found`, one not served to the caller.
          */
-        val DATASET_QUERY: List<String> = QUERY +
-            FrameworkCodes.QUERY_DATASET_NOT_FOUND +
-            FrameworkCodes.REQUEST_RATE_LIMITED +
-            FrameworkCodes.AUTH_UNAVAILABLE +
-            FrameworkCodes.PEER_UNAVAILABLE
+        val DATASET_QUERY: List<String> = QUERY + FrameworkCodes.QUERY_DATASET_NOT_FOUND
 
         /**
          * The codes a query model's capability descriptor answers: `wow.auth.forbidden` among them, a caller the read
-         * authorizers refuse, and `wow.query.invalid`, a query parameter, which it reads none of (#7528).
+         * authorizers refuse, `wow.query.invalid` for a query parameter it reads none of (#7528), authorizer query
+         * timeouts or bulkhead rejections (`wow.query.timeout`, `wow.query.busy`), and [READ_AUTHORIZER_OUTAGES].
          */
         val DESCRIPTOR: List<String> = listOf(
             FrameworkCodes.AUTH_UNAUTHENTICATED,
             FrameworkCodes.AUTH_FORBIDDEN,
             FrameworkCodes.QUERY_INVALID,
             FrameworkCodes.QUERY_FAILED,
+            FrameworkCodes.QUERY_BUSY,
+            FrameworkCodes.QUERY_TIMEOUT,
             FrameworkCodes.STORAGE_UNAVAILABLE,
-        )
+        ) + READ_AUTHORIZER_OUTAGES
 
         /**
-         * The codes a dataset's descriptor answers: a model's, the dataset's own (`wow.query.dataset-unavailable`,
-         * `wow.query.dataset-not-found`), and dataset-level undecided authorization or policy refusals
-         * (`wow.request.rate-limited`, `wow.auth.unavailable`, `wow.peer.unavailable`). A `Wow-Scope` that does not
-         * parse is the public port's `wow.request.malformed`, as on every route ([PUBLIC]). Unlike a dataset query, a
-         * descriptor does not evaluate governed-source access policies, so its wording attributes undecided codes to
-         * dataset-level authorization/policy checks alone.
+         * The codes a dataset's descriptor answers: a model's ([DESCRIPTOR]) plus the dataset's own
+         * (`wow.query.dataset-unavailable`, `wow.query.dataset-not-found`). A `Wow-Scope` that does not parse is the
+         * public port's `wow.request.malformed`, as on every route ([PUBLIC]). Unlike a dataset query, a descriptor
+         * does not evaluate governed-source access policies, so its wording attributes undecided codes to dataset-level
+         * authorization/policy checks alone.
          */
         val DATASET_DESCRIPTOR: List<String> = DESCRIPTOR +
             FrameworkCodes.QUERY_DATASET_UNAVAILABLE +
-            FrameworkCodes.QUERY_DATASET_NOT_FOUND +
-            FrameworkCodes.REQUEST_RATE_LIMITED +
-            FrameworkCodes.AUTH_UNAVAILABLE +
-            FrameworkCodes.PEER_UNAVAILABLE
+            FrameworkCodes.QUERY_DATASET_NOT_FOUND
 
         /**
          * The codes the dataset list answers: a `Wow-Scope` that does not parse among the public port's ([PUBLIC]),
          * `wow.query.invalid` for an unsupported or malformed query parameter (#7528), `wow.query.failed` when an
-         * authorizer or policy fails unexpectedly, and undecided authorization or policy refusals
-         * (`wow.request.rate-limited`, `wow.auth.unavailable`, `wow.peer.unavailable`) or unavailable storage
-         * (`wow.storage.unavailable`), which fail visibly rather than omitting datasets (#11752).
+         * authorizer or policy fails unexpectedly, authorizer/policy timeouts or bulkhead rejections
+         * (`wow.query.timeout`, `wow.query.busy`), undecided authorization or policy refusals
+         * ([READ_AUTHORIZER_OUTAGES]), and unavailable storage (`wow.storage.unavailable`), which fail visibly rather
+         * than omitting datasets (#11752).
          */
         val DATASET_LIST: List<String> = listOf(
             FrameworkCodes.AUTH_UNAUTHENTICATED,
             FrameworkCodes.AUTH_FORBIDDEN,
             FrameworkCodes.QUERY_INVALID,
             FrameworkCodes.QUERY_FAILED,
-            FrameworkCodes.REQUEST_RATE_LIMITED,
-            FrameworkCodes.AUTH_UNAVAILABLE,
-            FrameworkCodes.PEER_UNAVAILABLE,
+            FrameworkCodes.QUERY_BUSY,
+            FrameworkCodes.QUERY_TIMEOUT,
             FrameworkCodes.STORAGE_UNAVAILABLE,
-        )
+        ) + READ_AUTHORIZER_OUTAGES
 
         /**
          * What the public port answers any request with before its route reads it: an unknown `Wow-` header, one given
@@ -443,8 +449,21 @@ internal class ErrorResponses(
                 "names a scope it may not act in.",
         )
 
+        /** Model-neutral wording for undecided read-authorizer codes shared by state, query, and descriptor routes. */
+        private val READ_AUTHORIZER_WORDS: Map<String, String> = mapOf(
+            FrameworkCodes.AUTH_UNAVAILABLE to "A read authorizer could not decide whether the request may proceed; " +
+                "nothing was done, so it may be sent again.",
+            FrameworkCodes.PEER_UNAVAILABLE to "An upstream service could not be reached while authorizing the read; " +
+                "nothing was done, so the request may be sent again.",
+            FrameworkCodes.REQUEST_RATE_LIMITED to "A read authorizer or rate limiter refused the request for a rate " +
+                "limit; nothing was done, so it may be sent again after Retry-After.",
+        )
+
         /** Route-kind overrides where a framework code's default wording names CoSec alone or needs narrow scope. */
         private val KIND_WORDS: Map<String, Map<String, String>> = mapOf(
+            "state" to READ_AUTHORIZER_WORDS,
+            "query" to READ_AUTHORIZER_WORDS,
+            "descriptor" to READ_AUTHORIZER_WORDS,
             "dataset-query" to mapOf(
                 FrameworkCodes.AUTH_UNAVAILABLE to "An authorizer or dataset policy could not decide whether the " +
                     "request or a governed dataset source may proceed; nothing was done, so it may be sent again.",

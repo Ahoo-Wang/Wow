@@ -73,20 +73,33 @@ class ErrorResponsesTest {
                 .isEqualTo(ref("responses", "wow.query.409"))
         }
         codes(component("wow.query.409")).assert().containsExactly(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
-        // A dataset not served and dataset/governed-source authorization outages are a dataset query's alone.
-        ErrorResponses.QUERY.assert().doesNotContain(
-            FrameworkCodes.QUERY_DATASET_NOT_FOUND,
-            FrameworkCodes.REQUEST_RATE_LIMITED,
-            FrameworkCodes.AUTH_UNAVAILABLE,
-            FrameworkCodes.PEER_UNAVAILABLE,
-        )
-        ErrorResponses.DATASET_QUERY.assert().isEqualTo(
-            ErrorResponses.QUERY +
-                FrameworkCodes.QUERY_DATASET_NOT_FOUND +
-                FrameworkCodes.REQUEST_RATE_LIMITED +
-                FrameworkCodes.AUTH_UNAVAILABLE +
+        // A dataset not served is a dataset query's alone; undecided read-authorizer outages are shared by every read.
+        ErrorResponses.QUERY.assert().doesNotContain(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+        listOf(
+            ErrorResponses.STATE,
+            ErrorResponses.STATE_READ,
+            ErrorResponses.QUERY,
+            ErrorResponses.DESCRIPTOR,
+            ErrorResponses.DATASET_QUERY,
+            ErrorResponses.DATASET_DESCRIPTOR,
+            ErrorResponses.DATASET_LIST,
+        ).forEach { readCodes ->
+            readCodes.assert().contains(
+                FrameworkCodes.REQUEST_RATE_LIMITED,
+                FrameworkCodes.AUTH_UNAVAILABLE,
                 FrameworkCodes.PEER_UNAVAILABLE,
+            )
+        }
+        ErrorResponses.DATASET_QUERY.assert().isEqualTo(ErrorResponses.QUERY + FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+        ErrorResponses.DATASET_DESCRIPTOR.assert().isEqualTo(
+            ErrorResponses.DESCRIPTOR +
+                FrameworkCodes.QUERY_DATASET_UNAVAILABLE +
+                FrameworkCodes.QUERY_DATASET_NOT_FOUND,
         )
+        listOf("wow.state.503", "wow.query.503", "wow.descriptor.503").forEach { name ->
+            component(name)["description"].toString().assert().describedAs(name)
+                .doesNotContain("governed dataset source", "Only CoSec's refusals carry it")
+        }
         // A broken history (`wow.aggregate.history-incomplete`) and an unexpected failure: a state read and trace list both.
         listOf("/shop/cart/{id}/state", "/shop/cart/{id}/state/trace").forEach { path ->
             responses(operation("get", path))["500"].assert().isEqualTo(ref("responses", "wow.state.500"))
@@ -219,7 +232,7 @@ class ErrorResponsesTest {
             FrameworkCodes.REQUEST_RATE_LIMITED,
         )
 
-        // GET dataset descriptor documents dataset-level authorizer/policy 503/429 with narrow descriptor attribution.
+        // GET dataset descriptor documents dataset-level authorizer/policy 503/429/504 with narrow attribution.
         val describe503 = responseOf(doc, "get", datasetPath, "503")!!
         codes(describe503).assert().containsExactly(
             FrameworkCodes.STORAGE_UNAVAILABLE,
@@ -230,24 +243,35 @@ class ErrorResponsesTest {
             .contains("describe this dataset")
             .doesNotContain("governed dataset source", "Only CoSec's refusals carry it")
         val describe429 = responseOf(doc, "get", datasetPath, "429")!!
-        codes(describe429).assert().containsExactly(FrameworkCodes.REQUEST_RATE_LIMITED)
+        codes(describe429).assert().containsExactly(FrameworkCodes.QUERY_BUSY, FrameworkCodes.REQUEST_RATE_LIMITED)
         describe429["description"].toString().assert()
             .contains("dataset descriptor")
             .doesNotContain("governed source", "CoSec refused the request")
+        val describe504 = responseOf(doc, "get", datasetPath, "504")!!
+        codes(describe504).assert().containsExactly(FrameworkCodes.QUERY_TIMEOUT)
+        describe504.containsKey("headers").assert().isFalse()
 
-        // GET /wow/dataset documents undecided 503/429 and unexpected 500 catalog failures (#11752).
+        assertCatalogResponses(doc)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun assertCatalogResponses(doc: Map<String, Any?>) {
+        // GET /wow/dataset documents undecided 503/429/504 and unexpected 500 catalog failures (#11752).
         val catalog503 = responseOf(doc, "get", "/wow/dataset", "503")!!
         codes(catalog503).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
             FrameworkCodes.AUTH_UNAVAILABLE,
             FrameworkCodes.PEER_UNAVAILABLE,
-            FrameworkCodes.STORAGE_UNAVAILABLE,
         )
         catalog503["description"].toString().assert().doesNotContain("Only CoSec's refusals carry it")
         (catalog503["headers"] as Map<String, Any?>).assert().containsKey(WowHttpContract.RETRY_AFTER_HEADER)
         val catalog429 = responseOf(doc, "get", "/wow/dataset", "429")!!
-        codes(catalog429).assert().containsExactly(FrameworkCodes.REQUEST_RATE_LIMITED)
+        codes(catalog429).assert().containsExactly(FrameworkCodes.QUERY_BUSY, FrameworkCodes.REQUEST_RATE_LIMITED)
         catalog429["description"].toString().assert().doesNotContain("CoSec refused the request")
         (catalog429["headers"] as Map<String, Any?>).assert().containsKey(WowHttpContract.RETRY_AFTER_HEADER)
+        val catalog504 = responseOf(doc, "get", "/wow/dataset", "504")!!
+        codes(catalog504).assert().containsExactly(FrameworkCodes.QUERY_TIMEOUT)
+        catalog504.containsKey("headers").assert().isFalse()
         val catalog500 = responseOf(doc, "get", "/wow/dataset", "500")!!
         codes(catalog500).assert().containsExactly(FrameworkCodes.QUERY_FAILED)
         catalog500["description"].toString().assert().contains(ErrorResponses.UNEXPECTED.second)
@@ -279,15 +303,19 @@ class ErrorResponsesTest {
             FrameworkCodes.AUTH_UNAVAILABLE,
             FrameworkCodes.PEER_UNAVAILABLE,
         )
-        codes(responseOf(doc, "get", datasetPath, "429")!!).assert()
-            .containsExactly(FrameworkCodes.REQUEST_RATE_LIMITED)
+        codes(responseOf(doc, "get", datasetPath, "429")!!).assert().containsExactly(
+            FrameworkCodes.QUERY_BUSY,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+        )
         codes(responseOf(doc, "get", "/wow/dataset", "503")!!).assert().containsExactly(
+            FrameworkCodes.STORAGE_UNAVAILABLE,
             FrameworkCodes.AUTH_UNAVAILABLE,
             FrameworkCodes.PEER_UNAVAILABLE,
-            FrameworkCodes.STORAGE_UNAVAILABLE,
         )
-        codes(responseOf(doc, "get", "/wow/dataset", "429")!!).assert()
-            .containsExactly(FrameworkCodes.REQUEST_RATE_LIMITED)
+        codes(responseOf(doc, "get", "/wow/dataset", "429")!!).assert().containsExactly(
+            FrameworkCodes.QUERY_BUSY,
+            FrameworkCodes.REQUEST_RATE_LIMITED,
+        )
     }
 
     @Suppress("UNCHECKED_CAST")

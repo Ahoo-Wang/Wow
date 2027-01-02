@@ -163,24 +163,39 @@ internal class SchemaComponents(
             mode == Mode.INPUT && name == REQUIRED && value is List<*> ->
                 value.filterNot { readOnly(node, it) }.takeIf { it.isNotEmpty() }?.let { rewritten[name] = it }
 
-            mode == Mode.PROJECTION && rewriteProjectionEntry(rewritten, name, value) -> Unit
+            mode == Mode.PROJECTION && rewriteProjectionEntry(node, rewritten, name, value) -> Unit
             SensitiveSchemas.holdsValues(name) -> rewritten[name] = value
             name in SensitiveSchemas.NAMED && value is Map<*, *> -> rewritten[name] = rewriteNamed(value, mode)
             else -> rewritten[name] = rewrite(value, mode)
         }
     }
 
-    /** Handles projection-only omissions and `oneOf` -> `anyOf` merging; returns true when [name] was handled. */
+    /**
+     * Handles projection-only omissions and `oneOf` -> `anyOf` relaxation; when both `oneOf` and `anyOf` constrain the
+     * same schema node, the relaxed `oneOf` is conjoined via `allOf` so both groups still apply simultaneously.
+     */
     private fun rewriteProjectionEntry(
+        node: Map<*, *>,
         rewritten: LinkedHashMap<String, Any?>,
         name: String,
         value: Any?,
     ): Boolean = when {
         name in PROJECTION_DROPPED -> true
-        (name == ONE_OF || name == ANY_OF) && value is List<*> -> {
+        name == ONE_OF && value is List<*> -> {
+            val branches = value.map { rewrite(it, Mode.PROJECTION) }
+            if (ANY_OF in node) {
+                @Suppress("UNCHECKED_CAST")
+                val existing = rewritten[ALL_OF] as? List<Any?> ?: emptyList()
+                rewritten[ALL_OF] = existing + listOf(mapOf(ANY_OF to branches))
+            } else {
+                rewritten[ANY_OF] = branches
+            }
+            true
+        }
+        name == ALL_OF && value is List<*> && ONE_OF in node && ANY_OF in node -> {
             @Suppress("UNCHECKED_CAST")
-            val existing = rewritten[ANY_OF] as? List<Any?> ?: emptyList()
-            rewritten[ANY_OF] = existing + value.map { rewrite(it, Mode.PROJECTION) }
+            val existing = rewritten[ALL_OF] as? List<Any?> ?: emptyList()
+            rewritten[ALL_OF] = existing + value.map { rewrite(it, Mode.PROJECTION) }
             true
         }
         else -> false
@@ -246,6 +261,7 @@ internal class SchemaComponents(
         private const val REQUIRED = "required"
         private const val ONE_OF = "oneOf"
         private const val ANY_OF = "anyOf"
+        private const val ALL_OF = "allOf"
         private val PROJECTION_DROPPED = setOf(
             REQUIRED,
             "minProperties",

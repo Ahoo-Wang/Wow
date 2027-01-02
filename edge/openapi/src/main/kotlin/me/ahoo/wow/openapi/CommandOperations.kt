@@ -20,6 +20,7 @@ import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.JsonType
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.Schema
 import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.openapi.Json.obj
@@ -162,25 +163,27 @@ internal class CommandOperations(
     }
 
     private fun idPropertyDescription(command: CommandManifest, idProperty: String): String {
-        val property = idPropertySchema(command, idProperty)
-        val computed = property?.layers()?.any { it.words.readOnly } == true
-        val nullable = property?.layers()?.any { layer ->
-            JsonType.NULL in layer.types || layer.alternatives.any { it.isNullAlternative }
-        } == true
+        val properties = idPropertySchemas(command, idProperty)
+        val computed = properties.any { property -> property.layers().any { it.words.readOnly } }
+        val nullable = properties.any { property ->
+            property.layers().any { layer ->
+                JsonType.NULL in layer.types || layer.alternatives.any { it.isNullAlternative }
+            }
+        }
         val base = if (computed) {
             "The aggregate id is computed by the service from the command (`$idProperty`)"
         } else {
             "The aggregate id is taken from the body's `$idProperty` property"
         }
         return if (command.creation != Creation.NONE && nullable) {
-            "$base; when its value is null, an id is generated."
+            "$base; when the decoded command's `$idProperty` evaluates to null, an id is generated."
         } else {
             "$base."
         }
     }
 
-    private fun idPropertySchema(command: CommandManifest, idProperty: String) =
-        Schemas(manifest.defs).at(command.schema)?.layers()?.firstNotNullOfOrNull { it.properties[idProperty] }
+    private fun idPropertySchemas(command: CommandManifest, idProperty: String): List<Schema> =
+        Schemas(manifest.defs).at(command.schema)?.layers()?.mapNotNull { it.properties[idProperty] }.orEmpty()
 
     /**
      * The `{id}` parameter when the route addresses an aggregate by id ([byId]), and the headers every command route

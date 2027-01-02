@@ -32,8 +32,11 @@ import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.error.QueryBusyException
+import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
 import me.ahoo.wow.query.policy.DatasetAccessSourceResolver
@@ -50,6 +53,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -302,30 +306,38 @@ class DatasetListingAuthorizationTest {
         }
     }
 
-    private fun documentedCodes(openApi: tools.jackson.databind.JsonNode, method: String, status: String): List<String> {
-        val ref = openApi["paths"]["/wow/dataset/{context}/{dataset}/query"][method]["responses"][status]["\$ref"]
+    private fun documentedCodes(
+        openApi: tools.jackson.databind.JsonNode,
+        path: String,
+        method: String,
+        status: String,
+    ): List<String> {
+        val ref = openApi["paths"][path][method]["responses"][status]["\$ref"]
             .asString().substringAfterLast('/')
         return openApi["components"]["responses"][ref]["x-wow-error-codes"].values().map { it.asString() }
     }
 
-    private fun assertDocumentedDatasetFailure(
+    private fun assertDocumentedFailure(
         openApi: tools.jackson.databind.JsonNode,
+        path: String,
         method: String,
         answer: Answer,
         code: String,
         status: Int,
         label: String,
+        retryAfter: Boolean = true,
     ) {
         answer.status.assert().describedAs(label).isEqualTo(status)
         answer.body!!["code"].asString().assert().describedAs(label).isEqualTo(code)
-        answer.headers.getFirst("Retry-After").assert().describedAs(label).isNotNull()
-        val listed = documentedCodes(openApi, method, status.toString())
+        (answer.headers.getFirst("Retry-After") != null).assert().describedAs(label).isEqualTo(retryAfter)
+        val listed = documentedCodes(openApi, path, method, status.toString())
         listed.assert().describedAs(label).contains(code)
         listed.count { it == code }.assert().describedAs(label).isEqualTo(1)
     }
 
     @Test
     fun `remote governed dataset POST and GET descriptor 503 and 429 match OpenAPI with and without filterCodes`() {
+        val datasetPath = "/wow/dataset/{context}/{dataset}/query"
         var remoteCode = FrameworkCodes.PEER_UNAVAILABLE
         var describeDeny: String? = null
         val resolver = DatasetAccessSourceResolver { _, _, _ ->
@@ -351,22 +363,84 @@ class DatasetListingAuthorizationTest {
                 options = WowHttpOptions(filterCodes = filters),
             )
             val openApi = node.get(WowPaths.OPENAPI, "alice").body!!
+            val queryBody = """{"kind":"list","filter":{"op":"match-all"}}"""
+            val uri = "/wow/dataset/$CONTEXT/sales/query"
             describeDeny = null
             failures.forEach { (code, status) ->
                 remoteCode = code
-                val queried = node.post(
-                    "/wow/dataset/$CONTEXT/sales/query",
-                    """{"kind":"list","filter":{"op":"match-all"}}""",
-                    "alice",
-                )
-                assertDocumentedDatasetFailure(openApi, "post", queried, code, status, "POST $code filters=$filters")
+                val queried = node.post(uri, queryBody, "alice")
+                assertDocumentedFailure(openApi, datasetPath, "post", queried, code, status, "POST $code $filters")
             }
-            node.get("/wow/dataset/$CONTEXT/sales/query", "alice").status.assert().isEqualTo(200)
+            node.get(uri, "alice").status.assert().isEqualTo(200)
             failures.forEach { (code, status) ->
                 describeDeny = code
-                val described = node.get("/wow/dataset/$CONTEXT/sales/query", "alice")
-                assertDocumentedDatasetFailure(openApi, "get", described, code, status, "GET $code filters=$filters")
+                val described = node.get(uri, "alice")
+                assertDocumentedFailure(openApi, datasetPath, "get", described, code, status, "GET $code $filters")
             }
+        }
+    }
+
+    @Test
+    fun `dataset catalog and descriptor 504 timeout and 429 busy match OpenAPI without filterCodes`() {
+        val datasetPath = "/wow/dataset/{context}/{dataset}/query"
+        var failure: () -> Throwable = { QueryTimeoutException(Duration.ofSeconds(1)) }
+        val node = buildNode(listOf(ownerDataset(sales)), ReadAuthorizer { _, _ -> throw failure() })
+        val openApi = node.get(WowPaths.OPENAPI, "alice").body!!
+
+        listOf(
+            Triple({ QueryTimeoutException(Duration.ofSeconds(1)) }, FrameworkCodes.QUERY_TIMEOUT, 504 to false),
+            Triple({ QueryBusyException("authorizer", 1) }, FrameworkCodes.QUERY_BUSY, 429 to true),
+        ).forEach { (supplier, code, statusAndRetry) ->
+            failure = supplier
+            val (status, retryAfter) = statusAndRetry
+            assertDocumentedFailure(
+                openApi,
+                WowPaths.DATASETS,
+                "get",
+                node.get(WowPaths.DATASETS, "alice"),
+                code,
+                status,
+                "catalog $code",
+                retryAfter,
+            )
+            assertDocumentedFailure(
+                openApi,
+                datasetPath,
+                "get",
+                node.get("/wow/dataset/$CONTEXT/sales/query", "alice"),
+                code,
+                status,
+                "descriptor $code",
+                retryAfter,
+            )
+        }
+    }
+
+    @Test
+    fun `aggregate model query and descriptor undecided ReadAuthorizer failures match OpenAPI without filterCodes`() {
+        val modelPath = "/$CONTEXT/cart/snapshot/query"
+        var denyCode = FrameworkCodes.AUTH_UNAVAILABLE
+        val authorizer = ReadAuthorizer { _, _ -> Authorization.Denied.of("authorizer failed", denyCode) }
+        val snapshots = InMemoryQueryStorage()
+        val manifest = queryManifest()
+        val node = HttpNode(manifest = manifest, options = WowHttpOptions(filterCodes = emptyList())) {
+            HttpQueries(
+                snapshots = listOf(cartSnapshots(snapshots, manifest = manifest, authorizer = authorizer)),
+                displayShared = true,
+            )
+        }
+        val openApi = node.get(WowPaths.OPENAPI, "alice").body!!
+
+        listOf(
+            FrameworkCodes.AUTH_UNAVAILABLE to 503,
+            FrameworkCodes.PEER_UNAVAILABLE to 503,
+            FrameworkCodes.REQUEST_RATE_LIMITED to 429,
+        ).forEach { (code, status) ->
+            denyCode = code
+            val queried = node.post(modelPath, """{"kind":"list","filter":{"op":"match-all"}}""", "alice")
+            assertDocumentedFailure(openApi, modelPath, "post", queried, code, status, "model POST $code")
+            val described = node.get(modelPath, "alice")
+            assertDocumentedFailure(openApi, modelPath, "get", described, code, status, "model GET $code")
         }
     }
 }
