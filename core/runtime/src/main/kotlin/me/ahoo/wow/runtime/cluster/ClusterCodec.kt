@@ -13,12 +13,16 @@
 
 package me.ahoo.wow.runtime.cluster
 
+import com.fasterxml.jackson.annotation.JsonSetter
+import com.fasterxml.jackson.annotation.Nulls
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandType
@@ -31,8 +35,13 @@ import me.ahoo.wow.runtime.admission.Undecodable
 import me.ahoo.wow.runtime.admission.error
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.Transport
+import me.ahoo.wow.spi.wait.WaitContext
 import tools.jackson.core.JacksonException
+import tools.jackson.core.JsonToken
 import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.ObjectReader
+import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.json.JsonMapper
 
 /**
@@ -78,16 +87,39 @@ object ClusterCodec {
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .build()
 
-    private val forwardCodec = ForwardCodec(mapper)
-    private val replySignalCodec = ReplySignalCodec(mapper)
-    private val membersWriter = mapper.writerFor(ClusterMembers::class.java)
-    private val membersReader = mapper.readerFor(ClusterMembers::class.java)
-    private val parkedWriter = mapper.writerFor(ParkedNotification::class.java)
-    private val parkedReader = mapper.readerFor(ParkedNotification::class.java)
+    /**
+     * Dedicated message mapper for cluster wire envelopes and signals: keeps [mapper] untouched for command admission,
+     * rejects trailing content, and rejects `null` elements inside non-null wire collections/maps (leaving
+     * [ErrorInfo.extensions] nullable).
+     */
+    private val messageMapper: JsonMapper = mapper.rebuild()
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .addMixIn(CommandResult::class.java, CommandResultMixIn::class.java)
+        .addMixIn(ForwardReply::class.java, ForwardReplyMixIn::class.java)
+        .addMixIn(ErrorInfo::class.java, ErrorInfoMixIn::class.java)
+        .addMixIn(CommandWire::class.java, CommandWireMixIn::class.java)
+        .addMixIn(Transport::class.java, TransportMixIn::class.java)
+        .addMixIn(WaitContext::class.java, WaitContextMixIn::class.java)
+        .addMixIn(ClusterMembers::class.java, ClusterMembersMixIn::class.java)
+        .build()
+
+    private val forwardCodec = ForwardCodec(messageMapper)
+    private val replyWriter = messageMapper.writerFor(ForwardReply::class.java)
+    private val replyReader = messageMapper.readerFor(ForwardReply::class.java)
+    private val signalWriter = messageMapper.writerFor(WaitSignal::class.java)
+    private val signalReader = messageMapper.readerFor(WaitSignal::class.java)
+    private val signalItemReader = signalReader.without(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+    private val signalsWriter = messageMapper.writerFor(
+        messageMapper.typeFactory.constructCollectionType(List::class.java, WaitSignal::class.java),
+    )
+    private val membersWriter = messageMapper.writerFor(ClusterMembers::class.java)
+    private val membersReader = messageMapper.readerFor(ClusterMembers::class.java)
+    private val parkedWriter = messageMapper.writerFor(ParkedNotification::class.java)
+    private val parkedReader = messageMapper.readerFor(ParkedNotification::class.java)
 
     fun encode(message: ForwardCommand): ByteArray = forwardCodec.encode(message)
 
-    fun encode(message: ForwardReply): ByteArray = replySignalCodec.encodeReply(message)
+    fun encode(message: ForwardReply): ByteArray = replyWriter.writeValueAsBytes(message)
 
     /** The forward [bytes] hold; an [UnknownFormatException] when it is of another format. */
     fun decodeCommand(bytes: ByteArray): ForwardCommand = forwardCodec.decode(bytes).also {
@@ -95,17 +127,18 @@ object ClusterCodec {
     }
 
     /** The reply [bytes] hold; an [UnknownFormatException] when it, or one of its results, is of another format. */
-    fun decodeReply(bytes: ByteArray): ForwardReply = replySignalCodec.decodeReply(bytes).also { reply ->
-        readable("A forward's reply", reply.format, ForwardReply.FORMAT)
-        reply.result?.let { readable(it) }
-        reply.reached.forEach { readable(it) }
-    }
+    fun decodeReply(bytes: ByteArray): ForwardReply =
+        readNonNull(replyReader, bytes, ForwardReply::class.java).also { reply ->
+            readable("A forward's reply", reply.format, ForwardReply.FORMAT)
+            reply.result?.let { readable(it) }
+            reply.reached.forEach { readable(it) }
+        }
 
     fun encode(members: ClusterMembers): ByteArray = membersWriter.writeValueAsBytes(members)
 
     /** The cluster members [bytes] hold; an [UnknownFormatException] when it is of another format. */
     fun decodeMembers(bytes: ByteArray): ClusterMembers =
-        membersReader.readValue<ClusterMembers>(bytes).also {
+        readNonNull(membersReader, bytes, ClusterMembers::class.java).also {
             readable("A cluster member list", it.format, ClusterMembers.FORMAT)
         }
 
@@ -113,28 +146,109 @@ object ClusterCodec {
 
     /** The parked notification [bytes] hold; an [UnknownFormatException] when it is of another format. */
     fun decodeParked(bytes: ByteArray): ParkedNotification =
-        parkedReader.readValue<ParkedNotification>(bytes).also {
+        readNonNull(parkedReader, bytes, ParkedNotification::class.java).also {
             readable("A parked notification", it.format, ParkedNotification.FORMAT)
         }
 
-    fun encode(signal: WaitSignal): ByteArray = replySignalCodec.encodeSignal(signal)
+    fun encode(signal: WaitSignal): ByteArray = signalWriter.writeValueAsBytes(signal)
 
     /** The signal [bytes] hold; an [UnknownFormatException] when it, or its result, is of another format. */
-    fun decodeSignal(bytes: ByteArray): WaitSignal = readable(replySignalCodec.decodeSignal(bytes))
+    fun decodeSignal(bytes: ByteArray): WaitSignal =
+        readable(readNonNull(signalReader, bytes, WaitSignal::class.java))
 
     /**
      * A batch of signals to one node, a JSON array of what [encode] writes for each, which every node of this version
      * reads. A batch a node refuses as malformed is sent again one signal a request, once, so that a signal it cannot
      * read costs only itself (`HttpSignalSender`).
      */
-    fun encodeSignals(signals: List<WaitSignal>): ByteArray = replySignalCodec.encodeSignals(signals)
+    fun encodeSignals(signals: List<WaitSignal>): ByteArray = signalsWriter.writeValueAsBytes(signals)
 
     /**
      * The signals of a request body: one signal ([encode]) or a batch ([encodeSignals]); an [UnknownFormatException]
      * when one of them, or its result, is of another format.
      */
     fun decodeSignals(bytes: ByteArray): List<WaitSignal> =
-        replySignalCodec.decodeSignals(bytes).onEach { readable(it) }
+        messageMapper.createParser(bytes).use { parser ->
+            val signals = when (parser.nextToken()) {
+                JsonToken.START_ARRAY -> buildList {
+                    while (parser.nextToken() != JsonToken.END_ARRAY) {
+                        if (parser.currentToken() != JsonToken.START_OBJECT) {
+                            throw MismatchedInputException.from(
+                                parser,
+                                WaitSignal::class.java,
+                                "Expected a WaitSignal object.",
+                            )
+                        }
+                        add(signalItemReader.readValue<WaitSignal>(parser))
+                    }
+                }
+
+                JsonToken.START_OBJECT -> listOf(signalItemReader.readValue<WaitSignal>(parser))
+
+                else -> throw MismatchedInputException.from(
+                    parser,
+                    WaitSignal::class.java,
+                    "Expected a WaitSignal object or JSON array.",
+                )
+            }
+            if (parser.nextToken() != null) {
+                throw MismatchedInputException.from(
+                    parser,
+                    WaitSignal::class.java,
+                    "Unexpected trailing content after WaitSignal.",
+                )
+            }
+            signals
+        }.onEach { readable(it) }
+
+    private fun <T : Any> readNonNull(reader: ObjectReader, bytes: ByteArray, type: Class<T>): T =
+        reader.readValue<T?>(bytes)
+            ?: throw MismatchedInputException.from(
+                null,
+                type,
+                "Expected a JSON object for ${type.simpleName}, got null.",
+            )
+
+    private interface CommandResultMixIn {
+        @get:JsonSetter(contentNulls = Nulls.FAIL)
+        val results: Map<String, Any>
+
+        @get:JsonSetter(contentNulls = Nulls.FAIL)
+        val derived: List<String>
+
+        @get:JsonSetter(contentNulls = Nulls.FAIL)
+        val pending: List<Hop>
+    }
+
+    private interface ForwardReplyMixIn {
+        @get:JsonSetter(contentNulls = Nulls.FAIL)
+        val reached: List<CommandResult>
+    }
+
+    private interface ErrorInfoMixIn {
+        @get:JsonSetter(contentNulls = Nulls.FAIL)
+        val violations: List<Violation>
+    }
+
+    private interface CommandWireMixIn {
+        @get:JsonSetter(contentNulls = Nulls.FAIL)
+        val headers: Map<String, String>
+    }
+
+    private interface TransportMixIn {
+        @get:JsonSetter(contentNulls = Nulls.FAIL)
+        val trace: Map<String, String>
+    }
+
+    private interface WaitContextMixIn {
+        @get:JsonSetter(contentNulls = Nulls.FAIL)
+        val remaining: List<Hop>
+    }
+
+    private interface ClusterMembersMixIn {
+        @get:JsonSetter(contentNulls = Nulls.FAIL)
+        val members: List<ClusterMembers.NodeEndpoint>
+    }
 
     private fun readable(signal: WaitSignal): WaitSignal = signal.also {
         readable("A wait signal", it.format, WaitSignal.FORMAT)
