@@ -46,6 +46,7 @@ import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.DatabindException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.node.ObjectNode
@@ -270,7 +271,7 @@ class ClusterSourceConflictTest : ClusterTestCase() {
             assertThrows<IllegalArgumentException> { SourceConflict(blank) }
                 .message.assert().contains("storedSourceAppendId is never blank")
             val reply = """{"format":1,"sourceConflict":{"storedSourceAppendId":"$blank"}}"""
-            assertThrows<MismatchedInputException> { ClusterCodec.decodeReply(reply.toByteArray()) }
+            assertThrows<DatabindException> { ClusterCodec.decodeReply(reply.toByteArray()) }
                 .message.assert().contains("storedSourceAppendId is never blank")
         }
         SourceConflict(null).storedSourceAppendId.assert().isNull()
@@ -282,7 +283,7 @@ class ClusterSourceConflictTest : ClusterTestCase() {
             { ForwardReply() },
             { ForwardReply(refused = Refusal.NOT_OWNER, sourceConflict = SourceConflict(STORED)) },
         ).forEach { assertThrows<IllegalArgumentException> { it() } }
-        assertThrows<MismatchedInputException> {
+        assertThrows<DatabindException> {
             ClusterCodec.decodeReply("""{"format":1,"refused":"not-owner","sourceConflict":{}}""".toByteArray())
         }
     }

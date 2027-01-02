@@ -360,7 +360,7 @@ class PartitionedRouter(
                     ownership.partitions,
                     peer.node,
                 )
-                Settlement(reply.result, reply.reached)
+                Settlement(reply.result, reply.reached, unchanged = reply.unchanged)
             }
             // A refusal is the peer's answer that it did not run the command; past the deadline, one it took too late.
             request.deadline <= clock.millis() -> late(
@@ -577,7 +577,8 @@ class ForwardEndpoint(
         } catch (conflict: SourceCommitConflictException) {
             return ForwardReply(sourceConflict = SourceConflict(conflict.stored))
         }
-        return settlement?.let { ForwardReply(result = it.committed, reached = it.reached) }
-            ?: ForwardReply.refused(Refusal.NOT_OWNER)
+        return settlement?.let {
+            ForwardReply(result = it.committed, reached = it.reached, unchanged = it.unchanged)
+        } ?: ForwardReply.refused(Refusal.NOT_OWNER)
     }
 }

@@ -27,14 +27,15 @@ import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitSignal
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.DatabindException
 import tools.jackson.databind.exc.MismatchedInputException
 import java.math.BigDecimal
 import java.math.BigInteger
 
 /**
- * Verifies the streaming [ReplySignalCodec] path for [ForwardReply] and [WaitSignal] (single and batch): exact JSON
- * parity with Jackson, exact numeric precision, tolerant enums, unknown fields, and strict rejection of malformed wire
- * payloads.
+ * Verifies [ClusterCodec] for [ForwardReply], [WaitSignal] (single and batch), [ClusterMembers] and
+ * [ParkedNotification]: exact wire JSON parity, exact numeric precision (including [WholeDecimals]), tolerant enums,
+ * unknown fields, root-null refusal, and null-element refusal on non-null wire collections/maps.
  */
 class ReplySignalCodecTest {
     private val ref = AggregateType("bank", "account").ref("t1", "acc-1")
@@ -244,7 +245,7 @@ class ReplySignalCodecTest {
             minimalReplyJson(extraResultFields = ""","signalTime":"100""""),
         )
         for (payload in invalidReplies) {
-            assertThrows<MismatchedInputException> {
+            assertThrows<DatabindException> {
                 ClusterCodec.decodeReply(payload.toByteArray())
             }
         }
@@ -283,7 +284,7 @@ class ReplySignalCodecTest {
             ),
         )
         for (payload in invalidNested) {
-            assertThrows<MismatchedInputException> {
+            assertThrows<DatabindException> {
                 ClusterCodec.decodeReply(payload.toByteArray())
             }
         }
@@ -300,16 +301,134 @@ class ReplySignalCodecTest {
             """{"format":1,"waitId":" ","result":${minimalResultJson()}}""",
         )
         for (payload in invalidSignals) {
-            assertThrows<MismatchedInputException> {
+            assertThrows<DatabindException> {
                 ClusterCodec.decodeSignal(payload.toByteArray())
             }
         }
 
-        val invalidSignalBatches = listOf("123", "", "[123]", "[$validSignal] {}", "$validSignal {}")
+        val invalidSignalBatches = listOf("123", "", "null", "[null]", "[123]", "[$validSignal] {}", "$validSignal {}")
         for (payload in invalidSignalBatches) {
-            assertThrows<MismatchedInputException> {
+            assertThrows<DatabindException> {
                 ClusterCodec.decodeSignals(payload.toByteArray())
             }
+        }
+    }
+
+    @Test
+    fun `cluster decoders reject root JSON null with MismatchedInputException`() {
+        val rootNull = "null".toByteArray()
+        assertThrows<MismatchedInputException> { ClusterCodec.decodeReply(rootNull) }
+        assertThrows<MismatchedInputException> { ClusterCodec.decodeSignal(rootNull) }
+        assertThrows<MismatchedInputException> { ClusterCodec.decodeSignals(rootNull) }
+        assertThrows<MismatchedInputException> { ClusterCodec.decodeMembers(rootNull) }
+        assertThrows<MismatchedInputException> { ClusterCodec.decodeParked(rootNull) }
+    }
+
+    @Test
+    fun `wire collections and maps reject null elements while ErrorInfo extensions allows null values`() {
+        val nullElementReplies = listOf(
+            minimalReplyJson(extraResultFields = ""","results":{"k":null}"""),
+            minimalReplyJson(extraResultFields = ""","derived":[null]"""),
+            minimalReplyJson(extraResultFields = ""","chainEnded":true,"pending":[null]"""),
+            """{"format":1,"result":${minimalResultJson()},"reached":[null]}""",
+            minimalReplyJson(
+                status = "failed",
+                extraResultFields = ""","error":{"code":"c","message":"m","violations":[null]}""",
+            ),
+        )
+        for (payload in nullElementReplies) {
+            assertThrows<DatabindException> {
+                ClusterCodec.decodeReply(payload.toByteArray())
+            }
+        }
+
+        // CommandWire.headers, Transport.trace, WaitContext.remaining, and ClusterMembers.members reject nulls too.
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        val baseCmd = """{"type":"bank.account.Deposit","id":"c-1","requestId":"r-1",""" +
+            """"ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},"body":{"amount":1}"""
+        val nullHeaderForward = """{"format":1,"command":$baseCmd,"headers":{"k":null}},"deadline":1000}"""
+        val nullTraceForward = """{"format":1,"command":$baseCmd},"transport":{"trace":{"k":null}},"deadline":1000}"""
+        val nullRemainingForward = """{"format":1,"command":$baseCmd},"transport":{"wait":{"waitId":"w-1",""" +
+            """"origin":{"node":"n-1","service":"bank"},"remaining":[null],"deadline":1000}},"deadline":1000}"""
+        for (payload in listOf(nullHeaderForward, nullTraceForward, nullRemainingForward)) {
+            assertThrows<DatabindException> { ClusterCodec.decodeCommand(payload.toByteArray()) }
+            assertThrows<DatabindException> { ClusterCodec.decodeCommand(bom + payload.toByteArray()) }
+        }
+        assertThrows<DatabindException> {
+            ClusterCodec.decodeMembers("""{"format":1,"service":"bank","members":[null]}""".toByteArray())
+        }
+
+        // ErrorInfo.extensions must still allow null values.
+        val nullableExt = minimalReplyJson(
+            status = "failed",
+            extraResultFields = ""","error":{"code":"c","message":"m","extensions":{"note":null,"limit":5}}""",
+        )
+        val decoded = ClusterCodec.decodeReply(nullableExt.toByteArray())
+        decoded.result!!.error!!.extensions.assert().isEqualTo(mapOf("note" to null, "limit" to 5))
+
+        // Shared admission mapper stays unmutated by the message codec's mix-ins.
+        ClusterCodec.mapper.deserializationConfig().findMixInClassFor(CommandResult::class.java).assert().isNull()
+    }
+
+    @Test
+    fun `scientific-notation whole decimals in results and error extensions decode through WholeDecimals`() {
+        val replyJson = minimalReplyJson(extraResultFields = ""","results":{"count":1e3,"price":2.50}""")
+        val decodedReply = ClusterCodec.decodeReply(replyJson.toByteArray())
+        decodedReply.result!!.results["count"].assert().isEqualTo(1000)
+        decodedReply.result.results["price"].assert().isEqualTo(BigDecimal("2.50"))
+        (decodedReply.result.results["price"] as BigDecimal).scale().assert().isEqualTo(2)
+
+        val errReplyJson = minimalReplyJson(
+            status = "rejected",
+            extraResultFields = ""","error":{"code":"bank.limit","message":"over","extensions":{"limit":1e3,"note":null}}""",
+        )
+        val decodedErr = ClusterCodec.decodeReply(errReplyJson.toByteArray())
+        decodedErr.result!!.error!!.extensions["limit"].assert().isEqualTo(1000)
+        decodedErr.result.error!!.extensions["note"].assert().isNull()
+
+        val signalJson = """{"format":1,"waitId":"w-1","result":${
+            minimalResultJson(extraResultFields = ""","results":{"count":1e3}""")
+        }}"""
+        ClusterCodec.decodeSignal(signalJson.toByteArray()).result.results["count"].assert().isEqualTo(1000)
+        ClusterCodec.decodeSignals("[$signalJson]".toByteArray()).single().result.results["count"]
+            .assert().isEqualTo(1000)
+    }
+
+    @Test
+    fun `ForwardReply unchanged round-trips when true, omits default false, and rejects invalid combinations`() {
+        val succeeded = richSuccess.copyWith(duplicate = false)
+        val unchangedReply = ForwardReply(result = succeeded, unchanged = true)
+        val encodedTrue = ClusterCodec.encode(unchangedReply)
+        ClusterCodec.mapper.readTree(encodedTrue)["unchanged"].booleanValue().assert().isTrue()
+        ClusterCodec.decodeReply(encodedTrue).assert().isEqualTo(unchangedReply)
+
+        val changedReply = ForwardReply(result = succeeded, unchanged = false)
+        val encodedFalse = ClusterCodec.encode(changedReply)
+        ClusterCodec.mapper.readTree(encodedFalse).has("unchanged").assert().isFalse()
+        ClusterCodec.decodeReply(encodedFalse).unchanged.assert().isFalse()
+
+        // Invalid unchanged combinations are refused on construction and wire decode.
+        val duplicateResult = minimalResultJson(extraResultFields = ""","duplicate":true""")
+        val invalidUnchanged = listOf(
+            """{"format":1,"refused":"not-owner","unchanged":true}""",
+            """{"format":1,"sourceConflict":{"storedSourceAppendId":"a-1"},"unchanged":true}""",
+            """{"format":1,"result":$duplicateResult,"unchanged":true}""",
+            """{"format":1,"result":${
+                minimalResultJson(
+                    status = "rejected",
+                    extraResultFields = ""","error":{"code":"c","message":"m"}""",
+                )
+            },"unchanged":true}""",
+            """{"format":1,"result":${
+                minimalResultJson(
+                    status = "failed",
+                    extraResultFields = ""","error":{"code":"c","message":"m"}""",
+                )
+            },"unchanged":true}""",
+            """{"format":1,"result":${minimalResultJson()},"unchanged":null}""",
+        )
+        for (payload in invalidUnchanged) {
+            assertThrows<DatabindException> { ClusterCodec.decodeReply(payload.toByteArray()) }
         }
     }
 

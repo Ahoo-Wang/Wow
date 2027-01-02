@@ -102,10 +102,14 @@ class Expectations<S : Any> @InternalWowApi constructor(
     val results: Map<String, Any>
         get() = committed().results
 
-    /** The command committed and its decide function put [value] for the caller under [key]. */
+    /**
+     * The command committed and its decide function put [value] for the caller under [key], compared by its JSON value
+     * as Wow writes command results (so write-only fields are excluded from both sides).
+     */
     fun expectResult(key: String, value: Any) {
         val results = results
-        if (results[key] != value) {
+        val expected = runCatching { codec.resultValue(value) }.getOrElse { value }
+        if (key !in results || results[key] != expected) {
             // Named as Wow's JSON writes them, as a node answers them: never a write-only value.
             val got = StructuralDiff.json(results[key])
             throw AssertionError(

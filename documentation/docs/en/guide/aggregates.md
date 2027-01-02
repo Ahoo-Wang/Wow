@@ -294,7 +294,7 @@ Unexpected read errors fail the command (`500 wow.command.failed`). In `aggregat
 | `command` | The admitted `Command<*>` |
 | `now` | Decision timestamp in epoch ms (normally recorded as commit time — always use this instead of system clock so tests control time; under manual `run-job` / `fire-timer` with `now`, `now` holds the simulated instant while the stream commits at the node clock) |
 | `ids` | Node ID generators |
-| `putResult(key, value)` | Attaches transient key/value to the caller's response (not persisted; omitted on duplicate retries) |
+| `putResult(key, value)` | Attaches a transient key/value to the caller's response, captured at the call as an immutable JSON value (readers see JSON types, unserializable or JSON-`null` values fail the call; not persisted and omitted on duplicate retries) |
 | `reject(code, message)` | Rejects the command with code and optional `extensions` ([Rejections](./rejections#reject-with-a-code)) |
 | `reserve(namespace, key)` / `release(namespace, key)` | Atomically reserves or releases a unique key across aggregates ([Unique Keys](./unique-keys#reserve-a-key)) |
 | `onAppendFailure { … }` / `attemptKey()` | Registers compensation for an external side effect if events fail to append ([below](#undo-an-outside-act)) |

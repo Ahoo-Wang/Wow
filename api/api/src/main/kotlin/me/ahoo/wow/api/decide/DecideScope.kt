@@ -65,8 +65,10 @@ interface DecideScope {
     val ids: Ids
 
     /**
-     * Adds [value] under [key] to what the caller is answered once the events are appended. Fails with [Misuse.State]
-     * once the attempt has settled.
+     * Adds [value] under [key] to what the caller is answered once the events are appended. [value] is captured at the
+     * call as an immutable JSON value so later caller mutation cannot alter the recorded result; readers (including
+     * in-process callers) observe JSON types rather than the original object, and a value that cannot be serialized or
+     * serializes to JSON `null` fails the call. Fails with [Misuse.State] once the attempt has settled.
      */
     fun putResult(key: String, value: Any)
 

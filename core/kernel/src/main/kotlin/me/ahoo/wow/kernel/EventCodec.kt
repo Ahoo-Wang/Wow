@@ -28,11 +28,15 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import tools.jackson.core.JacksonException
+import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.ObjectWriter
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -52,6 +56,8 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     private val writers = ConcurrentHashMap<Class<*>, ObjectWriter>()
     private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
     private val treeReader: ObjectReader = mapper.reader()
+    private val anyReader: ObjectReader = mapper.readerFor(Any::class.java)
+        .without(DeserializationFeature.USE_JAVA_ARRAY_FOR_JSON_ARRAY)
     private val leftOutFields = LeftOutFields(mapper)
     private val negativeScales = NegativeScales(writerMapper)
     private val settledCommands = SettledCommands(::readerFor)
@@ -221,6 +227,39 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         // The code's mistake, never the caller's refusal: a decide function that schedules it fails its command.
         is ScheduledCommands.Refused ->
             if (stored.stateLoss) throw Misuse.State(stored.message) else throw Misuse.Argument(stored.message)
+    }
+
+    /**
+     * Captures [value] as an immutable JSON value matching how Wow serializes command results: already-immutable JSON
+     * scalars pass through without allocating, while mutable containers, domain objects, negative-scale decimals and
+     * trees are serialized through the guarded domain writer and round-tripped through [anyReader] into deeply
+     * unmodifiable views.
+     */
+    @InternalWowApi
+    fun resultValue(value: Any): Any {
+        if (isImmutableResultScalar(value)) {
+            return value
+        }
+        val decoded: Any? = anyReader.readValue(writeJsonBytes(value))
+        return freezeJsonValue(decoded)
+            ?: throw Misuse.Argument("A result value cannot serialize to null.")
+    }
+
+    private fun isImmutableResultScalar(value: Any): Boolean = when (value) {
+        is String, is Boolean, is Int, is Long -> true
+        is BigInteger -> value.javaClass == BigInteger::class.java
+        is BigDecimal -> value.javaClass == BigDecimal::class.java && value.scale() >= 0
+        else -> false
+    }
+
+    private fun freezeJsonValue(value: Any?): Any? = when (value) {
+        is List<*> -> Collections.unmodifiableList(value.map(::freezeJsonValue))
+        is Map<*, *> -> Collections.unmodifiableMap(
+            LinkedHashMap<Any?, Any?>(value.size).apply {
+                value.forEach { (k, v) -> put(k, freezeJsonValue(v)) }
+            },
+        )
+        else -> value
     }
 
     /** [state] as text, to tell whether something changed it, and as a snapshot holds it; its length is measured. */
@@ -417,13 +456,16 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     private fun readerFor(type: Class<*>): ObjectReader =
         readers[type] ?: readers.computeIfAbsent(type) { mapper.readerFor(it) }
 
-    /** Serializes [value] to UTF-8 JSON text through [writerFor], surfacing guard failures directly. */
-    private fun writeJsonText(value: Any): String = try {
-        String(writerFor(value.javaClass).writeValueAsBytes(value), Charsets.UTF_8)
+    /** Serializes [value] to UTF-8 JSON bytes through [writerFor], surfacing guard failures directly. */
+    private fun writeJsonBytes(value: Any): ByteArray = try {
+        writerFor(value.javaClass).writeValueAsBytes(value)
     } catch (failure: JacksonException) {
         StateJson.guardFailure(failure)?.let { throw it }
         throw failure
     }
+
+    /** Serializes [value] to UTF-8 JSON text through [writerFor], surfacing guard failures directly. */
+    private fun writeJsonText(value: Any): String = String(writeJsonBytes(value), Charsets.UTF_8)
 
     /**
      * Identifies the schema of [model]'s state as this codec's mapper serializes it ([StateJson.fingerprint]): a
