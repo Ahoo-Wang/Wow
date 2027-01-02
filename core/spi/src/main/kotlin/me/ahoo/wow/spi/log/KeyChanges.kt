@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ReservationKey
+import java.util.Collections
 
 /**
  * The keys a commit [reserved], held already or not, by which [hold], and those it [released], each in the order its
@@ -85,7 +86,8 @@ class KeyChanges private constructor(
     companion object {
         /**
          * The KeyChanges of the given keys, one at least, those [reserved] by [hold], which is there exactly when any
-         * is; parameters added later come last, with a default.
+         * is; parameters added later come last, with a default. The lists are copied: one changed afterwards changes no
+         * KeyChanges, whose keys stay those of its [text].
          */
         @JvmStatic
         @JvmOverloads
@@ -94,12 +96,14 @@ class KeyChanges private constructor(
             released: List<ReservationKey> = emptyList(),
             hold: String? = null,
         ): KeyChanges {
-            require(reserved.isNotEmpty() || released.isNotEmpty()) {
+            val reservedKeys = unmodifiable(reserved)
+            val releasedKeys = unmodifiable(released)
+            require(reservedKeys.isNotEmpty() || releasedKeys.isNotEmpty()) {
                 "A commit that changed no key has no key changes."
             }
-            require(reserved.isNotEmpty() || hold == null) { "A commit that reserved no key has no hold." }
-            val keys = Keys(hold, reserved, released)
-            val wire = KeysWire(hold, reserved.map(::wireOf), released.map(::wireOf))
+            require(reservedKeys.isNotEmpty() || hold == null) { "A commit that reserved no key has no hold." }
+            val keys = Keys(hold, reservedKeys, releasedKeys)
+            val wire = KeysWire(hold, reservedKeys.map(::wireOf), releasedKeys.map(::wireOf))
             return KeyChanges(WowJson.mapper.writeValueAsString(wire), lazyOf(keys))
         }
 
@@ -110,8 +114,14 @@ class KeyChanges private constructor(
         /** The keys in [text]; a member this version does not know is passed over, so a later one may add one. */
         private fun keysOf(text: String): Keys {
             val wire = WowJson.mapper.readValue(text, KeysWire::class.java)
-            return Keys(wire.hold, wire.reserved.map(::keyOf), wire.released.map(::keyOf))
+            val reserved = unmodifiable(wire.reserved.map(::keyOf))
+            val released = unmodifiable(wire.released.map(::keyOf))
+            return Keys(wire.hold, reserved, released)
         }
+
+        /** A copy of [keys] that neither its caller's list nor a cast to a mutable one changes. */
+        private fun unmodifiable(keys: List<ReservationKey>): List<ReservationKey> =
+            if (keys.isEmpty()) emptyList() else Collections.unmodifiableList(keys.toList())
 
         private fun wireOf(key: ReservationKey) = KeyWire(key.namespace, key.digest, key.system)
 

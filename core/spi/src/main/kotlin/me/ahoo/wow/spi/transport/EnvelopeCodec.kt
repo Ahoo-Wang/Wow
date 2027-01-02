@@ -222,8 +222,8 @@ object EnvelopeCodec {
 
     /**
      * The record [envelope] holds, with the envelope's transport. A payload whose `appendId` is missing, blank or not a
-     * text is refused by that name, with an [IllegalArgumentException] that quotes nothing of the envelope: its `id` is
-     * whatever text the producer wrote.
+     * text is refused by that name, and so is an envelope whose `type` or `id` is not its record's, as [stateEvent]
+     * writes them: with an [IllegalArgumentException] that quotes neither, each being whatever text the producer wrote.
      */
     fun stateEventOf(envelope: Envelope): StateEventRecord {
         require(envelope.kind == EnvelopeKind.STATE_EVENT) { "A ${envelope.kind} envelope holds no state event." }
@@ -235,7 +235,7 @@ object EnvelopeCodec {
             "The state event names no append: its $APPEND_ID is missing, blank or not a text."
         }
         val wire = WowJson.reader.treeToValue(envelope.payload, StateEventWire::class.java)
-        return StateEventRecord(
+        val record = StateEventRecord(
             ref = wire.ref,
             version = wire.version,
             commandId = wire.commandId,
@@ -256,6 +256,13 @@ object EnvelopeCodec {
             accessEpoch = wire.accessEpoch,
             appendId = appendId,
         )
+        require(envelope.type == record.ref.type.toString()) {
+            "The envelope's type is not that of the state event it holds, ${record.ref.type}."
+        }
+        require(envelope.id == record.id) {
+            "The envelope's id is not that of the state event it holds, ${record.id}."
+        }
+        return record
     }
 
     /** The record the message value [bytes] hold. */

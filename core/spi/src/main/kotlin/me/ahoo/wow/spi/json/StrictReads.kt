@@ -25,6 +25,7 @@ import tools.jackson.databind.DeserializationConfig
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.cfg.CoercionAction
 import tools.jackson.databind.cfg.CoercionInputShape
@@ -38,6 +39,8 @@ import tools.jackson.databind.exc.InvalidFormatException
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.module.SimpleModule
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
 import tools.jackson.databind.type.ArrayType
 import tools.jackson.databind.type.LogicalType
 import java.math.BigInteger
@@ -97,6 +100,10 @@ import java.util.TimeZone
  * before it, as the `Locale` above; the enumeration's refusals are Jackson's own switches (`FAIL_ON_NUMBERS_FOR_ENUMS`
  * and a coercion), which every minor reads the same way, so the text Jackson takes for a constant is the one its own
  * lookup holds.
+ *
+ * A reader that takes a value from a JSON tree itself, past the mapper, holds to the same rule through [objectOf],
+ * [arrayOf], [stringOf], [intOf], [longOf] and [booleanOf], where a node's own `asInt()` or `asString()` coerces. Each
+ * hands the kind of a value it does not take ([kindOf]) to its caller's `refuse`, which fails as that reader fails.
  */
 internal object StrictReads {
     fun configure(builder: JsonMapper.Builder): JsonMapper.Builder = builder
@@ -123,6 +130,43 @@ internal object StrictReads {
         }
         .apply { PRIMITIVES.forEach { type -> withConfigOverride(type) { it.nullHandling = FAIL_ON_NULL } } }
         .addModule(module)
+
+    /** What [kindOf] calls an integer where none is read, so that its range is not what it is refused for. */
+    const val INTEGER: String = "integer"
+
+    /**
+     * The kind of [node], for the message of its refusal: never its value, which may be a person's. An integer is named
+     * [integer], by default as [intOf] and [longOf] refuse one, which is out of their range.
+     */
+    fun kindOf(node: JsonNode, integer: String = "out-of-range integer"): String = when {
+        node.isIntegralNumber -> integer
+        node.isNumber -> "floating-point number"
+        else -> node.nodeType.name.lowercase()
+    }
+
+    /** [node] as the JSON object it is; any other goes to [refuse] by its kind. */
+    inline fun objectOf(node: JsonNode, refuse: (kind: String) -> Nothing): ObjectNode =
+        if (node is ObjectNode) node else refuse(kindOf(node, INTEGER))
+
+    /** [node] as the JSON array it is; any other goes to [refuse] by its kind. */
+    inline fun arrayOf(node: JsonNode, refuse: (kind: String) -> Nothing): ArrayNode =
+        if (node is ArrayNode) node else refuse(kindOf(node, INTEGER))
+
+    /** The text [node] is; a number or a boolean is none, and goes to [refuse] by its kind, as any other does. */
+    inline fun stringOf(node: JsonNode, refuse: (kind: String) -> Nothing): String =
+        if (node.isString) node.stringValue() else refuse(kindOf(node, INTEGER))
+
+    /** The `int` [node] is; a float, a text of a number or an integer out of range goes to [refuse] by its kind. */
+    inline fun intOf(node: JsonNode, refuse: (kind: String) -> Nothing): Int =
+        if (node.isIntegralNumber && node.canConvertToInt()) node.intValue() else refuse(kindOf(node))
+
+    /** The `long` [node] is; a float, a text of a number or an integer out of range goes to [refuse] by its kind. */
+    inline fun longOf(node: JsonNode, refuse: (kind: String) -> Nothing): Long =
+        if (node.isIntegralNumber && node.canConvertToLong()) node.longValue() else refuse(kindOf(node))
+
+    /** The boolean [node] is; a number or a text is none, and goes to [refuse] by its kind, as any other does. */
+    inline fun booleanOf(node: JsonNode, refuse: (kind: String) -> Nothing): Boolean =
+        if (node.isBoolean) node.booleanValue() else refuse(kindOf(node, INTEGER))
 
     /**
      * The primitive types, whose properties refuse a `null` ([FAIL_ON_NULL]); every one, so that what holds for an

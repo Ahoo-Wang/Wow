@@ -403,6 +403,29 @@ class EnvelopeCodecTest {
     }
 
     @Test
+    fun `stateEventOf should refuse an outer envelope id or type that mismatches its payload without quoting it`() {
+        val written = EnvelopeCodec.stateEvent(record())
+        val canary = "secret-canary\ninjected"
+        listOf(
+            "shop.order/t1/o-1@3" to written.type,
+            "shop.order/t1/o-2@2" to written.type,
+            "shop.order/t2/o-1@2" to written.type,
+            canary to written.type,
+            written.id to "shop.cart",
+            written.id to canary,
+        ).forEach { (id, type) ->
+            val failure = assertThrows<IllegalArgumentException> {
+                EnvelopeCodec.stateEventOf(Envelope(written.kind, id, type, written.payload, written.transport))
+            }
+            failure.message.assert().doesNotContain("secret-canary", "injected", "\n")
+        }
+        val mismatchedBytes = EnvelopeCodec.encode(
+            Envelope(written.kind, "shop.order/t1/o-1@99", written.type, written.payload, written.transport),
+        )
+        assertThrows<IllegalArgumentException> { EnvelopeCodec.stateEventOf(mismatchedBytes) }
+    }
+
+    @Test
     fun `stateEventOf should ignore unknown fields added by a newer minor writer`() {
         val written = EnvelopeCodec.stateEvent(record())
         val payload = (written.payload as ObjectNode).deepCopy().apply {

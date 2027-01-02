@@ -237,6 +237,40 @@ class StateEventJsonTest {
     }
 
     @Test
+    fun `read, an event and a state should refuse coerced numbers and strings without quoting values`() {
+        val canary = "secret-canary"
+        assertThrownBy<MismatchedInputException> { WowJson.mapper.readValue("123", StateEventPayload::class.java) }
+        listOf("1.9", "1.0", "1e2", "\"2-$canary\"", "true", "999999999999", "{}", "[]").forEach { badInt ->
+            assertThrownBy<MismatchedInputException> {
+                WowJson.mapper.readValue(
+                    """{"name":"shop.order.Placed","revision":$badInt,"body":{}}""",
+                    StateEventPayload::class.java,
+                )
+            }.message().contains("revision").doesNotContain(canary)
+            assertThrownBy<MismatchedInputException> {
+                WowJson.mapper.readValue(
+                    """{"version":$badInt,"schemaFingerprint":"f","state":{}}""",
+                    PublishedState::class.java,
+                )
+            }.message().contains("version").doesNotContain(canary)
+        }
+        listOf("123", "1.5", "true", "{}", "[]").forEach { badText ->
+            assertThrownBy<MismatchedInputException> {
+                WowJson.mapper.readValue(
+                    """{"name":$badText,"revision":1,"body":{}}""",
+                    StateEventPayload::class.java,
+                )
+            }.message().contains("name")
+            assertThrownBy<MismatchedInputException> {
+                WowJson.mapper.readValue(
+                    """{"version":1,"schemaFingerprint":$badText,"state":{}}""",
+                    PublishedState::class.java,
+                )
+            }.message().contains("schemaFingerprint")
+        }
+    }
+
+    @Test
     fun `a token buffer should keep an event's stored position`() {
         val payload = StateEventPayload.ofText("shop.order.Placed", 1, """{"amount":1}""", 2)
         WowJson.mapper.valueToTree<tools.jackson.databind.JsonNode>(payload).get("index").intValue()
