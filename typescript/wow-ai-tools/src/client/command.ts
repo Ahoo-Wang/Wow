@@ -429,7 +429,7 @@ export function createWowCommandTool(
             const warnings: string[] = [];
             if (acceptedOnly) {
               warnings.push(
-                'Command was only accepted for asynchronous processing; this response does not confirm whether it committed. Inspect state or re-issue with wait: "committed" under the same requestId before assuming it was applied.',
+                'Command was only accepted for asynchronous processing; this response does not confirm whether it committed. Inspect state or call again with the same command, target, version and body and wait: "committed" (the tool reuses the request id itself) before assuming it was applied.',
               );
             }
             if (result.chainEnded === true) {

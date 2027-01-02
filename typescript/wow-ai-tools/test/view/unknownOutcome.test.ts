@@ -1230,16 +1230,6 @@ describe('form_submit of a custom registered FormToolHandle', () => {
       () => Promise.reject(new WowRequestError('Invalid client body')),
       'failed',
     ],
-    [
-      'unsent browser storage ViewStoreError',
-      () =>
-        Promise.reject(
-          new ViewStoreError('UNAVAILABLE', 'quota exceeded', {
-            storage: true,
-          }),
-        ),
-      'failed',
-    ],
   ])(
     'preserves known refusal or unsent classification on %s',
     async (_how, onSubmit, expectedCode) => {
@@ -2060,7 +2050,10 @@ describe('form_submit of a custom registered FormToolHandle', () => {
       const run = await runWowToolWithApproval(
         tool,
         { formId: 'custom-order-form' },
-        { callId: 'custom-r4-unknown', signal: new AbortController().signal },
+        {
+          callId: 'custom-non-canonical-unknown',
+          signal: new AbortController().signal,
+        },
         { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
       );
       expect(run, label).toMatchObject({
@@ -2469,12 +2462,121 @@ describe('form_submit of a custom registered FormToolHandle', () => {
         () => Promise.reject(new WowProblemError(errorEnvelopeProblem)),
       ],
       [
+        'readProblem-normalized 409 with explicit empty extensions and top-level response object',
+        async () => {
+          const problem = await readProblem(
+            new Response(
+              JSON.stringify({
+                status: 409,
+                extensions: {},
+                response: { status: 409, data: derivedConflictProblem() },
+              }),
+              { status: 409 },
+            ),
+          );
+          throw new WowProblemError(problem);
+        },
+      ],
+      [
+        'readProblem-normalized 409 with object-valued instance member',
+        async () => {
+          const problem = await readProblem(
+            new Response(
+              JSON.stringify({
+                status: 409,
+                instance: derivedConflictProblem(),
+              }),
+              { status: 409 },
+            ),
+          );
+          throw new WowProblemError(problem);
+        },
+      ],
+      [
+        'codeless 409 with readable root result whose error.code is wow.command.unknown',
+        () =>
+          Promise.reject(
+            new WowProblemError({
+              type: 'about:blank',
+              title: 'Conflict',
+              status: 409,
+              result: completeRefusedResult({
+                status: 'failed',
+                commandId: 'c-1',
+                correlationId: 'c-1',
+                error: {
+                  code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+                  message: 'Outcome unknown',
+                },
+              }) as never,
+            }),
+          ),
+      ],
+      [
+        'root CommandRejectedError carrying a derived problem',
+        () =>
+          Promise.reject(
+            new CommandRejectedError(
+              completeRefusedResult({
+                commandId: 'c-1',
+                correlationId: 'c-1',
+              }) as never,
+              { problem: derivedConflictProblem() as never },
+            ),
+          ),
+      ],
+      [
+        'WowRequestError carrying a derived command result attachment',
+        () =>
+          Promise.reject(
+            Object.assign(new WowRequestError('Invalid client body'), {
+              result: completeRefusedResult(),
+            }),
+          ),
+      ],
+      [
+        'browser storage ViewStoreError on a command form (separate local save may follow commit)',
+        () =>
+          Promise.reject(
+            new ViewStoreError('UNAVAILABLE', 'quota exceeded', {
+              storage: true,
+            }),
+          ),
+      ],
+      [
         'WowProblemError 409 with TypeError network drop cause',
         () =>
           Promise.reject(
             new WowProblemError(
               { type: 'about:blank', title: 'Conflict', status: 409 },
               { cause: new TypeError('Failed to fetch') },
+            ),
+          ),
+      ],
+      [
+        'WowProblemError 409 with cause carrying resultUnreadable from readProblem',
+        async () => {
+          const unreadable = await readProblem(
+            new Response('{"result":{"format":99}}', { status: 409 }),
+          );
+          throw new WowProblemError(
+            { type: 'about:blank', title: 'Conflict', status: 409 },
+            { cause: Object.assign(new Error('HTTP 409'), unreadable) },
+          );
+        },
+      ],
+      [
+        'WowProblemError 409 with cause carrying type urn:wow:error:wow.command.unknown',
+        () =>
+          Promise.reject(
+            new WowProblemError(
+              { type: 'about:blank', title: 'Conflict', status: 409 },
+              {
+                cause: Object.assign(new Error('HTTP 409'), {
+                  status: 409,
+                  type: `urn:wow:error:${FrameworkErrorCodes.COMMAND_UNKNOWN}`,
+                }),
+              },
             ),
           ),
       ],
@@ -2533,6 +2635,15 @@ describe('form_submit of a custom registered FormToolHandle', () => {
           ),
       ],
       [
+        'ActionInputError carrying singular error attachment',
+        () =>
+          Promise.reject(
+            Object.assign(new ActionInputError('Invalid input'), {
+              error: new CommandRejectedError(completeRefusedResult() as never),
+            }),
+          ),
+      ],
+      [
         'ActionInputError carrying aggregate errors attachment',
         () =>
           Promise.reject(
@@ -2549,6 +2660,17 @@ describe('form_submit of a custom registered FormToolHandle', () => {
               name: 'ActionRefusedError',
               reason: 'Already refunded',
               result: completeRefusedResult(),
+            }),
+          ),
+      ],
+      [
+        'ActionRefusedError carrying singular error attachment',
+        () =>
+          Promise.reject(
+            Object.assign(new Error('refused'), {
+              name: 'ActionRefusedError',
+              reason: 'Already refunded',
+              error: new CommandRejectedError(completeRefusedResult() as never),
             }),
           ),
       ],
@@ -2606,7 +2728,10 @@ describe('form_submit of a custom registered FormToolHandle', () => {
       const run = await runWowToolWithApproval(
         tool,
         { formId: 'custom-order-form' },
-        { callId: 'custom-r6-unknown', signal: new AbortController().signal },
+        {
+          callId: 'custom-allowlist-unknown',
+          signal: new AbortController().signal,
+        },
         { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
       );
       expect(run, label).toMatchObject({
@@ -2653,7 +2778,7 @@ describe('form_submit of a custom registered FormToolHandle', () => {
         routeTool,
         { formId: 'custom-order-form' },
         {
-          callId: 'custom-r6-route-spoof',
+          callId: 'custom-route-name-spoof',
           signal: new AbortController().signal,
         },
         { mode: 'review', now: routeTick, requestApproval: () => 'confirmed' },
@@ -2666,6 +2791,118 @@ describe('form_submit of a custom registered FormToolHandle', () => {
       });
     } finally {
       stub.fetchMock.mockRestore();
+    }
+
+    // Coded 422 service refusal with structured domain extensions (e.g. boards) stays rejected.
+    const coded422 = new WowProblemError(
+      await readProblem(
+        new Response(
+          JSON.stringify({
+            type: 'urn:wow:error:view-store.referenced-by-shared-dashboard',
+            title: 'Referenced by shared dashboard',
+            status: 422,
+            code: 'view-store.referenced-by-shared-dashboard',
+            boards: ['Executive Board'],
+          }),
+          { status: 422 },
+        ),
+      ),
+    );
+    const { tool: boardsTool, tick: boardsTick } = registerCustomForm(() =>
+      Promise.reject(coded422),
+    );
+    expect(
+      await runWowToolWithApproval(
+        boardsTool,
+        { formId: 'custom-order-form' },
+        {
+          callId: 'custom-coded-422-boards',
+          signal: new AbortController().signal,
+        },
+        { mode: 'review', now: boardsTick, requestApproval: () => 'confirmed' },
+      ),
+    ).toMatchObject({
+      status: 'executed',
+      ok: false,
+      errorCode: 'rejected',
+      output: { ok: false, code: 'rejected' },
+    });
+
+    // Firefox/Safari engine-owned non-enumerable Error metadata must not turn canonical refusals into outcome_unknown.
+    const addEngineKeys = <T extends object>(err: T): T => {
+      for (const [key, value] of [
+        ['line', 12],
+        ['column', 4],
+        ['sourceURL', 'https://app.example/main.js'],
+        ['fileName', 'https://app.example/main.js'],
+        ['lineNumber', 12],
+        ['columnNumber', 4],
+      ] as const) {
+        Object.defineProperty(err, key, {
+          value,
+          enumerable: false,
+          configurable: true,
+        });
+      }
+      return err;
+    };
+    const transportCause = addEngineKeys(
+      Object.assign(new Error('HTTP 409'), { status: 409 }),
+    );
+    const browserEngineCases: Array<[string, () => Promise<never>, string]> = [
+      [
+        'ActionInputError with Firefox/Safari non-enumerable keys',
+        () => Promise.reject(addEngineKeys(new ActionInputError('Invalid'))),
+        'validation_failed',
+      ],
+      [
+        'CommandRejectedError with Firefox/Safari non-enumerable keys',
+        () =>
+          Promise.reject(
+            addEngineKeys(
+              new CommandRejectedError(
+                completeRefusedResult({
+                  commandId: 'c-1',
+                  correlationId: 'c-1',
+                }) as never,
+              ),
+            ),
+          ),
+        'rejected',
+      ],
+      [
+        'WowProblemError 409 with transport cause carrying Firefox/Safari non-enumerable keys',
+        () =>
+          Promise.reject(
+            addEngineKeys(
+              new WowProblemError(
+                { type: 'about:blank', title: 'Conflict', status: 409 },
+                { cause: transportCause },
+              ),
+            ),
+          ),
+        'conflict',
+      ],
+    ];
+    for (const [label, onSubmit, expectedCode] of browserEngineCases) {
+      const { tool, tick } = registerCustomForm(() => onSubmit());
+      expect(
+        await runWowToolWithApproval(
+          tool,
+          { formId: 'custom-order-form' },
+          {
+            callId: 'custom-browser-engine-keys',
+            signal: new AbortController().signal,
+          },
+          { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
+        ),
+        label,
+      ).toMatchObject({
+        status: 'executed',
+        ok: false,
+        errorCode: expectedCode,
+        output: { ok: false, code: expectedCode },
+      });
     }
   });
 });

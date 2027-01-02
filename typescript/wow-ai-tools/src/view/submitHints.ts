@@ -20,13 +20,12 @@ import {
   isWowProblemError,
   isWowRequestError,
   mayHaveCommitted,
+  type Problem,
   readProblem,
+  type RefusedResult,
   WowProblemError,
 } from '@ahoo-wang/wow-client/errors';
-import {
-  isActionInputError,
-  isViewStoreError,
-} from '@ahoo-wang/wow-view-engine';
+import { isActionInputError } from '@ahoo-wang/wow-view-engine';
 import { CHECK_UNKNOWN_HINT, isRecordObject } from './text.js';
 import type { FormSubmitResult } from './types.js';
 
@@ -64,15 +63,53 @@ const NOT_STARTED_HINT =
 
 const ABORT_SETTLE_GRACE_MS = 50;
 const MAX_CAUSE_DEPTH = 8;
+const ACTION_INPUT_KEYS = ['name', 'message', 'stack', 'reason', 'fields'];
+const ACTION_REFUSED_KEYS = ['name', 'message', 'stack', 'reason'];
+const REQUEST_ERROR_KEYS = [
+  'name',
+  'message',
+  'stack',
+  'cause',
+  'exchange',
+  'response',
+];
+const WOW_PROBLEM_KEYS = [
+  'name',
+  'message',
+  'stack',
+  'problem',
+  'status',
+  'code',
+  'violations',
+  'result',
+  'retry',
+  'retryAfterMs',
+  'cause',
+];
+const COMMAND_ERROR_KEYS = [
+  'name',
+  'message',
+  'stack',
+  'result',
+  'error',
+  'violations',
+  'problem',
+  'cause',
+];
+const TRANSPORT_CAUSE_KEYS = [
+  'name',
+  'message',
+  'stack',
+  'status',
+  'code',
+  'cause',
+];
 const UNANSWERED_NAMES = new Set([
   'AbortError',
   'TimeoutError',
   'FetchTimeoutError',
   'TypeError',
 ]);
-const CANONICAL_FOREIGN_KEYS = ['response', 'exchange', 'errors'] as const;
-const FOREIGN_KEYS = ['problem', 'result', ...CANONICAL_FOREIGN_KEYS] as const;
-const FOREIGN_ATTACHMENT_KEYS = ['cause', ...FOREIGN_KEYS] as const;
 const REFUSAL_CODES: Readonly<Record<number, FailedSubmitResult['code']>> = {
   400: 'validation_failed',
   401: 'forbidden',
@@ -132,12 +169,25 @@ function isHttpErrorStatus(status: unknown): status is number {
   );
 }
 
+// Engines add their own non-enumerable keys (`line`, `fileName`);
+// `cause` and `errors` are the two the language itself hides.
+function holdsOnly(error: object, members: readonly string[]): boolean {
+  const held = error as Record<string, unknown>;
+  return [...Object.keys(held), 'cause', 'errors'].every(
+    key => held[key] === undefined || members.includes(key),
+  );
+}
+
 function isWowError(value: unknown): value is WowError {
   return (
     isWowProblemError(value) ||
     isCommandRejectedError(value) ||
     isCommandFailedError(value)
   );
+}
+
+function wowKeysOf(error: WowError): readonly string[] {
+  return isWowProblemError(error) ? WOW_PROBLEM_KEYS : COMMAND_ERROR_KEYS;
 }
 
 function statusOf(error: WowError): number | undefined {
@@ -152,56 +202,37 @@ function refusedResult(code: FailedSubmitResult['code']): FailedSubmitResult {
   };
 }
 
-function hasForeignAttachment(error: object): boolean {
-  const rec = error as Record<string, unknown>;
-  return FOREIGN_ATTACHMENT_KEYS.some(key => rec[key] !== undefined);
-}
-
-function hasForeignTransportAttachment(error: object): boolean {
-  const rec = error as Record<string, unknown>;
-  return CANONICAL_FOREIGN_KEYS.some(key => rec[key] !== undefined);
-}
-
-function isActionRefusedErrorShape(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    error.name === 'ActionRefusedError' &&
-    typeof (error as { reason?: unknown }).reason === 'string'
-  );
-}
-
 function isUnsentRequestError(value: unknown, signal: AbortSignal): boolean {
-  return (
-    value !== signal.reason &&
-    isWowRequestError(value) &&
-    (value as { response?: unknown }).response == null &&
-    (!isObjectLike((value as { exchange?: unknown }).exchange) ||
-      (value as { exchange?: Record<string, unknown> }).exchange?.response ==
-        null)
-  );
-}
-
-function isOpenWowError(error: WowError): boolean {
   if (
-    mayHaveCommitted(error) ||
-    error.code === FrameworkErrorCodes.STORAGE_UNAVAILABLE
+    value === signal.reason ||
+    !isWowRequestError(value) ||
+    !holdsOnly(value, REQUEST_ERROR_KEYS)
   ) {
-    return true;
+    return false;
   }
-  if (isWowProblemError(error) && !isHttpErrorStatus(error.status)) {
-    return true;
-  }
-  // A command result decides the outcome; extensions on it are domain data.
-  if (error.result !== undefined) return false;
-  const ext = error.problem?.extensions;
+  const held = value as unknown as Record<string, unknown>;
   return (
-    statusOf(error) === 408 ||
-    (ext !== undefined && Object.values(ext).some(isObjectLike))
+    held.response == null &&
+    (!isObjectLike(held.exchange) || held.exchange.response == null)
   );
 }
 
-async function hasUnreadableResult(error: WowError): Promise<boolean> {
-  if (error.result === undefined) return false;
+function nestsObject(problem: Problem): boolean {
+  const { extensions } = problem;
+  return (
+    Object.entries(problem).some(
+      ([key, value]) =>
+        key !== 'violations' &&
+        key !== 'result' &&
+        key !== 'extensions' &&
+        isObjectLike(value),
+    ) ||
+    (isObjectLike(extensions) && Object.values(extensions).some(isObjectLike))
+  );
+}
+
+async function readResult(error: WowError): Promise<RefusedResult | undefined> {
+  if (error.result === undefined) return undefined;
   const status = isHttpErrorStatus(statusOf(error))
     ? statusOf(error)!
     : isCommandFailedError(error)
@@ -215,21 +246,49 @@ async function hasUnreadableResult(error: WowError): Promise<boolean> {
       result: error.result,
     });
   } catch {
-    return true;
+    return undefined;
   }
   const problem = await readProblem(
     new Response(json, { status }) as unknown as Parameters<
       typeof readProblem
     >[0],
   );
-  return problem.resultUnreadable === true;
+  return problem.resultUnreadable === true ? undefined : problem.result;
+}
+
+async function isOpenAnswer(error: WowError): Promise<boolean> {
+  if (
+    mayHaveCommitted(error) ||
+    error.code === FrameworkErrorCodes.STORAGE_UNAVAILABLE
+  ) {
+    return true;
+  }
+  const { result, problem } = error;
+  if (result != null) {
+    const read = await readResult(error);
+    if (
+      read === undefined ||
+      mayHaveCommitted(read) ||
+      read.error?.code === FrameworkErrorCodes.STORAGE_UNAVAILABLE
+    ) {
+      return true;
+    }
+  }
+  if (!isWowProblemError(error)) {
+    return problem !== undefined && isOpenAnswer(new WowProblemError(problem));
+  }
+  if (!isHttpErrorStatus(error.status)) return true;
+  return (
+    result == null &&
+    (error.status === 408 ||
+      (error.serviceCode === undefined && nestsObject(error.problem)))
+  );
 }
 
 async function causesAgree(
   error: WowError,
   signal: AbortSignal,
 ): Promise<boolean> {
-  const seen = new Set<object>([error]);
   let status = statusOf(error);
   let next: unknown = error.cause;
   for (let depth = 0; next !== undefined; depth += 1) {
@@ -237,18 +296,12 @@ async function causesAgree(
     if (
       depth === MAX_CAUSE_DEPTH ||
       !(cause instanceof Error) ||
-      seen.has(cause) ||
       (signal.aborted && cause === signal.reason)
     ) {
       return false;
     }
-    seen.add(cause);
     if (isWowError(cause)) {
-      if (
-        hasForeignTransportAttachment(cause) ||
-        isOpenWowError(cause) ||
-        (await hasUnreadableResult(cause))
-      ) {
+      if (!holdsOnly(cause, wowKeysOf(cause)) || (await isOpenAnswer(cause))) {
         return false;
       }
       const causeStatus = statusOf(cause);
@@ -263,8 +316,8 @@ async function causesAgree(
     } else {
       const own = (cause as { status?: unknown }).status;
       if (
+        !holdsOnly(cause, TRANSPORT_CAUSE_KEYS) ||
         UNANSWERED_NAMES.has(cause.name) ||
-        FOREIGN_KEYS.some(key => key in cause) ||
         !isHttpErrorStatus(own) ||
         status === undefined ||
         own !== status
@@ -274,14 +327,14 @@ async function causesAgree(
       const causeCode = (cause as { code?: unknown }).code;
       if (
         typeof causeCode === 'string' &&
-        isOpenWowError(
+        (await isOpenAnswer(
           new WowProblemError({
             type: 'about:blank',
             title: '',
             status: own,
             code: causeCode,
           }),
-        )
+        ))
       ) {
         return false;
       }
@@ -300,6 +353,13 @@ function classifyDefinitiveWowError(error: WowError): FailedSubmitResult {
     : refusedResult('failed');
 }
 
+/**
+ * Classifies a custom `FormToolHandle.submit` throw using a closed allowlist of
+ * canonical Wow/view-engine error shapes. Intentionally stricter than
+ * `settleAction`: custom handles may invoke arbitrary `ServiceRoutes` or
+ * `CommandClient` calls, so `wow.storage.unavailable` and any non-canonical
+ * wrapper fail closed to `outcome_unknown`.
+ */
 async function classifyThrownSubmit(
   error: unknown,
   signal: AbortSignal,
@@ -311,19 +371,10 @@ async function classifyThrownSubmit(
     ) {
       return UNKNOWN_RESULT;
     }
-    // Proven pre-dispatch failures at the top level only (never via arbitrary
-    // wrappers, because wow-client wraps post-send WowRequestError in Error).
     if (isUnsentRequestError(error, signal)) return UNSENT_RESULT;
     if (
-      isViewStoreError(error) &&
-      error instanceof Error &&
-      error.storage === true &&
-      !hasForeignAttachment(error)
-    ) {
-      return UNSENT_RESULT;
-    }
-    if (
       isObjectLike(error) &&
+      holdsOnly(error, REQUEST_ERROR_KEYS) &&
       isObjectLike(error.exchange) &&
       error.exchange.response == null &&
       error.response == null &&
@@ -331,15 +382,21 @@ async function classifyThrownSubmit(
     ) {
       return UNSENT_RESULT;
     }
-    if (isActionInputError(error) || isActionRefusedErrorShape(error)) {
-      if (hasForeignAttachment(error as object)) {
-        return UNKNOWN_RESULT;
-      }
-      return refusedResult(
-        isActionInputError(error) ? 'validation_failed' : 'rejected',
-      );
+    if (
+      isActionInputError(error) &&
+      holdsOnly(error as object, ACTION_INPUT_KEYS)
+    ) {
+      return refusedResult('validation_failed');
     }
-    if (isWowError(error)) {
+    if (
+      error instanceof Error &&
+      error.name === 'ActionRefusedError' &&
+      typeof (error as { reason?: unknown }).reason === 'string' &&
+      holdsOnly(error, ACTION_REFUSED_KEYS)
+    ) {
+      return refusedResult('rejected');
+    }
+    if (isWowError(error) && holdsOnly(error, wowKeysOf(error))) {
       // Preserve client-marked unsent problems (e.g. Manifest 503) before cause checks.
       if (
         isWowProblemError(error) &&
@@ -348,15 +405,9 @@ async function classifyThrownSubmit(
       ) {
         return classifyDefinitiveWowError(error);
       }
-      if (
-        hasForeignTransportAttachment(error) ||
-        isOpenWowError(error) ||
-        (await hasUnreadableResult(error)) ||
-        !(await causesAgree(error, signal))
-      ) {
-        return UNKNOWN_RESULT;
+      if (!(await isOpenAnswer(error)) && (await causesAgree(error, signal))) {
+        return classifyDefinitiveWowError(error);
       }
-      return classifyDefinitiveWowError(error);
     }
     return UNKNOWN_RESULT;
   } catch {

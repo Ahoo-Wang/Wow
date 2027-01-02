@@ -40,7 +40,7 @@ Every name `@ahoo-wang/wow-ai-tools/view` exports, with its kind and the first s
 | `FormSnapshot` | interface | Live snapshot of a mounted form used for inspection, prefill, and anti-TOCTOU checks. | — |
 | `FormSubmitPolicy` | interface | Policy gating `form_submit` mutations (fail-closed by default). | — |
 | `FormSubmitResult` | type | Structured outcome returned by `FormToolHandle.submit`. | — |
-| `FormToolHandle` | interface | Headless handle bridging a command form or action dialog into `ViewToolRegistry`. | — |
+| `FormToolHandle` | interface | Headless handle bridging a command form or action dialog into `ViewToolRegistry`; a thrown `submit` error speaks for one write, so multi-write handles must catch later failures and return a `FormSubmitResult`. | — |
 | `HostDatasetList` | interface | The datasets a host serves, exposed by host context for catalog discovery. | — |
 | `HostDatasetSummary` | interface | Dataset summary item optionally exposed by host context for catalog discovery. | — |
 | `ProjectViewOptions` | interface | Options controlling `projectRecordView`, `projectAnalysisView`, and `projectForAssistant`. | — |
