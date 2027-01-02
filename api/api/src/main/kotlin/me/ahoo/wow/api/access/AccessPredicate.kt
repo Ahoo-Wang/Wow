@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.api.access
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 
 /**
@@ -46,9 +47,13 @@ sealed interface AccessPredicate {
         override fun toString(): String = "Unknown"
     }
 
-    /** The [attribute]'s value compared by [operator] with [values], the caller's, never empty but for the checks. */
+    /**
+     * The [attribute]'s value compared by [operator] with [values], the caller's, never empty but for the checks.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
     @Poko
-    class Comparison(
+    class Comparison @InternalWowApi constructor(
         val attribute: AccessAttribute<*, *>,
         val operator: AccessOperator,
         val values: List<Any> = emptyList(),
@@ -64,24 +69,65 @@ sealed interface AccessPredicate {
 
         // Values may come from caller claims: name the attribute, operator and value count alone (#8131).
         override fun toString(): String = "${attribute.name} $operator (${values.size})"
+
+        companion object {
+            /** A Comparison of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            @JvmOverloads
+            fun of(
+                attribute: AccessAttribute<*, *>,
+                operator: AccessOperator,
+                values: List<Any> = emptyList(),
+            ): Comparison = Comparison(attribute, operator, values.toList())
+        }
     }
 
-    /** Holds when [predicate] does not, for a present value (see [AccessPredicate]). */
+    /**
+     * Holds when [predicate] does not, for a present value (see [AccessPredicate]).
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
     @Poko
-    class Not(val predicate: AccessPredicate) : AccessPredicate {
+    class Not @InternalWowApi constructor(val predicate: AccessPredicate) : AccessPredicate {
         override fun toString(): String = "not($predicate)"
+
+        companion object {
+            /** A Not of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(predicate: AccessPredicate): Not = Not(predicate)
+        }
     }
 
-    /** Holds when each of [predicates] does; always when there is none. */
+    /**
+     * Holds when each of [predicates] does; always when there is none.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
     @Poko
-    class AllOf(val predicates: List<AccessPredicate>) : AccessPredicate {
+    class AllOf @InternalWowApi constructor(val predicates: List<AccessPredicate>) : AccessPredicate {
         override fun toString(): String = "allOf$predicates"
+
+        companion object {
+            /** An AllOf of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(predicates: List<AccessPredicate>): AllOf = AllOf(predicates.toList())
+        }
     }
 
-    /** Holds when one of [predicates] does; never when there is none. */
+    /**
+     * Holds when one of [predicates] does; never when there is none.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
     @Poko
-    class AnyOf(val predicates: List<AccessPredicate>) : AccessPredicate {
+    class AnyOf @InternalWowApi constructor(val predicates: List<AccessPredicate>) : AccessPredicate {
         override fun toString(): String = "anyOf$predicates"
+
+        companion object {
+            /** An AnyOf of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(predicates: List<AccessPredicate>): AnyOf = AnyOf(predicates.toList())
+        }
     }
 
     /**

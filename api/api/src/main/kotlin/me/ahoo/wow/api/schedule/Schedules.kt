@@ -32,7 +32,7 @@ import kotlin.time.Duration
  * by a [Cron] expression. A schedule is an aggregate's, under a key: set again, it is replaced; cancelled, it is gone.
  *
  * Kinds may be added, each read by every node before one writes it, in two steps as [Misfire]'s cases are, so a `when`
- * over them keeps an `else` branch; [firstDue] answers for any kind.
+ * over them keeps an `else` branch.
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
@@ -41,6 +41,7 @@ sealed interface ScheduleRule {
      * The first time the schedule is due, in epoch milliseconds, when it is set by a commit at [commitTime]; null when
      * the rule is evaluated by the runtime, as a [Cron] rule is.
      */
+    @InternalWowApi
     fun firstDue(commitTime: Long): Long?
 
     /**
@@ -60,6 +61,7 @@ sealed interface ScheduleRule {
         @get:QueryTemporal(unit = TimeUnit.MILLISECONDS)
         val epochMillis: Long,
     ) : ScheduleRule {
+        @InternalWowApi
         override fun firstDue(commitTime: Long): Long = epochMillis
 
         companion object {
@@ -83,6 +85,7 @@ sealed interface ScheduleRule {
             requireUse(millis >= 0) { "A schedule is not due before the commit that sets it." }
         }
 
+        @InternalWowApi
         override fun firstDue(commitTime: Long): Long =
             if (commitTime > Long.MAX_VALUE - millis) Long.MAX_VALUE else commitTime + millis
 
@@ -120,6 +123,7 @@ sealed interface ScheduleRule {
             requireUse(timeZone.isNotBlank()) { "A cron rule needs a time zone." }
         }
 
+        @InternalWowApi
         override fun firstDue(commitTime: Long): Long? = null
 
         override fun problem(): String? = problem(expression, timeZone)

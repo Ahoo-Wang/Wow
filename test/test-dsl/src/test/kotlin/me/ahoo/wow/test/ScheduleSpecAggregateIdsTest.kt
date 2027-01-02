@@ -55,8 +55,7 @@ class ScheduleSpecAggregateIdsTest {
             slot = 1,
             due = due,
             origin = TickOrigin.MANUAL,
-            aggregateIds = setOf("a-1"),
-        )
+        ).withAggregateIds(setOf("a-1"))
         val replayedTick =
             ScheduleTick.of(tenantId = "t1", job = "risk-scan", slot = 1, due = due, origin = TickOrigin.REPLAYED)
 

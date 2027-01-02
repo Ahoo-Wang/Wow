@@ -138,7 +138,7 @@ fun enterpriseDatasetPolicy(): DatasetPolicyResolver = DatasetPolicyResolver { c
         DatasetPolicyDecision.deny()
     } else {
         DatasetPolicyDecision.of(
-            rowFilter = AccessPredicate.Comparison(
+            rowFilter = AccessPredicate.Comparison.of(
                 AccessAttribute.single<Any, String>("region", String::class.java),
                 AccessOperator.EQUAL,
                 listOf("us-east"),

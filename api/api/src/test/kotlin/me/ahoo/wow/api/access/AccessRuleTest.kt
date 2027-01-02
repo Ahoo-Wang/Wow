@@ -394,60 +394,64 @@ class AccessRuleTest {
 
     @Test
     fun `AccessRule and AccessValue preserve value semantics and defensive copies`() {
-        val claim = AccessValue.CallerClaim("dept")
-        claim.assert().isEqualTo(AccessValue.CallerClaim("dept")).isNotEqualTo(AccessValue.CallerClaim("org"))
-        claim.hashCode().assert().isEqualTo(AccessValue.CallerClaim("dept").hashCode())
+        val claim = AccessValue.CallerClaim.of("dept")
+        claim.assert().isEqualTo(AccessValue.CallerClaim.of("dept")).isNotEqualTo(AccessValue.CallerClaim.of("org"))
+        claim.hashCode().assert().isEqualTo(AccessValue.CallerClaim.of("dept").hashCode())
         claim.toString().assert().isNotBlank()
 
-        val claims = AccessValue.CallerClaims("depts")
-        claims.assert().isEqualTo(AccessValue.CallerClaims("depts")).isNotEqualTo(AccessValue.CallerClaims("other"))
-        claims.hashCode().assert().isEqualTo(AccessValue.CallerClaims("depts").hashCode())
+        val claims = AccessValue.CallerClaims.of("depts")
+        claims.assert().isEqualTo(AccessValue.CallerClaims.of("depts"))
+            .isNotEqualTo(AccessValue.CallerClaims.of("other"))
+        claims.hashCode().assert().isEqualTo(AccessValue.CallerClaims.of("depts").hashCode())
         claims.toString().assert().isNotBlank()
 
-        val lit = AccessValue.Literal("sales")
-        lit.assert().isEqualTo(AccessValue.Literal("sales")).isNotEqualTo(AccessValue.Literal("hr"))
-        lit.hashCode().assert().isEqualTo(AccessValue.Literal("sales").hashCode())
+        val lit = AccessValue.Literal.of("sales")
+        lit.assert().isEqualTo(AccessValue.Literal.of("sales")).isNotEqualTo(AccessValue.Literal.of("hr"))
+        lit.hashCode().assert().isEqualTo(AccessValue.Literal.of("sales").hashCode())
         lit.toString().assert().isNotBlank()
 
         val mutableValues = mutableListOf<Any>("a", "b")
-        val lits = AccessValue.Literals(mutableValues)
+        val lits = AccessValue.Literals.of(mutableValues)
         mutableValues.add("c")
         lits.values.assert().containsExactly("a", "b")
-        lits.assert().isEqualTo(AccessValue.Literals(listOf("a", "b")))
-        lits.hashCode().assert().isEqualTo(AccessValue.Literals(listOf("a", "b")).hashCode())
+        lits.assert().isEqualTo(AccessValue.Literals.of(listOf("a", "b")))
+        lits.hashCode().assert().isEqualTo(AccessValue.Literals.of(listOf("a", "b")).hashCode())
         lits.toString().assert().isNotBlank()
 
-        val role = AccessRule.HasRole("auditor")
-        role.assert().isEqualTo(AccessRule.HasRole("auditor")).isNotEqualTo(AccessRule.HasRole("admin"))
-        role.hashCode().assert().isEqualTo(AccessRule.HasRole("auditor").hashCode())
+        val role = AccessRule.HasRole.of("auditor")
+        role.assert().isEqualTo(AccessRule.HasRole.of("auditor")).isNotEqualTo(AccessRule.HasRole.of("admin"))
+        role.hashCode().assert().isEqualTo(AccessRule.HasRole.of("auditor").hashCode())
         role.toString().assert().isNotBlank()
 
-        val cmp = AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim)
-        cmp.assert().isEqualTo(AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim))
-        cmp.hashCode().assert().isEqualTo(
-            AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim).hashCode(),
-        )
+        val cmp = AccessRule.Comparison.of("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim)
+        val sameCmp = AccessRule.Comparison.of("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim)
+        cmp.assert().isEqualTo(sameCmp)
+        cmp.hashCode().assert().isEqualTo(sameCmp.hashCode())
         cmp.toString().assert().isNotBlank()
-        AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.IS_NULL).toString().assert().isNotBlank()
+        AccessRule.Comparison.of("dept", AccessValueType.STRING, AccessOperator.IS_NULL)
+            .toString().assert().isNotBlank()
 
-        val notRule = AccessRule.Not(cmp)
-        notRule.assert().isEqualTo(AccessRule.Not(cmp)).isNotEqualTo(AccessRule.Not(AccessRule.Allow))
-        notRule.hashCode().assert().isEqualTo(AccessRule.Not(cmp).hashCode())
+        val notRule = AccessRule.Not.of(cmp)
+        notRule.assert().isEqualTo(AccessRule.Not.of(cmp)).isNotEqualTo(AccessRule.Not.of(AccessRule.Allow))
+        notRule.hashCode().assert().isEqualTo(AccessRule.Not.of(cmp).hashCode())
         notRule.toString().assert().isNotBlank()
 
         val mutableRules = mutableListOf<AccessRule>(cmp)
-        val all = AccessRule.AllOf(mutableRules)
-        val any = AccessRule.AnyOf(mutableRules)
+        val all = AccessRule.AllOf.of(mutableRules)
+        val any = AccessRule.AnyOf.of(mutableRules)
         mutableRules.add(AccessRule.Allow)
         all.rules.assert().containsExactly(cmp)
         any.rules.assert().containsExactly(cmp)
-        all.assert().isEqualTo(AccessRule.AllOf(listOf(cmp)))
-        any.assert().isEqualTo(AccessRule.AnyOf(listOf(cmp)))
-        all.hashCode().assert().isEqualTo(AccessRule.AllOf(listOf(cmp)).hashCode())
-        any.hashCode().assert().isEqualTo(AccessRule.AnyOf(listOf(cmp)).hashCode())
+        all.assert().isEqualTo(AccessRule.AllOf.of(listOf(cmp)))
+        any.assert().isEqualTo(AccessRule.AnyOf.of(listOf(cmp)))
+        all.hashCode().assert().isEqualTo(AccessRule.AllOf.of(listOf(cmp)).hashCode())
+        any.hashCode().assert().isEqualTo(AccessRule.AnyOf.of(listOf(cmp)).hashCode())
         all.toString().assert().isNotBlank()
         any.toString().assert().isNotBlank()
+    }
 
+    @Test
+    fun `AccessRule singletons and AccessPredicate factories preserve text and defensive copies`() {
         listOf(
             AccessRule.Allow,
             AccessRule.Deny,
@@ -458,6 +462,20 @@ class AccessRuleTest {
             AccessValue.CallerSpace,
             AccessValue.CallerApp,
         ).forEach { it.toString().assert().isNotBlank() }
+
+        val mutableValues = mutableListOf<Any>("sales", "hr")
+        val cmp = Comparison.of(DocumentStateAccess.DEPARTMENT, AccessOperator.IN, mutableValues)
+        mutableValues.add("ops")
+        cmp.values.assert().containsExactly("sales", "hr")
+        Comparison.of(DocumentStateAccess.DEPARTMENT, AccessOperator.IS_NULL).values.assert().isEmpty()
+        Not.of(cmp).predicate.assert().isEqualTo(cmp)
+
+        val mutablePreds = mutableListOf<AccessPredicate>(cmp)
+        val all = AllOf.of(mutablePreds)
+        val any = AnyOf.of(mutablePreds)
+        mutablePreds.add(Allowed)
+        all.predicates.assert().containsExactly(cmp)
+        any.predicates.assert().containsExactly(cmp)
     }
 
     @Test

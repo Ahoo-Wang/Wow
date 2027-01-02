@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.client.CommandRejectedException
@@ -164,6 +165,7 @@ class ExecutionSagaContext @InternalWowApi constructor(
 
     override suspend fun call(request: CommandRequest<*>): CommandResult = derivation.call(request)
 
+    @ExperimentalWowApi
     override fun aggregateIdsHandled() {
         aggregateIdsScoped = true
     }

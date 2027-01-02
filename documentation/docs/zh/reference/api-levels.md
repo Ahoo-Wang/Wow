@@ -28,8 +28,11 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | --- | --- | --- |
 | `me.ahoo.wow.api.caller.ReservedTargets` | class | `wow-api` |
 | `me.ahoo.wow.api.index.QueryIndexes` | object | `wow-api` |
+| `me.ahoo.wow.api.schedule.ScheduleTick.aggregateIds` | val | `wow-api` |
+| `me.ahoo.wow.api.schedule.ScheduleTick.withAggregateIds` | fun | `wow-api` |
 | `me.ahoo.wow.api.schedule.ScheduleJobs.RUN_JOB` | val | `wow-api` |
 | `me.ahoo.wow.api.schedule.Schedules.FIRE_TIMER` | val | `wow-api` |
+| `me.ahoo.wow.api.subscribe.SagaContext.aggregateIdsHandled` | fun | `wow-api` |
 | `me.ahoo.wow.spi.peer.PeerDiscovery` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerTargets` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerDiscoveryConfig` | class | `wow-spi` |

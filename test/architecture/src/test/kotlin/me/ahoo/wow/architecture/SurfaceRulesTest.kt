@@ -85,10 +85,47 @@ class SurfaceRulesTest {
     }
 
     @Test
-    fun `an SPI value should be built with of, and every leveled module declaration should say what it is`() {
+    fun `API and SPI values should be built with factories, and every leveled module declaration should say what it is`() {
+        SurfaceRules.apiPublicConstructors(repositoryRoot).assert().isEmpty()
         SurfaceRules.spiPublicConstructors(repositoryRoot).assert().isEmpty()
         SurfaceRules.unmarkedDeclarations(repositoryRoot).assert().isEmpty()
         SurfaceRules.doublyMarkedDeclarations(repositoryRoot).assert().isEmpty()
+    }
+
+    @Test
+    fun `API constructor rule should catch a public constructor of a value and a stale exception`(@TempDir root: File) {
+        val api = ArchitectureRules.API
+        File(root, "${api.dir}/api").mkdirs()
+        val allowed = SurfaceRules.API_PUBLIC_CONSTRUCTORS.keys.toList()
+        File(root, "${api.dir}/api/${api.name}.api").writeText(
+            (
+                allowed.drop(1).map { name ->
+                    """
+                    public final class $name {
+                    	public fun <init> ()V
+                    }
+                    """.trimIndent()
+                } + listOf(
+                    """
+                    public final class me/ahoo/wow/api/access/LeakedValue {
+                    	public fun <init> (Ljava/lang/String;)V
+                    }
+                    """.trimIndent(),
+                    """
+                    public final class me/ahoo/wow/api/Built {
+                    	public static final fun of (I)Lme/ahoo/wow/api/Built;
+                    }
+                    """.trimIndent(),
+                    """
+                    public final class me/ahoo/wow/api/Failed : java/lang/RuntimeException {
+                    	public fun <init> (Ljava/lang/String;)V
+                    }
+                    """.trimIndent(),
+                )
+                ).joinToString("\n\n"),
+        )
+        SurfaceRules.apiPublicConstructors(root).assert()
+            .containsExactly("me/ahoo/wow/api/access/LeakedValue", "stale entry: ${allowed.first()}")
     }
 
     @Test

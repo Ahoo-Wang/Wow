@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.subscribe
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.client.CommandRejectedException
@@ -235,5 +236,6 @@ interface SagaContext : SubscriptionContext {
      * - On a live or a replayed tick, in a run without `aggregateIds` and in any other handler of a saga, it does
      *   nothing.
      */
+    @ExperimentalWowApi
     fun aggregateIdsHandled() {}
 }

@@ -226,18 +226,18 @@ class CatalogDatasetReadsTest {
         runBlocking { reads(this@readInT2).of("shop.invoices", acting, by) }
 
     /** The owner's own attribute compared with the caller's, as `ownerAndSpace()` compares it. */
-    private val ownerRule = AccessRule.Comparison(
+    private val ownerRule = AccessRule.Comparison.of(
         AccessAttribute.OWNER.name,
         AccessValueType.STRING,
         AccessOperator.EQUAL,
         AccessValue.CallerOwner,
     )
-    private val auditorRule = AccessRule.HasRole("auditor")
-    private val regionRule = AccessRule.Comparison(
+    private val auditorRule = AccessRule.HasRole.of("auditor")
+    private val regionRule = AccessRule.Comparison.of(
         "region",
         AccessValueType.STRING,
         AccessOperator.EQUAL,
-        AccessValue.CallerClaim("region"),
+        AccessValue.CallerClaim.of("region"),
     )
 
     @Test
@@ -264,16 +264,16 @@ class CatalogDatasetReadsTest {
             AccessRule.Allow,
             auditorRule,
             regionRule,
-            AccessRule.AnyOf(listOf(AccessRule.OwnerAndSpace, auditorRule)),
-            AccessRule.AnyOf(emptyList()),
-            AccessRule.AllOf(listOf(auditorRule, regionRule)),
-            AccessRule.Not(ownerRule),
+            AccessRule.AnyOf.of(listOf(AccessRule.OwnerAndSpace, auditorRule)),
+            AccessRule.AnyOf.of(emptyList()),
+            AccessRule.AllOf.of(listOf(auditorRule, regionRule)),
+            AccessRule.Not.of(ownerRule),
             // Another owner than the target's.
-            AccessRule.Comparison(
+            AccessRule.Comparison.of(
                 AccessAttribute.OWNER.name,
                 AccessValueType.STRING,
                 AccessOperator.EQUAL,
-                AccessValue.Literal("(team)"),
+                AccessValue.Literal.of("(team)"),
             ),
         ).forEach { rule ->
             governed(source(rule)).readInT2()
@@ -287,8 +287,8 @@ class CatalogDatasetReadsTest {
         listOf(
             AccessRule.OwnerAndSpace,
             ownerRule,
-            AccessRule.AllOf(listOf(auditorRule, AccessRule.AllOf(listOf(ownerRule)))),
-            AccessRule.AnyOf(listOf(ownerRule, AccessRule.AllOf(listOf(regionRule, AccessRule.OwnerAndSpace)))),
+            AccessRule.AllOf.of(listOf(auditorRule, AccessRule.AllOf.of(listOf(ownerRule)))),
+            AccessRule.AnyOf.of(listOf(ownerRule, AccessRule.AllOf.of(listOf(regionRule, AccessRule.OwnerAndSpace)))),
         ).forEach { rule ->
             governed(source(rule)).readInT2().assert().describedAs(rule.toString()).isEqualTo(whole)
         }
@@ -354,10 +354,10 @@ class CatalogDatasetReadsTest {
     }
 
     /** A comparison with a claim the caller holds: some row may be its. */
-    private val own = AccessPredicate.Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("mary"))
+    private val own = AccessPredicate.Comparison.of(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("mary"))
 
     /** A comparison with a claim the caller holds, of an attribute that is no field of [dataset]. */
-    private val regional = AccessPredicate.Comparison(
+    private val regional = AccessPredicate.Comparison.of(
         AccessAttribute.single<Any, String>("region", String::class.java),
         AccessOperator.EQUAL,
         listOf("north"),
@@ -370,17 +370,17 @@ class CatalogDatasetReadsTest {
     @Test
     fun `a row filter put together to hold for no row refuses the dataset`() {
         listOf(
-            AccessPredicate.AllOf(listOf(own, AccessPredicate.Unknown)),
-            AccessPredicate.AllOf(listOf(own, AccessPredicate.Denied)),
-            AccessPredicate.AnyOf(emptyList()),
-            AccessPredicate.AnyOf(listOf(AccessPredicate.Denied, AccessPredicate.Unknown)),
-            AccessPredicate.Not(AccessPredicate.Allowed),
-            AccessPredicate.Not(AccessPredicate.AllOf(emptyList())),
+            AccessPredicate.AllOf.of(listOf(own, AccessPredicate.Unknown)),
+            AccessPredicate.AllOf.of(listOf(own, AccessPredicate.Denied)),
+            AccessPredicate.AnyOf.of(emptyList()),
+            AccessPredicate.AnyOf.of(listOf(AccessPredicate.Denied, AccessPredicate.Unknown)),
+            AccessPredicate.Not.of(AccessPredicate.Allowed),
+            AccessPredicate.Not.of(AccessPredicate.AllOf.of(emptyList())),
             // A claim the caller does not hold grants nothing, however it is negated.
-            AccessPredicate.Not(AccessPredicate.Unknown),
-            AccessPredicate.Not(AccessPredicate.AnyOf(listOf(AccessPredicate.Allowed, own))),
-            AccessPredicate.Not(AccessPredicate.AnyOf(listOf(own, AccessPredicate.Unknown))),
-            AccessPredicate.Not(AccessPredicate.Not(AccessPredicate.Denied)),
+            AccessPredicate.Not.of(AccessPredicate.Unknown),
+            AccessPredicate.Not.of(AccessPredicate.AnyOf.of(listOf(AccessPredicate.Allowed, own))),
+            AccessPredicate.Not.of(AccessPredicate.AnyOf.of(listOf(own, AccessPredicate.Unknown))),
+            AccessPredicate.Not.of(AccessPredicate.Not.of(AccessPredicate.Denied)),
         ).forEach { filtered(it).assert().describedAs(it.toString()).isEqualTo(DatasetRead.Refused) }
     }
 
@@ -388,12 +388,12 @@ class CatalogDatasetReadsTest {
     fun `a row filter that may hold for some row lets the dataset be read`() {
         listOf(
             own,
-            AccessPredicate.Not(own),
-            AccessPredicate.AllOf(emptyList()),
-            AccessPredicate.AnyOf(listOf(own, AccessPredicate.Unknown)),
-            AccessPredicate.Not(AccessPredicate.Denied),
-            AccessPredicate.Not(AccessPredicate.AnyOf(emptyList())),
-            AccessPredicate.Not(AccessPredicate.AllOf(listOf(AccessPredicate.Denied, own))),
+            AccessPredicate.Not.of(own),
+            AccessPredicate.AllOf.of(emptyList()),
+            AccessPredicate.AnyOf.of(listOf(own, AccessPredicate.Unknown)),
+            AccessPredicate.Not.of(AccessPredicate.Denied),
+            AccessPredicate.Not.of(AccessPredicate.AnyOf.of(emptyList())),
+            AccessPredicate.Not.of(AccessPredicate.AllOf.of(listOf(AccessPredicate.Denied, own))),
         ).forEach { filtered(it).assert().describedAs(it.toString()).isEqualTo(whole) }
     }
 
@@ -402,15 +402,15 @@ class CatalogDatasetReadsTest {
     fun `a row filter that compares what is no field of the dataset holds for no row by that, however it is negated`() {
         listOf(
             regional,
-            AccessPredicate.Not(regional),
-            AccessPredicate.AllOf(listOf(own, regional)),
-            AccessPredicate.AllOf(listOf(own, AccessPredicate.Not(regional))),
-            AccessPredicate.AnyOf(listOf(regional, AccessPredicate.Denied)),
-            AccessPredicate.Not(AccessPredicate.AnyOf(listOf(own, regional))),
+            AccessPredicate.Not.of(regional),
+            AccessPredicate.AllOf.of(listOf(own, regional)),
+            AccessPredicate.AllOf.of(listOf(own, AccessPredicate.Not.of(regional))),
+            AccessPredicate.AnyOf.of(listOf(regional, AccessPredicate.Denied)),
+            AccessPredicate.Not.of(AccessPredicate.AnyOf.of(listOf(own, regional))),
         ).forEach { filtered(it).assert().describedAs(it.toString()).isEqualTo(DatasetRead.Refused) }
         listOf(
-            AccessPredicate.AnyOf(listOf(own, regional)),
-            AccessPredicate.Not(AccessPredicate.AllOf(listOf(own, regional))),
+            AccessPredicate.AnyOf.of(listOf(own, regional)),
+            AccessPredicate.Not.of(AccessPredicate.AllOf.of(listOf(own, regional))),
         ).forEach { filtered(it).assert().describedAs(it.toString()).isEqualTo(whole) }
         // Of a dataset that has the field, some row may be its.
         val withRegion = published {
@@ -437,7 +437,7 @@ class CatalogDatasetReadsTest {
         together(own, AccessPredicate.Unknown).assert().isEqualTo(DatasetRead.Refused)
         together(AccessPredicate.Unknown, own).assert().isEqualTo(DatasetRead.Refused)
         together(own, AccessPredicate.Allowed).assert().isEqualTo(whole)
-        together(own, AccessPredicate.Not(own)).assert().isEqualTo(whole)
+        together(own, AccessPredicate.Not.of(own)).assert().isEqualTo(whole)
     }
 
     private val service = Caller.of(tenantId = "t1", subject = "svc", service = true)

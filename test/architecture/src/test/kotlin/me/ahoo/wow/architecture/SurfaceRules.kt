@@ -205,6 +205,25 @@ object SurfaceRules {
     }
 
     /**
+     * The classes of `:api`'s ABI dump that may keep a public constructor, each with why. Any other final class of the
+     * API but an exception is a value users or Wow construct: its constructor is internal to Wow and it is built with
+     * `of` or a companion factory, so a field can be added without breaking callers (D216, D227).
+     */
+    val API_PUBLIC_CONSTRUCTORS: Map<String, String> = mapOf(
+        "me/ahoo/wow/api/aggregate/AggregateRef" to "an aggregate instance's identity: closed value",
+        "me/ahoo/wow/api/aggregate/AggregateType" to "an aggregate's identity: closed value",
+        "me/ahoo/wow/api/aggregate/Scope" to "the owner and space dimensions of authorization: closed value",
+        "me/ahoo/wow/api/decide/Causation" to "the causal link of a command: closed value",
+        "me/ahoo/wow/api/lifecycle/AggregateDeleted" to "system event with no companion object on purpose",
+        "me/ahoo/wow/api/lifecycle/AggregateRestored" to "system event with no companion object on purpose",
+        "me/ahoo/wow/api/lifecycle/DeleteAggregate" to "system command with no companion object on purpose",
+        "me/ahoo/wow/api/lifecycle/RestoreAggregate" to "system command with no companion object on purpose",
+        "me/ahoo/wow/api/schedule/DisableJob" to "system command with no companion object on purpose",
+        "me/ahoo/wow/api/schedule/JobDisabled" to "system event with no companion object on purpose",
+        "me/ahoo/wow/api/schedule/TickJob" to "system command with no companion object on purpose",
+    )
+
+    /**
      * The classes of `:spi`'s ABI dump that may keep a public constructor, each with why. Any other final class of the
      * SPI but an exception is a value a provider receives or returns: its constructor is internal to Wow and it is
      * built with `of`, so a field can be added without breaking a backend (D216).
@@ -214,30 +233,45 @@ object SurfaceRules {
         "me/ahoo/wow/spi/schema/EnsuredOnce" to "a helper a store creates for its structures, not a value",
     )
 
-    private val SPI_CLASS = Regex("""^public final class ([\w/$]+)(?: : ([^{]*))?\s*\{""")
-    private val SPI_CONSTRUCTOR = Regex("""^\s+public fun <init> """)
+    private val FINAL_CLASS = Regex("""^public final class ([\w/$]+)(?: : ([^{]*))?\s*\{""")
+    private val PUBLIC_CONSTRUCTOR = Regex("""^\s+public fun <init> """)
+
+    /**
+     * The final classes of `:api`'s ABI dump with a public constructor, but the exceptions and
+     * [API_PUBLIC_CONSTRUCTORS], and each allowed class that has none any more (a stale entry).
+     */
+    fun apiPublicConstructors(repositoryRoot: File): List<String> =
+        publicConstructors(repositoryRoot, API, API_PUBLIC_CONSTRUCTORS)
 
     /**
      * The final classes of `:spi`'s ABI dump with a public constructor, but the exceptions and
      * [SPI_PUBLIC_CONSTRUCTORS], and each allowed class that has none any more (a stale entry).
      */
-    fun spiPublicConstructors(repositoryRoot: File): List<String> {
-        val dump = File(repositoryRoot, "${SPI.dir}/api/${SPI.name}.api").takeIf { it.isFile } ?: return emptyList()
+    fun spiPublicConstructors(repositoryRoot: File): List<String> =
+        publicConstructors(repositoryRoot, SPI, SPI_PUBLIC_CONSTRUCTORS)
+
+    private fun publicConstructors(
+        repositoryRoot: File,
+        module: WowProject,
+        allowed: Map<String, String>,
+    ): List<String> {
+        val dump = File(repositoryRoot, "${module.dir}/api/${module.name}.api").takeIf { it.isFile }
+            ?: return emptyList()
         var owner: String? = null
         val constructed = mutableSetOf<String>()
         dump.readLines().forEach { line ->
-            val match = SPI_CLASS.find(line)
+            val match = FINAL_CLASS.find(line)
             when {
                 match != null -> {
                     val exception = match.groupValues[1].endsWith("Exception") || "Exception" in match.groupValues[2]
                     owner = match.groupValues[1].takeUnless { exception }
                 }
                 line.startsWith("public ") -> owner = null
-                SPI_CONSTRUCTOR.containsMatchIn(line) -> owner?.let(constructed::add)
+                PUBLIC_CONSTRUCTOR.containsMatchIn(line) -> owner?.let(constructed::add)
             }
         }
-        return (constructed - SPI_PUBLIC_CONSTRUCTORS.keys).sorted() +
-            (SPI_PUBLIC_CONSTRUCTORS.keys - constructed).map { "stale entry: $it" }
+        return (constructed - allowed.keys).sorted() +
+            (allowed.keys - constructed).map { "stale entry: $it" }
     }
 
     /**
