@@ -32,7 +32,9 @@ import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.error.QueryBusyException
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
@@ -442,5 +444,94 @@ class DatasetListingAuthorizationTest {
             val described = node.get(modelPath, "alice")
             assertDocumentedFailure(openApi, modelPath, "get", described, code, status, "model GET $code")
         }
+    }
+
+    @Test
+    fun `state and trace ReadAuthorizer timeout and execution failures match OpenAPI`() {
+        var failure: () -> Throwable = { QueryTimeoutException(Duration.ofSeconds(1)) }
+        val manifest = queryManifest()
+        val engine = QueryEngine.Builder(manifest)
+            .snapshots(InMemoryQueryStorage())
+            .readAuthorizers(listOf(ReadAuthorizer { _, _ -> throw failure() }))
+            .build()
+        val node = HttpNode(manifest = manifest, options = WowHttpOptions(filterCodes = emptyList())) {
+            HttpQueries.of(engine, displayShared = true)
+        }
+        val openApi = node.get(WowPaths.OPENAPI, "alice").body!!
+
+        listOf(
+            Triple({ QueryTimeoutException(Duration.ofSeconds(1)) }, FrameworkCodes.QUERY_TIMEOUT, 504),
+            Triple({ QueryExecutionException("authorizer query failed") }, FrameworkCodes.QUERY_FAILED, 500),
+        ).forEach { (supplier, code, status) ->
+            failure = supplier
+            listOf("/$CONTEXT/cart/{id}/state", "/$CONTEXT/cart/{id}/state/trace").forEach { template ->
+                val answer = node.get(template.replace("{id}", "c-1"), "alice")
+                assertDocumentedFailure(openApi, template, "get", answer, code, status, "$template $code", false)
+            }
+        }
+    }
+
+    @Test
+    fun `descriptors answer malformed caller denial as 400 matching OpenAPI while catalog omits datasets`() {
+        val datasetPath = "/wow/dataset/{context}/{dataset}/query"
+        var mode = "deny"
+        val authorizer = ReadAuthorizer { _, _ ->
+            if (mode == "throw") {
+                error("unexpected catalog failure")
+            } else {
+                Authorization.Denied.of("missing application", FrameworkCodes.QUERY_MALFORMED)
+            }
+        }
+        val manifest = queryManifest()
+        val engine = QueryEngine.Builder(manifest)
+            .snapshots(InMemoryQueryStorage())
+            .readAuthorizers(listOf(authorizer))
+            .build()
+        val modelNode = HttpNode(manifest = manifest, options = WowHttpOptions(filterCodes = emptyList())) { log ->
+            HttpQueries(
+                snapshots = listOf(cartSnapshots(InMemoryQueryStorage(), manifest = manifest, authorizer = authorizer)),
+                events = listOf(cartEvents(log, manifest = manifest, authorizer = authorizer)),
+                reads = engine.reads,
+                displayShared = true,
+            )
+        }
+        val modelApi = modelNode.get(WowPaths.OPENAPI, "alice").body!!
+        listOf("/$CONTEXT/cart/snapshot/query", "/$CONTEXT/cart/events/query").forEach { path ->
+            val answer = modelNode.get(path, "alice")
+            assertDocumentedFailure(modelApi, path, "get", answer, FrameworkCodes.QUERY_MALFORMED, 400, path, false)
+        }
+
+        val datasetNode = buildNode(listOf(ownerDataset(sales)), authorizer)
+        val datasetApi = datasetNode.get(WowPaths.OPENAPI, "alice").body!!
+        val described = datasetNode.get("/wow/dataset/$CONTEXT/sales/query", "alice")
+        assertDocumentedFailure(
+            datasetApi,
+            datasetPath,
+            "get",
+            described,
+            FrameworkCodes.QUERY_MALFORMED,
+            400,
+            "ds",
+            false,
+        )
+
+        // Catalog omits datasets on decided QUERY_MALFORMED and never lists QUERY_MALFORMED at 400; throws yield 500.
+        val listed = datasetNode.get(WowPaths.DATASETS, "alice")
+        listed.status.assert().isEqualTo(200)
+        listed.body!!["datasets"].values().assert().isEmpty()
+        documentedCodes(datasetApi, WowPaths.DATASETS, "get", "400").assert()
+            .doesNotContain(FrameworkCodes.QUERY_MALFORMED)
+        mode = "throw"
+        val failed = datasetNode.get(WowPaths.DATASETS, "alice")
+        assertDocumentedFailure(
+            datasetApi,
+            WowPaths.DATASETS,
+            "get",
+            failed,
+            FrameworkCodes.QUERY_FAILED,
+            500,
+            "cat",
+            false,
+        )
     }
 }

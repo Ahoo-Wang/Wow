@@ -582,16 +582,16 @@ class OpenApiAgreementTest {
                 AgreementQueryError(FrameworkCodes.REQUEST_RATE_LIMITED, "Authorization could not be decided.")
             },
         )
-        if ("/${WowPaths.STATE}" in operation.path) {
-            return readAuth + listOf(
-                "a replay its bulkhead has no permit for" to { QueryBusyException("log", 1) },
-                "a replay that fails" to { IllegalStateException("The replay failed.") },
-            )
-        }
         val busyAndTimeout = listOf<Pair<String, () -> Throwable>>(
             "a query past its timeout" to { QueryTimeoutException(java.time.Duration.ofSeconds(1)) },
             "a store's bulkhead that is full" to { QueryBusyException("store", 1) },
         )
+        if ("/${WowPaths.STATE}" in operation.path) {
+            return readAuth + busyAndTimeout + listOf(
+                "a read authorizer query failure" to { QueryExecutionException("The read authorizer failed.") },
+                "a replay that fails" to { IllegalStateException("The replay failed.") },
+            )
+        }
         if (operation.path == WowPaths.DATASETS) {
             return readAuth + busyAndTimeout + listOf(
                 "a catalog authorizer that fails unexpectedly" to { IllegalStateException("The authorizer failed.") },
@@ -599,7 +599,12 @@ class OpenApiAgreementTest {
             )
         }
         if (!operation.path.endsWith("/${QueryRoutes.SEGMENT}")) return emptyList()
-        val common = readAuth + busyAndTimeout + listOf<Pair<String, () -> Throwable>>(
+        val malformed = listOf<Pair<String, () -> Throwable>>(
+            "a descriptor caller refused as malformed" to {
+                AgreementQueryError(FrameworkCodes.QUERY_MALFORMED, "Caller missing required application.")
+            },
+        ).takeIf { operation.method == "get" }.orEmpty()
+        val common = readAuth + busyAndTimeout + malformed + listOf<Pair<String, () -> Throwable>>(
             "a backend that fails" to { QueryExecutionException("The backend failed.") },
             "a query storage that is down" to { QueryStorageUnavailableException() },
         )
