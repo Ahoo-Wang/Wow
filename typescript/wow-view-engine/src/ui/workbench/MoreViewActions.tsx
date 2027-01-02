@@ -87,12 +87,19 @@ export function MoreViewActions({
       : null;
   // A view kept in this browser alone has an address that opens nothing
   // anywhere else: only a system view's link is worth handing on — the one
-  // view such a store calls shared, since it shares none of its own.
-  const linkable =
+  // view such a store calls shared, since it shares none of its own. An
+  // in-memory router with no shareable document URL (`href` returning `null`)
+  // offers no link either.
+  const linkHref =
     router !== undefined &&
     !state.isNew &&
     typeof window !== 'undefined' &&
-    (can.local !== true || state.audience === 'shared');
+    (can.local !== true || state.audience === 'shared')
+      ? router.href(
+          `${router.location.pathname}${router.location.search}${router.location.hash ?? ''}`,
+        )
+      : null;
+  const linkable = linkHref !== null;
   // 放进仪表盘: offered on a saved view whose commands can; whether any
   // board will take it is read when the dialog opens.
   const { dashboards, addToDashboard } = commands;
@@ -115,7 +122,10 @@ export function MoreViewActions({
         );
     });
   };
-  const copyLink = (activeRouter: NonNullable<typeof router>) => {
+  const copyLink = (
+    activeRouter: NonNullable<typeof router>,
+    activeHref: string,
+  ) => {
     say(null);
     if (
       addressSync.omittedFromAddress ||
@@ -130,12 +140,7 @@ export function MoreViewActions({
     }
     let shareUrl: string;
     try {
-      shareUrl = new URL(
-        activeRouter.href(
-          `${activeRouter.location.pathname}${activeRouter.location.search}`,
-        ),
-        window.location.href,
-      ).href;
+      shareUrl = new URL(activeHref, window.location.href).href;
     } catch {
       say(messages.label('label.header.link-failed'));
       return;
@@ -200,11 +205,11 @@ export function MoreViewActions({
                 {messages.label('label.header.add-to-board')}
               </DropdownMenuItem>
             )}
-            {linkable && router && (
+            {linkHref !== null && router && (
               <DropdownMenuItem
                 className="fve:whitespace-nowrap"
                 data-slot="copy-link"
-                onClick={() => copyLink(router)}
+                onClick={() => copyLink(router, linkHref)}
               >
                 <LinkIcon />
                 {messages.label('label.header.copy-link')}

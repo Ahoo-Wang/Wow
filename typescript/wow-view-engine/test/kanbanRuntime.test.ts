@@ -435,10 +435,12 @@ describe('one lane loading more', () => {
     expect(cursor).toHaveBeenCalledTimes(beforeCount);
 
     const lead = lanesOf(runtime)[0]!;
+    const beforeRows = lead.rows.length;
     runtime.loadLane(lead.id);
-    await vi.waitFor(() =>
-      expect(cursor.mock.calls.length).toBeGreaterThan(beforeCount),
-    );
+    await vi.waitFor(() => {
+      expect(cursor.mock.calls.length).toBeGreaterThan(beforeCount);
+      expect(lanesOf(runtime)[0]?.rows.length).toBeGreaterThan(beforeRows);
+    });
     const nextPageFilter = cursor.mock.calls[beforeCount]?.[0].filter;
     expect(nextPageFilter).toEqual(firstPageFilter);
 

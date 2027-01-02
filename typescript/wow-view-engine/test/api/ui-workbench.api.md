@@ -8235,6 +8235,7 @@ interface ViewListState {
 
 // @public
 export interface ViewLocation {
+    hash?: string;
     pathname: string;
     search: string;
     state: unknown;
@@ -8405,7 +8406,7 @@ export interface ViewRouter {
         state?: unknown;
         replace?: boolean;
     }): void;
-    href(path: string): string;
+    href(path: string): string | null;
     readonly location: ViewLocation;
 }
 

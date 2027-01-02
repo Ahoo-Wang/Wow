@@ -173,7 +173,7 @@ export function Host({
 - `messages` is merged over the engine's own English words: hand it `zhCN` (spread, then rewords) for Chinese, and the definitions' words for each language. Switching `locale` and `messages` redraws what is open; nothing is reopened or queried again.
 - Keep `bindings` stable (module scope, or `useMemo` over what they close over): a binding built in render is a new binding every render.
 - Under a router the engine writes the open view to `?view=` and the open record to `?id=`, and keeps a hand-over and a board's filters and tab in the history entry. Do not sync them yourself; pass `instanceId` / `onInstanceChange` or `record.detail.open` only when the host keeps them elsewhere.
-- Another router is the three-member `ViewRouter` (`location`, `go`, `href`); make it a new object when the location changes and the same one while it does not (`useMemo` over the location's parts).
+- Another router is the three-member `ViewRouter` (`location`, `go`, `href`, where `href` returns the document link address for `path` or `null` for an in-memory-only router); make it a new object when the location changes and the same one while it does not (`useMemo` over the location's parts).
 - A binding whose id no resource of the engine registers (a misspelt id, most often) is reported through `onIssue` as the warning `binding.definition.unknown`. Bindings pass down to inner hosts, so a binding on an outer host for a nested engine's definition is reported too: put it on the inner host.
 - Nest a `ViewHost` only for a second engine or another binding of the same id; only the outermost one paints `<html>`.
 

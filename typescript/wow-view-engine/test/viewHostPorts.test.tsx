@@ -1209,6 +1209,42 @@ describe('the adapter itself', () => {
     expect(router.state.historyAction).toBe('REPLACE');
 
     cleanup();
+    const nestedRouter = createMemoryRouter(
+      [
+        {
+          path: 'projects',
+          children: [
+            { path: ':id/edit', element: <Probe /> },
+            { path: '*', element: <Probe /> },
+          ],
+        },
+      ],
+      {
+        basename: '/console',
+        initialEntries: [
+          {
+            pathname: '/console/projects/42/edit',
+            search: '?tab=info',
+            hash: '#summary',
+            state: null,
+          },
+        ],
+      },
+    );
+    render(<RouterProvider router={nestedRouter} />);
+    expect(port.value.location).toEqual({
+      pathname: '/projects/42/edit',
+      search: '?tab=info',
+      hash: '#summary',
+      state: null,
+    });
+    expect(port.value.href('../list')).toBe('/console/projects/42/list');
+    act(() => port.value.go('../list'));
+    await waitFor(() =>
+      expect(port.value.location.pathname).toBe('/projects/42/list'),
+    );
+
+    cleanup();
     const previousHash = window.location.hash;
     window.location.hash = '#/console/a';
     try {

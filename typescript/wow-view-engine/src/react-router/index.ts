@@ -39,14 +39,15 @@ export type { ViewLocation, ViewRouter } from '../runtime/routes.js';
  * ```
  */
 export function useReactRouter(): ViewRouter {
-  const { pathname, search, state } = useLocation();
+  const { pathname, search, hash, state } = useLocation();
   const navigate = useNavigate();
   const { basename, navigator } = useContext(UNSAFE_NavigationContext);
   return useMemo(
     () => ({
-      location: { pathname, search, state },
+      location: { pathname, search, ...(hash ? { hash } : {}), state },
       go: (path, options) => {
         void navigate(path, {
+          relative: 'path',
           state: options?.state,
           replace: options?.replace,
         });
@@ -66,6 +67,6 @@ export function useReactRouter(): ViewRouter {
         });
       },
     }),
-    [pathname, search, state, navigate, basename, navigator],
+    [pathname, search, hash, state, navigate, basename, navigator],
   );
 }

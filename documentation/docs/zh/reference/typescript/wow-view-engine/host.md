@@ -128,7 +128,7 @@ export interface ViewBinding extends ViewBindingOptions {
 ```ts
 export interface ViewRouter {
   go(path: string, options?: { state?: unknown; replace?: boolean }): void;
-  href(path: string): string;
+  href(path: string): string | null;
   readonly location: ViewLocation;
 }
 export declare function useReactRouter(): ViewRouter;

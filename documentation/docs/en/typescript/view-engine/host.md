@@ -233,7 +233,7 @@ With a router port, the engine keeps the address and the application syncs nothi
 > [!TIP] Testing with Vitest and React Router 7
 > When testing components that call `useReactRouter()` under Vitest (`vmForks` or SSR module runners) with `react-router` 7+, add `test.server.deps.inline: [/@ahoo-wang\/wow-view-engine/]` in `vite.config.ts` / `vitest.config.ts`. Otherwise `/react-router` can resolve a separate module copy of `react-router` from your test's `<MemoryRouter>` and throw `useLocation() may be used only in the context of a <Router> component`.
 
-Over any other router, write the three members of `ViewRouter`, `location`, `go` and `href`. **The contract is the object's identity**: a new object when the location moves, the same one while it does not:
+Over any other router, write the three members of `ViewRouter`, `location`, `go` and `href` (returning the document href for `path`, or `null` when the router keeps its address in memory alone and offers no shareable URL). **The contract is the object's identity**: a new object when the location moves, the same one while it does not:
 
 <!-- typecheck: file=memoryRouter.ts -->
 
@@ -249,17 +249,23 @@ export function useMemoryRouter(start: string): ViewRouter {
     () => ({
       location,
       go: (path, options) => setLocation(at(path, options?.state)),
-      href: path => path,
+      href: () => null,
     }),
     [location],
   );
 }
 
 function at(path: string, state: unknown = null): ViewLocation {
-  const query = path.indexOf('?');
-  return query < 0
-    ? { pathname: path, search: '', state }
-    : { pathname: path.slice(0, query), search: path.slice(query), state };
+  const hashAt = path.indexOf('#');
+  const beforeHash = hashAt < 0 ? path : path.slice(0, hashAt);
+  const hash = hashAt < 0 ? '' : path.slice(hashAt);
+  const query = beforeHash.indexOf('?');
+  return {
+    pathname: query < 0 ? beforeHash : beforeHash.slice(0, query),
+    search: query < 0 ? '' : beforeHash.slice(query),
+    ...(hash ? { hash } : {}),
+    state,
+  };
 }
 ```
 

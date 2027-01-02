@@ -112,6 +112,8 @@ export interface ViewLocation {
   pathname: string;
   /** The search, with its `?`, or empty. */
   search: string;
+  /** The fragment, with its `#`, or empty/absent. */
+  hash?: string;
   /** The state of the history entry, as the router keeps it. */
   state: unknown;
 }
@@ -142,11 +144,13 @@ export interface ViewRouter {
    */
   go(path: string, options?: { state?: unknown; replace?: boolean }): void;
   /**
-   * The href a link to `path` — the host's path, its search included, as
-   * `go` takes it — wears in the document (including any router `basename`
-   * or `#` hash prefix). Relative hrefs resolve against the document's URL.
+   * The href a link to `path` — the host's path, its search and hash
+   * included, as `go` takes it — wears in the document (including any
+   * router `basename` or `#` hash prefix), or `null` when the router keeps
+   * its address in memory alone and has no shareable document URL.
+   * Relative hrefs resolve against the document's URL.
    */
-  href(path: string): string;
+  href(path: string): string | null;
 }
 
 /**

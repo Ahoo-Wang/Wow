@@ -116,7 +116,7 @@ function withParams(
     else params.set(name, value);
   }
   const search = params.toString();
-  return search ? `${location.pathname}?${search}` : location.pathname;
+  return `${search ? `${location.pathname}?${search}` : location.pathname}${location.hash ?? ''}`;
 }
 
 /** Whether the record in the address is `definitionId`'s to drop: it reads it. */
@@ -472,7 +472,7 @@ export function useAddressedBoard<P extends BoardAddress>(
       const held = heldBoard(now.location, board, address);
       if (JSON.stringify(held[member]) === JSON.stringify(value)) return;
       const kept = { ...state.boards?.[board], [member]: value };
-      const { pathname, search } = now.location;
+      const { pathname, search, hash = '' } = now.location;
       now.go(
         address
           ? withParam(
@@ -483,7 +483,7 @@ export function useAddressedBoard<P extends BoardAddress>(
                 [board]: { ...boardsOf(now.location)[board], [member]: value },
               }),
             )
-          : `${pathname}${search}`,
+          : `${pathname}${search}${hash}`,
         {
           state: { ...state, boards: { ...state.boards, [board]: kept } },
           replace: true,
