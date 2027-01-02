@@ -23,6 +23,7 @@ import { useState } from 'react';
 import {
   createMemoryRouter,
   HashRouter,
+  MemoryRouter,
   RouterProvider,
   type InitialEntry,
 } from 'react-router';
@@ -584,6 +585,94 @@ describe('shared URL filter warnings and copy-link safety', () => {
       }
       cleanup();
       memoryOnly.engine.dispose();
+
+      // The React Router adapter itself withholds Copy link when declared
+      // memory-only (`useReactRouter({ shareable: false })`).
+      const embeddedMemory = createEngine();
+      function EmbeddedMemoryShell() {
+        const memoryRouter = useReactRouter({ shareable: false });
+        return (
+          <ViewHost
+            engine={embeddedMemory.engine}
+            router={memoryRouter}
+            colorMode="host"
+          >
+            <DataWorkbench definitionId="orders" />
+          </ViewHost>
+        );
+      }
+      render(
+        <MemoryRouter initialEntries={['/orders']}>
+          <EmbeddedMemoryShell />
+        </MemoryRouter>,
+      );
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      const embeddedMore = screen.queryByRole('button', {
+        name: 'More view actions',
+      });
+      if (embeddedMore) {
+        fireEvent.click(embeddedMore);
+        await screen.findByRole('menu');
+        expect(
+          screen.queryByRole('menuitem', { name: 'Copy link' }),
+        ).toBeNull();
+      }
+      cleanup();
+      embeddedMemory.engine.dispose();
+
+      // A custom router whose `href` throws during render (e.g. decodeURIComponent
+      // on `#50%`) never unmounts the workbench or discards an unsaved draft.
+      const throwing = createEngine();
+      let setBadHash!: () => void;
+      function ThrowingRouterHost() {
+        const [hash, setHash] = useState('');
+        setBadHash = () => setHash('#50%');
+        const customRouter: ViewRouter = {
+          location: { pathname: '/orders', search: '', hash, state: null },
+          go: () => {},
+          href: path => {
+            decodeURIComponent(path);
+            return path;
+          },
+        };
+        return (
+          <ViewHost
+            engine={throwing.engine}
+            router={customRouter}
+            colorMode="host"
+          >
+            <DataWorkbench definitionId="orders" />
+          </ViewHost>
+        );
+      }
+      render(<ThrowingRouterHost />);
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      const draftRuntime = throwing.liveRecord();
+      act(() => {
+        draftRuntime.edit({ filter: paidFilter });
+      });
+      expect(draftRuntime.getSnapshot().dirty).toBe(true);
+      expect(draftRuntime.getSnapshot().draft.filter).toEqual(paidFilter);
+      act(() => {
+        setBadHash();
+      });
+      expect(screen.getAllByRole('row')).toHaveLength(4);
+      expect(throwing.liveRecord()).toBe(draftRuntime);
+      expect(draftRuntime.disposed).toBe(false);
+      expect(draftRuntime.getSnapshot().dirty).toBe(true);
+      expect(draftRuntime.getSnapshot().draft.filter).toEqual(paidFilter);
+      const throwingMore = screen.queryByRole('button', {
+        name: 'More view actions',
+      });
+      if (throwingMore) {
+        fireEvent.click(throwingMore);
+        await screen.findByRole('menu');
+        expect(
+          screen.queryByRole('menuitem', { name: 'Copy link' }),
+        ).toBeNull();
+      }
+      cleanup();
+      throwing.engine.dispose();
 
       // A custom router returning a malformed URL fails gracefully without throwing.
       const broken = createEngine();

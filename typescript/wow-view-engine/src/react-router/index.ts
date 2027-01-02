@@ -32,27 +32,30 @@ export type { ViewLocation, ViewRouter } from '../runtime/routes.js';
 /**
  * React Router as `ViewHost`'s `router`, inside its `RouterProvider` (or
  * any router component): where it is, and a way to go — paths relative to
- * its `basename`, as its own links are.
+ * its `basename`, as its own links are. Pass `{ shareable: false }` when
+ * mounted inside an in-memory `MemoryRouter` whose routes have no
+ * shareable document URL (`href` returns `null`, withholding Copy link).
  *
  * ```tsx
  * <ViewHost engine={engine} router={useReactRouter()} bindings={bindings}>
  * ```
  */
-export function useReactRouter(): ViewRouter {
+export function useReactRouter(options?: { shareable?: boolean }): ViewRouter {
+  const shareable = options?.shareable !== false;
   const { pathname, search, hash, state } = useLocation();
   const navigate = useNavigate();
   const { basename, navigator } = useContext(UNSAFE_NavigationContext);
   return useMemo(
     () => ({
       location: { pathname, search, ...(hash ? { hash } : {}), state },
-      go: (path, options) => {
-        void navigate(path, {
-          relative: 'path',
-          state: options?.state,
-          replace: options?.replace,
+      go: (path, goOptions) => {
+        void navigate(resolvePath(path, pathname), {
+          state: goOptions?.state,
+          replace: goOptions?.replace,
         });
       },
       href: path => {
+        if (!shareable) return null;
         const resolved = resolvePath(path, pathname);
         const joinedPathname =
           basename === '/'
@@ -67,6 +70,6 @@ export function useReactRouter(): ViewRouter {
         });
       },
     }),
-    [pathname, search, hash, state, navigate, basename, navigator],
+    [pathname, search, hash, state, navigate, basename, navigator, shareable],
   );
 }

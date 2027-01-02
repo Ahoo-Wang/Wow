@@ -123,7 +123,7 @@ export interface ViewBinding extends ViewBindingOptions {
 
 `ViewRouter` is the host's router as the engine reads and moves it, whichever library it is. Its contract is the object's identity: **a new `ViewRouter` object whenever `location` changes, and the same object while it does not.** `ViewHost` hands it down through context, and everything that reads the address — the open view, the open record, a board's filters and tab — re-reads it when, and only when, the object is new. A router mutated in place is never seen to move; one rebuilt on every render reads the address anew on every render. Build it with `useMemo` over the location's parts, as `useReactRouter` does. `go` and `href` are read at the moment they are called, so they may be new functions each time.
 
-`useReactRouter()` (the `/react-router` entry) hands React Router to `ViewHost`'s `router`, inside its `RouterProvider` (or any router component): paths relative to its `basename`, as its own links are. React Router is an optional peer that only this entry loads.
+`useReactRouter()` (the `/react-router` entry) hands React Router to `ViewHost`'s `router`, inside its `RouterProvider` (or any router component): paths relative to its `basename`, as its own links are. Pass `{ shareable: false }` when mounted inside an in-memory `MemoryRouter` with no shareable document URL (`href` returns `null`, withholding Copy link). React Router is an optional peer that only this entry loads.
 
 ```ts
 export interface ViewRouter {
@@ -131,7 +131,9 @@ export interface ViewRouter {
   href(path: string): string | null;
   readonly location: ViewLocation;
 }
-export declare function useReactRouter(): ViewRouter;
+export declare function useReactRouter(options?: {
+  shareable?: boolean;
+}): ViewRouter;
 ```
 
 ## Declared actions {#api-actions}

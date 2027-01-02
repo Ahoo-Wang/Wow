@@ -33,6 +33,8 @@ import { createContext, useContext, useState, type ReactNode } from 'react';
 import {
   createMemoryRouter,
   HashRouter,
+  MemoryRouter,
+  Outlet,
   RouterProvider,
   type InitialEntry,
 } from 'react-router';
@@ -1209,13 +1211,26 @@ describe('the adapter itself', () => {
     expect(router.state.historyAction).toBe('REPLACE');
 
     cleanup();
+    function LayoutProbe() {
+      const [, setTick] = useState(0);
+      port.told(useReactRouter());
+      return (
+        <div>
+          <button type="button" onClick={() => setTick(n => n + 1)}>
+            rerender
+          </button>
+          <Outlet />
+        </div>
+      );
+    }
     const nestedRouter = createMemoryRouter(
       [
         {
           path: 'projects',
+          element: <LayoutProbe />,
           children: [
-            { path: ':id/edit', element: <Probe /> },
-            { path: '*', element: <Probe /> },
+            { path: ':id/edit', element: <div>edit</div> },
+            { path: '*', element: <div>other</div> },
           ],
         },
       ],
@@ -1238,11 +1253,36 @@ describe('the adapter itself', () => {
       hash: '#summary',
       state: null,
     });
-    expect(port.value.href('../list')).toBe('/console/projects/42/list');
-    act(() => port.value.go('../list'));
+    expect(port.value.href('list')).toBe('/console/projects/42/edit/list');
+    act(() => port.value.go('list'));
     await waitFor(() =>
-      expect(port.value.location.pathname).toBe('/projects/42/list'),
+      expect(port.value.location.pathname).toBe('/projects/42/edit/list'),
     );
+    expect(port.value.href('../../../list')).toBe('/console/projects/list');
+    act(() => port.value.go('../../../list'));
+    await waitFor(() =>
+      expect(port.value.location.pathname).toBe('/projects/list'),
+    );
+
+    cleanup();
+    function UnshareableProbe() {
+      const [, setTick] = useState(0);
+      port.told(useReactRouter({ shareable: false }));
+      return (
+        <button type="button" onClick={() => setTick(n => n + 1)}>
+          rerender
+        </button>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={['/orders']}>
+        <UnshareableProbe />
+      </MemoryRouter>,
+    );
+    const initialUnshareable = port.value;
+    expect(initialUnshareable.href('/orders?view=v1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'rerender' }));
+    expect(port.value).toBe(initialUnshareable);
 
     cleanup();
     const previousHash = window.location.hash;

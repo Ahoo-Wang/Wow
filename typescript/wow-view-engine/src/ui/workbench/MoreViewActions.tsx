@@ -51,6 +51,18 @@ import { hasOmittedAddressState, useAddressSyncStatus } from './viewAddress.js';
  * Nothing here runs while a write is in flight or an outcome is unsettled
  * (`stopped`): a move taken under a save would be undone by it.
  */
+function safeRouterHref(
+  activeRouter: NonNullable<ReturnType<typeof useViewRouter>>,
+): string | null {
+  try {
+    return activeRouter.href(
+      `${activeRouter.location.pathname}${activeRouter.location.search}${activeRouter.location.hash ?? ''}`,
+    );
+  } catch {
+    return null;
+  }
+}
+
 export function MoreViewActions({
   commands,
   title,
@@ -95,9 +107,7 @@ export function MoreViewActions({
     !state.isNew &&
     typeof window !== 'undefined' &&
     (can.local !== true || state.audience === 'shared')
-      ? router.href(
-          `${router.location.pathname}${router.location.search}${router.location.hash ?? ''}`,
-        )
+      ? safeRouterHref(router)
       : null;
   const linkable = linkHref !== null;
   // 放进仪表盘: offered on a saved view whose commands can; whether any

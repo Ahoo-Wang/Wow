@@ -123,7 +123,7 @@ export interface ViewBinding extends ViewBindingOptions {
 
 `ViewRouter` 是宿主的路由器在引擎眼里的样子，不管用的是哪个库。它的合同在对象的身份上：**`location` 变了就是一个新的 `ViewRouter` 对象，没变就是同一个。** `ViewHost` 经 context 把它往下传，读地址的一切——打开的视图、打开的记录、仪表盘的筛选与页签——在且仅在对象换新时重读。原地修改的路由器永远看不到移动；每次渲染都新建的会每次都重读地址。用 `useMemo` 按 location 的各部分建它，`useReactRouter` 就是这样做的。`go` 与 `href` 在调用那一刻读取，所以每次都可以是新函数。
 
-`useReactRouter()`（`/react-router` 入口）把 React Router 交给 `ViewHost` 的 `router`，要放在它的 `RouterProvider`（或任何路由组件）里面：路径相对于它的 `basename`，和它自己的链接一样。React Router 是可选的 peer，只有这个入口加载它。
+`useReactRouter()`（`/react-router` 入口）把 React Router 交给 `ViewHost` 的 `router`，要放在它的 `RouterProvider`（或任何路由组件）里面：路径相对于它的 `basename`，和它自己的链接一样。挂载在没有可分享页面 URL 的纯内存 `MemoryRouter` 中时传入 `{ shareable: false }`（`href` 返回 `null`，隐去“复制链接”）。React Router 是可选的 peer，只有这个入口加载它。
 
 ```ts
 export interface ViewRouter {
@@ -131,7 +131,9 @@ export interface ViewRouter {
   href(path: string): string | null;
   readonly location: ViewLocation;
 }
-export declare function useReactRouter(): ViewRouter;
+export declare function useReactRouter(options?: {
+  shareable?: boolean;
+}): ViewRouter;
 ```
 
 ## 声明的操作 {#api-actions}
