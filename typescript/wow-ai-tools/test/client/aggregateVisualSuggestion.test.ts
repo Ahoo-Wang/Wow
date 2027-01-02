@@ -107,7 +107,7 @@ const RICH_DESCRIPTOR: QueryModelDescriptor = {
           'lt',
           'lte',
           'between',
-          'this-month',
+          'period',
           'recent-days',
           'earlier-days',
           'before-now',
@@ -735,7 +735,10 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
       'a strict bound on a day',
       { op: 'gt', field: 'state.createdAt', value: '2026-09-01' },
     ],
-    ['a calendar window', { op: 'this-month', field: 'state.createdAt' }],
+    [
+      'a calendar window',
+      { op: 'period', field: 'state.createdAt', unit: 'month', offset: 0 },
+    ],
     ['recent days', { op: 'recent-days', field: 'state.createdAt', days: 7 }],
     [
       'before-now with an offset',
