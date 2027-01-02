@@ -51,8 +51,9 @@ export const isSampled = path =>
     /^README(?:\.zh-CN)?\.md$/.test(path) ||
     (path.startsWith('skills/') && !/\/evals\//.test(path)));
 
-const SAMPLE = /^<!-- sample: (\S+) -->[ \t]*$/;
-const FENCE = /^(`{3,})([\w-]*)/;
+const SAMPLE = /^[ \t]*<!-- sample: (\S+) -->[ \t]*$/;
+const OPEN_FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+const CLOSE_FENCE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
 const WHOLE_FILE = new Set(['kotlin', 'kt', 'java']);
 const MARKER = /^\s*(?:\/\/|#|<!--)\s*(end)?region\b\s*([\w.-]*)/;
 const LICENSE_HEADER = /^\/\*[\s\S]*?\*\/\n+/;
@@ -61,6 +62,38 @@ const PROTOCOL_PAGES = [
   'documentation/docs/en/reference/protocols.md',
   'documentation/docs/zh/reference/protocols.md',
 ];
+
+function matchOpenFence(line) {
+  const match = OPEN_FENCE.exec(line);
+  if (!match) return null;
+  const [, indent, marker, rest] = match;
+  if (marker[0] === '`' && rest.includes('`')) return null;
+  return {
+    indent,
+    char: marker[0],
+    length: marker.length,
+    info: /^([\w-]*)/.exec(rest.trim())?.[1] ?? '',
+  };
+}
+
+function findClosingFence(lines, start, fence) {
+  return lines.findIndex((line, j) => {
+    if (j <= start) return false;
+    const close = CLOSE_FENCE.exec(line);
+    return (
+      close !== null &&
+      close[1][0] === fence.char &&
+      close[1].length >= fence.length
+    );
+  });
+}
+
+function stripFenceIndent(line, indent) {
+  if (!indent) return line;
+  let n = 0;
+  while (n < indent.length && n < line.length && line[n] === indent[n]) n++;
+  return line.slice(n);
+}
 
 /** The fenced blocks of a page: `{ line, info, body, sample }`, sample the comment before it, if any. */
 export function blocks(text) {
@@ -73,17 +106,17 @@ export function blocks(text) {
       sample = { path: comment[1], line: i + 1 };
       continue;
     }
-    const fence = FENCE.exec(lines[i]);
+    const fence = matchOpenFence(lines[i]);
     if (fence) {
-      const end = lines.findIndex(
-        (line, j) =>
-          j > i && line.startsWith(fence[1]) && line.trim() === fence[1],
-      );
+      const end = findClosingFence(lines, i, fence);
       const close = end < 0 ? lines.length : end;
       found.push({
         line: i + 1,
-        info: fence[2],
-        body: lines.slice(i + 1, close).join('\n'),
+        info: fence.info,
+        body: lines
+          .slice(i + 1, close)
+          .map(line => stripFenceIndent(line, fence.indent))
+          .join('\n'),
         sample,
       });
       sample = undefined;
@@ -153,18 +186,15 @@ export function syncSamples(
       out.push(line);
       continue;
     }
-    const fence = FENCE.exec(line);
+    const fence = matchOpenFence(line);
     if (fence) {
-      const end = lines.findIndex(
-        (candidate, j) =>
-          j > i &&
-          candidate.startsWith(fence[1]) &&
-          candidate.trim() === fence[1],
-      );
+      const end = findClosingFence(lines, i, fence);
       const close = end < 0 ? lines.length : end;
       out.push(line);
       const bodyLines = lines.slice(i + 1, close);
-      const currentBody = bodyLines.join('\n');
+      const currentBody = bodyLines
+        .map(bodyLine => stripFenceIndent(bodyLine, fence.indent))
+        .join('\n');
       let replacement;
       if (sample && sample !== 'fragment' && sample !== '9.x') {
         const [path, region] = sample.split('#');
@@ -180,7 +210,16 @@ export function syncSamples(
         }
       }
       if (replacement !== undefined) {
-        out.push(replacement);
+        out.push(
+          fence.indent
+            ? replacement
+                .split('\n')
+                .map(bodyLine =>
+                  bodyLine ? `${fence.indent}${bodyLine}` : bodyLine,
+                )
+                .join('\n')
+            : replacement,
+        );
       } else {
         for (const bodyLine of bodyLines) out.push(bodyLine);
       }
