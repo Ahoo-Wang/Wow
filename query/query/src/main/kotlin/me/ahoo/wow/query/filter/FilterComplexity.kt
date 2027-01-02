@@ -187,7 +187,7 @@ internal fun AggregationMetric.hasArithmeticExpression(): Boolean = when (this) 
     is AggregationMetric.DistinctCount -> expression !is AggregationExpression.Field
     is AggregationMetric.Percentile -> expression !is AggregationExpression.Field
     is AggregationMetric.Derived -> true
-    is AggregationMetric.Count, is AggregationMetric.Any, is AggregationMetric.Edge -> false
+    is AggregationMetric.Count, is AggregationMetric.AnyValue, is AggregationMetric.Edge -> false
 }
 
 private fun <T : Any> walkTree(roots: List<T>, children: (T) -> List<T>): Sequence<T> = sequence {

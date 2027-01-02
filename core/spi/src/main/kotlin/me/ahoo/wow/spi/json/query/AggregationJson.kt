@@ -48,7 +48,7 @@ internal val aggregationSubtypes: List<NamedType> = listOf(
     NamedType(AggregationExpression.DateDiff::class.java, "date-diff"),
     NamedType(AggregationMetric.Count::class.java, "count"),
     NamedType(AggregationMetric.Numeric::class.java, "numeric"),
-    NamedType(AggregationMetric.Any::class.java, "any"),
+    NamedType(AggregationMetric.AnyValue::class.java, "any"),
     NamedType(AggregationMetric.DistinctCount::class.java, "distinct-count"),
     NamedType(AggregationMetric.Percentile::class.java, "percentile"),
     NamedType(AggregationMetric.Derived::class.java, "derived"),

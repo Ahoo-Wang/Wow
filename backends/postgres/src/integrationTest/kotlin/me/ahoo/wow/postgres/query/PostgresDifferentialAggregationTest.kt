@@ -134,7 +134,7 @@ internal class PostgresDifferentialAggregationTest : PostgresDifferentialFixture
                         ),
                         "shifted",
                     ),
-                    AggregationMetric.Any(NAME, "anyName"),
+                    AggregationMetric.AnyValue(NAME, "anyName"),
                     AggregationMetric.First(NAME, "firstName", orderBy = CREATED),
                     // Of the records holding a number: PostgreSQL reads the cancelled one's "n/a" as missing, the
                     // reference as itself (the TCK's OTHER_KIND_MISSING row holds both answers).
@@ -152,7 +152,7 @@ internal class PostgresDifferentialAggregationTest : PostgresDifferentialFixture
                     AggregationMetric.Numeric(AggregationFunction.MAX, AggregationExpression.Field(AMOUNT), "maxNew", EqualFilter(STATUS, "NEW")),
                     AggregationMetric.DistinctCount(AggregationExpression.Field(STATUS), "statuses", ExistsFilter(NAME)),
                     AggregationMetric.Percentile(AggregationExpression.Field(QUANTITY), 90.0, "p90", LessThanFilter(QUANTITY, 4)),
-                    AggregationMetric.Any(STATUS, "anyStatus", EqualFilter(QUANTITY, 4)),
+                    AggregationMetric.AnyValue(STATUS, "anyStatus", EqualFilter(QUANTITY, 4)),
                     AggregationMetric.First(STATUS, "firstStatus", orderBy = AMOUNT, filter = EqualFilter(field("flag"), true)),
                 ),
             ),

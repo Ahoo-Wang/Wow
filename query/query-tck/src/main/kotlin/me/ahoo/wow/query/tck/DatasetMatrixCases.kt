@@ -155,7 +155,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                     target.aggregate(
                         AggregationQuery(
                             metrics = listOf(
-                                AggregationMetric.Any(value, "any"),
+                                AggregationMetric.AnyValue(value, "any"),
                                 AggregationMetric.First(value, "first", orderBy = rank),
                                 AggregationMetric.Last(value, "last", orderBy = rank),
                             ),

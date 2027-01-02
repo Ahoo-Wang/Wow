@@ -150,7 +150,7 @@ class TieBreakersTest {
 
     @Test
     fun `a dataset's metric ties are ordered by the identity, then the tenant`() {
-        val any = AggregationQuery(metrics = listOf(AggregationMetric.Any(QueryField("city"), "any")))
+        val any = AggregationQuery(metrics = listOf(AggregationMetric.AnyValue(QueryField("city"), "any")))
         QueryAdmission.Trusted.aggregate(any, sales).aggregationTieKey.map { it.path }.assert()
             .containsExactly("native.id", "native.tenant")
     }

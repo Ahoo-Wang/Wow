@@ -128,7 +128,7 @@ internal fun collectMetric(metric: AggregationMetric, refs: QueryReferences, sco
         is AggregationMetric.Numeric -> collectExpression(metric.expression, refs, scope)
         is AggregationMetric.DistinctCount -> collectExpression(metric.expression, refs, scope)
         is AggregationMetric.Percentile -> collectExpression(metric.expression, refs, scope)
-        is AggregationMetric.Any -> refs.addValue(metric.field, scope)
+        is AggregationMetric.AnyValue -> refs.addValue(metric.field, scope)
         is AggregationMetric.Edge -> {
             refs.addValue(metric.field, scope)
             // At the record level one that names no order takes the dataset's event time.

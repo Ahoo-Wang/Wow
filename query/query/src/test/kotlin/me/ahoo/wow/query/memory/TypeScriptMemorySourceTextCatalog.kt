@@ -214,7 +214,7 @@ internal object TypeScriptMemorySourceTextCatalog {
             "day" to AggregationGroup.DateHistogram(CREATED_AT, "group", AggregationDateUnit.DAY, dense = true),
         )
         val metrics = listOf(
-            "any" to AggregationMetric.Any(PROBE_TEXT, "value"),
+            "any" to AggregationMetric.AnyValue(PROBE_TEXT, "value"),
             "first" to AggregationMetric.First(PROBE_TEXT, "value", CREATED_AT),
             "last" to AggregationMetric.Last(PROBE_TEXT, "value", CREATED_AT),
         )
@@ -260,7 +260,7 @@ internal object TypeScriptMemorySourceTextCatalog {
                 filter = allOf(AggregateIdsFilter(listOf("r1", "r2", "r3", "r4"))),
                 groupBy = listOf(AggregationGroup.Terms(NAME, "group")),
                 metrics = listOf(
-                    AggregationMetric.Any(PROBE_TEXT, "any"),
+                    AggregationMetric.AnyValue(PROBE_TEXT, "any"),
                     AggregationMetric.First(PROBE_TEXT, "first", CREATED_AT),
                     AggregationMetric.Last(PROBE_TEXT, "last", CREATED_AT),
                 ),

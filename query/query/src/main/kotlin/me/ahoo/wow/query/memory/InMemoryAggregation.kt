@@ -205,7 +205,7 @@ internal class InMemoryAggregation(
                 metric.function,
                 members.mapNotNull { filters.expression(metric.expression, it, metricNonFinite) },
             )
-            is AggregationMetric.Any -> any(metric, members)
+            is AggregationMetric.AnyValue -> any(metric, members)
             is AggregationMetric.DistinctCount -> nodes.numberNode(distinct(metric, members).toLong())
             is AggregationMetric.Percentile -> {
                 val sorted = members.mapNotNull { filters.expression(metric.expression, it, metricNonFinite) }.sorted()
@@ -343,7 +343,7 @@ internal class InMemoryAggregation(
      * ANY: the value of the first member by the tie key ([AdmittedQuery.aggregationTieKey]) among those that hold one,
      * a FIRST by the record's key (#7899). Members of one record (its elements) keep their order.
      */
-    private fun any(metric: AggregationMetric.Any, members: List<RecordScope>): JsonNode {
+    private fun any(metric: AggregationMetric.AnyValue, members: List<RecordScope>): JsonNode {
         val field = admitted.field(metric.field)
         val candidates = members.mapNotNull { scope ->
             scope.values(field).firstOrNull()?.takeUnless(JsonNode::isNull)?.also { value ->

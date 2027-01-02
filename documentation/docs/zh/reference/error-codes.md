@@ -79,8 +79,6 @@ description: "框架的错误码与 HTTP 状态，以及查询请求被拒时的
 | `unknown-value` | Reading and decoding the request body. |
 | `invalid-value` | Reading and decoding the request body. |
 | `invalid-request` | Reading and decoding the request body. |
-| `cursor-sort-duplicate` | Reading and decoding the request body. |
-| `cursor-sort-too-many` | Reading and decoding the request body. |
 | `invalid-cursor` | Reading and decoding the request body. |
 | `stream-not-resumable` | Reading and decoding the request body. |
 | `size-out-of-range` | The entry budget and gates. |

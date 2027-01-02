@@ -159,7 +159,7 @@ internal object MongoAggregationCompiler {
                             Accumulators.sum(metric.alias, Document("\$cond", listOf(guard, 1, 0)))
                         },
                     )
-                    is AggregationMetric.Any ->
+                    is AggregationMetric.AnyValue ->
                         add(anyAccumulator(query.metrics.indexOf(metric), metric, admitted, tieBreakers))
                     is AggregationMetric.Numeric -> {
                         val nullGuarded = metric.function == AggregationFunction.MIN ||
@@ -230,7 +230,7 @@ internal object MongoAggregationCompiler {
      */
     private fun edgeCandidates(query: AggregationQuery, admitted: AdmittedQuery<AggregationQuery>): Bson? {
         val marks = query.metrics.withIndex().filter {
-            it.value is AggregationMetric.Edge || it.value is AggregationMetric.Any
+            it.value is AggregationMetric.Edge || it.value is AggregationMetric.AnyValue
         }.map { (index, metric) ->
             val conditions = buildList {
                 when (metric) {
@@ -238,7 +238,7 @@ internal object MongoAggregationCompiler {
                         add(present(admitted.path(metric.field)))
                         add(present(admitted.path(checkNotNull(metric.orderBy))))
                     }
-                    is AggregationMetric.Any -> add(present(admitted.path(metric.field)))
+                    is AggregationMetric.AnyValue -> add(present(admitted.path(metric.field)))
                     else -> Unit
                 }
                 metricFilter(metric, admitted)?.toGuardCondition()?.let(::add)
@@ -286,7 +286,7 @@ internal object MongoAggregationCompiler {
      */
     private fun anyAccumulator(
         index: Int,
-        metric: AggregationMetric.Any,
+        metric: AggregationMetric.AnyValue,
         admitted: AdmittedQuery<AggregationQuery>,
         tieBreakers: List<String>,
     ): BsonField {

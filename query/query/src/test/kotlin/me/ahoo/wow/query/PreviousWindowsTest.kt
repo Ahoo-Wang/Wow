@@ -247,7 +247,7 @@ class PreviousWindowsTest {
         val value = AggregationExpression.Field(amount)
         val filtered = listOf(
             AggregationMetric.Count("n", since),
-            AggregationMetric.Any(amount, "n", since),
+            AggregationMetric.AnyValue(amount, "n", since),
             AggregationMetric.Numeric(AggregationFunction.SUM, value, "n", since),
             AggregationMetric.Percentile(value, 50.0, "n", since),
             AggregationMetric.DistinctCount(value, "n", since),

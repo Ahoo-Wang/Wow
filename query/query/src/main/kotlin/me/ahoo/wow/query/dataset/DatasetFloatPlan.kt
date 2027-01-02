@@ -174,7 +174,7 @@ object DatasetFloatPlan {
             floatColumnsIn(metric.expression, columnOf, isFloat, columnName, holdsInfiniteTimes).map { it to null }
         is AggregationMetric.Percentile ->
             floatColumnsIn(metric.expression, columnOf, isFloat, columnName, holdsInfiniteTimes).map { it to null }
-        is AggregationMetric.Any -> listOfNotNull(
+        is AggregationMetric.AnyValue -> listOfNotNull(
             columnOf(metric.field).takeIf(isFloat)?.let { it to null },
         )
         is AggregationMetric.Edge -> buildList {

@@ -146,7 +146,7 @@ enum class MetricSpec(
             is AggregationMetric.Numeric -> metric.expression
             is AggregationMetric.DistinctCount -> metric.expression
             is AggregationMetric.Percentile -> metric.expression
-            is AggregationMetric.Count, is AggregationMetric.Any, is AggregationMetric.Derived,
+            is AggregationMetric.Count, is AggregationMetric.AnyValue, is AggregationMetric.Derived,
             is AggregationMetric.Edge,
             -> null
         }
@@ -159,7 +159,7 @@ enum class MetricSpec(
         fun of(metric: AggregationMetric): MetricSpec = when (metric) {
             is AggregationMetric.Count -> COUNT
             is AggregationMetric.Numeric -> NUMERIC
-            is AggregationMetric.Any -> ANY
+            is AggregationMetric.AnyValue -> ANY
             is AggregationMetric.DistinctCount -> DISTINCT_COUNT
             is AggregationMetric.Percentile -> PERCENTILE
             is AggregationMetric.Derived -> DERIVED

@@ -331,7 +331,7 @@ class PostgresDatasetSqlCompilerTest {
                     ),
                     "d_qty",
                 ),
-                AggregationMetric.Any(QueryField("status"), "any_st", EqualFilter(QueryField("active"), true)),
+                AggregationMetric.AnyValue(QueryField("status"), "any_st", EqualFilter(QueryField("active"), true)),
                 AggregationMetric.Derived(
                     "d1",
                     DerivedExpression.Binary(
@@ -558,7 +558,7 @@ class PostgresDatasetSqlCompilerTest {
     fun `ANY, FIRST and LAST tie order applies protocol NULL ordering`() {
         val query = AggregationQuery(
             metrics = listOf(
-                AggregationMetric.Any(QueryField("status"), "any_status"),
+                AggregationMetric.AnyValue(QueryField("status"), "any_status"),
                 AggregationMetric.First(QueryField("status"), "first_status", orderBy = QueryField("qty")),
                 AggregationMetric.Last(QueryField("status"), "last_status", orderBy = QueryField("qty")),
             ),

@@ -233,7 +233,7 @@ internal class AggregationResolution(private val resolver: QueryResolver, privat
         }
         return when (metric) {
             is AggregationMetric.Count -> metric.copy(filter = filter)
-            is AggregationMetric.Any -> {
+            is AggregationMetric.AnyValue -> {
                 val reference = resolver.aggregated(metric.field, scope, metric.spec.fieldCapabilities)
                 requireValid(metric.spec in reference.effective.metrics) { QueryViolation.AnyRequiresSingleValue }
                 metric.copy(field = resolver.register(reference, scope), filter = filter)
@@ -275,7 +275,7 @@ internal class AggregationResolution(private val resolver: QueryResolver, privat
     /** The fields this resolved metric reads its values from (an edge's order among them). */
     private fun AggregationMetric.reads(): List<QueryField<*>> = when (this) {
         is AggregationMetric.Count, is AggregationMetric.Derived -> emptyList()
-        is AggregationMetric.Any -> listOf(field)
+        is AggregationMetric.AnyValue -> listOf(field)
         is AggregationMetric.Numeric -> expression.fields
         is AggregationMetric.Percentile -> expression.fields
         is AggregationMetric.DistinctCount -> expression.fields

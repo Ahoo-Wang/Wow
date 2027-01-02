@@ -225,7 +225,9 @@ class AggregationQueryJsonTest {
 
         val query = read(json)
 
-        query.metrics.assert().containsExactly(AggregationMetric.Any(QueryField("state.productName"), "productName"))
+        query.metrics.assert().containsExactly(
+            AggregationMetric.AnyValue(QueryField("state.productName"), "productName")
+        )
         mapper.writeValueAsString(
             query
         ).assert().contains("""{"type":"any","field":"state.productName","alias":"productName"}""")

@@ -380,7 +380,7 @@ class DescriptorAdmissionConsistencyTest {
             } + listOf(
                 "distinct-count" to (aggregate?.distinctCount == true) to AggregationMetric.DistinctCount(input, "m"),
                 "percentile" to (aggregate?.percentile == true) to AggregationMetric.Percentile(input, 50.0, "m"),
-                "any" to (aggregate?.any == true) to AggregationMetric.Any(path, "m"),
+                "any" to (aggregate?.any == true) to AggregationMetric.AnyValue(path, "m"),
                 "first" to (aggregate?.firstLast == true) to AggregationMetric.First(path, "m"),
             )
             groups + metrics.map { (named, metric) ->

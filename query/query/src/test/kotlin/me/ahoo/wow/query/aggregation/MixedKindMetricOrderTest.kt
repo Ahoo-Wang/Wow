@@ -132,7 +132,7 @@ internal class MixedKindMetricOrderTest {
         }
 
     private fun metrics(field: String): List<AggregationMetric> = listOf(
-        AggregationMetric.Any(QueryField(field), alias = "value"),
+        AggregationMetric.AnyValue(QueryField(field), alias = "value"),
         AggregationMetric.First(QueryField(field), alias = "value", orderBy = QueryField("id")),
         AggregationMetric.Last(QueryField(field), alias = "value", orderBy = QueryField("id")),
     )
@@ -236,7 +236,7 @@ internal class MixedKindMetricOrderTest {
                 AggregationGroup.DateHistogram(tsField, alias = "day", unit = AggregationDateUnit.DAY, dense = true),
             )
             val metrics = listOf(
-                AggregationMetric.Any(valField, alias = "value"),
+                AggregationMetric.AnyValue(valField, alias = "value"),
                 AggregationMetric.First(valField, alias = "value", orderBy = tsField),
                 AggregationMetric.Last(valField, alias = "value", orderBy = tsField),
             )

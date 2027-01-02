@@ -614,12 +614,17 @@ class DatasetMinimumGroupTest {
         runTest {
             val restricted = gateway(minGroupCount = 2)
             val limits = restricted.describe(QueryEntry.HTTP, ann).limits.aggregation
-            val atMetricLimit = (0 until limits.maxMetrics).map { AggregationMetric.Any(QueryField("amount"), "m$it") }
+            val atMetricLimit = (0 until limits.maxMetrics).map {
+                AggregationMetric.AnyValue(
+                    QueryField("amount"),
+                    "m$it"
+                )
+            }
             restricted.aggregate(
                 AggregationQuery(groupBy = listOf(day), metrics = atMetricLimit, sort = listOf(byDay)),
                 ann,
             ).toList().assert().hasSize(1)
-            val overMetricLimit = atMetricLimit + AggregationMetric.Any(QueryField("amount"), "extra")
+            val overMetricLimit = atMetricLimit + AggregationMetric.AnyValue(QueryField("amount"), "extra")
             assertThrows<QueryRequestException> {
                 restricted.aggregate(
                     AggregationQuery(groupBy = listOf(day), metrics = overMetricLimit, sort = listOf(byDay)),

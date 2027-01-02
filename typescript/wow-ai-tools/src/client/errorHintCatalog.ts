@@ -72,8 +72,6 @@ export const VIOLATION_HINTS: Readonly<Record<string, string>> = {
     'Expensive features (expressions, dense, elements, first/last) are disabled; simplify per model_descriptor.',
   [QueryErrorCodes.INVALID_CURSOR]: HINT_CURSOR_RESET,
   [QueryErrorCodes.CURSOR_NOT_ALLOWED]: HINT_CURSOR_RESET,
-  [QueryErrorCodes.CURSOR_SORT_DUPLICATE]: HINT_SORT_LIMITS,
-  [QueryErrorCodes.CURSOR_SORT_TOO_MANY]: HINT_SORT_LIMITS,
   [QueryErrorCodes.PROTECTED_AGGREGATION]: HINT_PROTECTED_FIELD,
   [QueryErrorCodes.PROTECTED_COMPARISON]: HINT_PROTECTED_FIELD,
   [QueryErrorCodes.NOT_PROJECTABLE]:

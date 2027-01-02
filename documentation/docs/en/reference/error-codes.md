@@ -79,8 +79,6 @@ A rejected query request (`wow.query.malformed` or `wow.query.invalid`; `wow.que
 | `unknown-value` | Reading and decoding the request body. |
 | `invalid-value` | Reading and decoding the request body. |
 | `invalid-request` | Reading and decoding the request body. |
-| `cursor-sort-duplicate` | Reading and decoding the request body. |
-| `cursor-sort-too-many` | Reading and decoding the request body. |
 | `invalid-cursor` | Reading and decoding the request body. |
 | `stream-not-resumable` | Reading and decoding the request body. |
 | `size-out-of-range` | The entry budget and gates. |

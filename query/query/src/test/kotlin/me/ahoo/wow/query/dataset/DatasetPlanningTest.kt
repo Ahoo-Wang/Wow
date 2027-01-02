@@ -309,7 +309,7 @@ class DatasetPlanningTest {
                 AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(score), "m_sum"),
                 AggregationMetric.DistinctCount(AggregationExpression.Field(score), "m_dc"),
                 AggregationMetric.Percentile(AggregationExpression.Field(score), 50.0, "m_p50"),
-                AggregationMetric.Any(score, "m_any"),
+                AggregationMetric.AnyValue(score, "m_any"),
                 AggregationMetric.First(id, "m_first", orderBy = score),
                 AggregationMetric.Last(score, "m_last", orderBy = id),
                 AggregationMetric.Count("m_count"),

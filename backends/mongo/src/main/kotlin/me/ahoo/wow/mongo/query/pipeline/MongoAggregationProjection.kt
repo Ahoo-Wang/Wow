@@ -40,7 +40,7 @@ internal fun project(query: AggregationQuery): Bson {
                 is AggregationMetric.Count -> add(
                     Projections.computed(metric.alias, Document("\$ifNull", listOf("\$${metric.alias}", 0L))),
                 )
-                is AggregationMetric.Any -> add(Projections.include(metric.alias))
+                is AggregationMetric.AnyValue -> add(Projections.include(metric.alias))
                 is AggregationMetric.Edge -> add(
                     Projections.computed(metric.alias, Document("\$ifNull", listOf("\$${metric.alias}", null))),
                 )

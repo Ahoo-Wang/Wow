@@ -33,7 +33,7 @@ class MetricSpecTest {
     private val samples = listOf(
         AggregationMetric.Count("m"),
         AggregationMetric.Numeric(AggregationFunction.SUM, input, "m"),
-        AggregationMetric.Any(field, "m"),
+        AggregationMetric.AnyValue(field, "m"),
         AggregationMetric.DistinctCount(input, "m"),
         AggregationMetric.Percentile(input, 50.0, "m"),
         AggregationMetric.Derived("m", DerivedExpression.MetricRef("n")),
@@ -96,7 +96,7 @@ class MetricSpecTest {
 
     @Test
     fun `a spec rejects a metric of another type`() {
-        assertThrows<IllegalArgumentException> { MetricSpec.COUNT.cost(AggregationMetric.Any(field, "m")) }
+        assertThrows<IllegalArgumentException> { MetricSpec.COUNT.cost(AggregationMetric.AnyValue(field, "m")) }
     }
 
     private data class Row(

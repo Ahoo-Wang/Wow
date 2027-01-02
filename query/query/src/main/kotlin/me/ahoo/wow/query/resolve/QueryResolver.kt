@@ -611,7 +611,7 @@ internal class QueryResolver(
 
     /**
      * A cursor's effective sort (its tie-breaker appended) names no field twice and fits
-     * [Sort.MAX_FIELDS], checked before anything is resolved and rejected with the cursor's own codes.
+     * [Sort.MAX_FIELDS], checked before anything is resolved and rejected with the sort codes.
      */
     private fun requireCursorSort(sort: List<Sort>) {
         sort.groupingBy { canonical(it.field, ROOT) }.eachCount().entries.firstOrNull { it.value > 1 }

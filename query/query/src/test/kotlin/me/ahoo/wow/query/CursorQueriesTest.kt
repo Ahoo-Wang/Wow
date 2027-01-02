@@ -15,15 +15,18 @@ package me.ahoo.wow.query
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.cursor
+import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.tieBreakerDirection
 import me.ahoo.wow.query.backend.withUniqueSort
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -56,17 +59,24 @@ class CursorQueriesTest {
     }
 
     @Test
-    fun `admission rejects a duplicate or overflowing effective cursor sort with the cursor codes`() {
+    fun `admission rejects a duplicate or overflowing effective cursor sort with the unified sort codes`() {
         val schema = gatewaySchema()
-        fun admit(vararg fields: String) = QueryAdmission.Trusted.cursor(
+        fun admitCursor(vararg fields: String) = QueryAdmission.Trusted.cursor(
             CursorQuery(MatchAllFilter, sort = fields.map { Sort(QueryField(it), Sort.Direction.ASC) }),
             schema,
         )
-        assertThrows<QueryRequestException> { admit("id", "id") }.code
-            .assert().isEqualTo(QueryErrorCodes.CURSOR_SORT_DUPLICATE)
+        val cursorDuplicate = assertThrows<QueryRequestException> { admitCursor("id", "id") }.code
+        val listDuplicate = assertThrows<QuerySchemaValidationException> {
+            QueryAdmission.Trusted.list(
+                ListQuery(MatchAllFilter, sort = listOf("id", "id").map { Sort(QueryField(it), Sort.Direction.ASC) }),
+                schema,
+            )
+        }.violation!!.code
+        cursorDuplicate.assert().isEqualTo(QueryErrorCodes.SORT_FIELD_DUPLICATE)
+        listDuplicate.assert().isEqualTo(cursorDuplicate)
         // The identity tie-breaker counts: Sort.MAX_FIELDS other fields overflow once it is appended.
         assertThrows<QueryRequestException> {
-            admit(*Array(Sort.MAX_FIELDS) { "field$it" })
-        }.code.assert().isEqualTo(QueryErrorCodes.CURSOR_SORT_TOO_MANY)
+            admitCursor(*Array(Sort.MAX_FIELDS) { "field$it" })
+        }.code.assert().isEqualTo(QueryErrorCodes.SORT_TOO_MANY)
     }
 }

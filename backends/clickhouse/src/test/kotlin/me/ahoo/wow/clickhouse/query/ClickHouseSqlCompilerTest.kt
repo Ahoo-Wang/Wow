@@ -387,8 +387,8 @@ class ClickHouseSqlCompilerTest {
                 ),
                 AggregationMetric.Percentile(AggregationExpression.Field(AMOUNT), 95.0, "p95"),
                 AggregationMetric.Percentile(AggregationExpression.Field(AMOUNT), 50.0, "paidMedian", paid),
-                AggregationMetric.Any(CITY, "anyCity"),
-                AggregationMetric.Any(CITY, "anyPaidCity", paid),
+                AggregationMetric.AnyValue(CITY, "anyCity"),
+                AggregationMetric.AnyValue(CITY, "anyPaidCity", paid),
                 AggregationMetric.First(CITY, "first", CREATED_AT),
                 AggregationMetric.Last(CITY, "last", CREATED_AT, paid),
                 AggregationMetric.Derived(

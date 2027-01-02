@@ -324,7 +324,7 @@ internal object TypeScriptMemorySourceAggregationCatalog {
             "day" to AggregationGroup.DateHistogram(CREATED_AT, "group", AggregationDateUnit.DAY, dense = true),
         )
         val metrics = listOf(
-            "any" to AggregationMetric.Any(PROBE_MIXED, "value"),
+            "any" to AggregationMetric.AnyValue(PROBE_MIXED, "value"),
             "first" to AggregationMetric.First(PROBE_MIXED, "value", CREATED_AT),
             "last" to AggregationMetric.Last(PROBE_MIXED, "value", CREATED_AT),
         )

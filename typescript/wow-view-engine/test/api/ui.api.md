@@ -3667,8 +3667,6 @@ const enCatalogue: {
     "runtime.query.failed.metric-filter-search": string;
     "runtime.query.failed.metric-filter-element-match": string;
     "runtime.query.failed.metric-filter-array-field": string;
-    "runtime.query.failed.cursor-sort-duplicate": string;
-    "runtime.query.failed.cursor-sort-too-many": string;
     "runtime.query.failed.not-projectable": string;
     "runtime.query.failed.temporal-representation-required": string;
     "runtime.query.failed.parallel-array-sort": string;

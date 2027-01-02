@@ -112,7 +112,7 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
                     fixture.aggregate(
                         AggregationQuery(
                             metrics = listOf(
-                                AggregationMetric.Any(command, "any"),
+                                AggregationMetric.AnyValue(command, "any"),
                                 AggregationMetric.First(command, "first", orderBy = commitTime),
                                 AggregationMetric.Last(command, "last", orderBy = commitTime),
                             ),

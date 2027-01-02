@@ -35,7 +35,7 @@ class AggregationQueryTest {
     @Test
     fun `any metric should reject internal aliases`() {
         assertThrows<IllegalArgumentException> {
-            AggregationMetric.Any(QueryField("state.productName"), "__wow_productName")
+            AggregationMetric.AnyValue(QueryField("state.productName"), "__wow_productName")
         }
     }
 
@@ -324,7 +324,7 @@ class AggregationQueryTest {
 
     @Test
     fun `derived references to any metrics and group aliases are rejected`() {
-        val any = AggregationMetric.Any(QueryField("status"), "sample")
+        val any = AggregationMetric.AnyValue(QueryField("status"), "sample")
         assertThrows<IllegalArgumentException> {
             AggregationQuery(
                 groupBy = listOf(AggregationGroup.Terms(QueryField("status"), "status")),
@@ -390,7 +390,10 @@ class AggregationQueryTest {
         assertThrows<IllegalArgumentException> {
             AggregationQuery(
                 groupBy = listOf(AggregationGroup.Terms(QueryField("status"), "status")),
-                metrics = listOf(AggregationMetric.Any(QueryField("state"), "sample"), AggregationMetric.Count("paid")),
+                metrics = listOf(
+                    AggregationMetric.AnyValue(QueryField("state"), "sample"),
+                    AggregationMetric.Count("paid")
+                ),
                 having = HavingExpression.Condition.of("sample", ComparisonOperator.GT, 1.0),
             )
         }.message.assert().contains("ANY")

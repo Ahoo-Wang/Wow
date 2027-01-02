@@ -138,10 +138,6 @@ export const viewZhCN = {
   )]: '指标自己的条件不能按列表元素匹配。',
   [wireKey('runtime.query.failed', QueryErrorCodes.METRIC_FILTER_ARRAY_FIELD)]:
     '指标自己的条件不能用列表字段「{field}」。',
-  [wireKey('runtime.query.failed', QueryErrorCodes.CURSOR_SORT_DUPLICATE)]:
-    '排序里「{field}」出现了两次，保留一次即可。',
-  [wireKey('runtime.query.failed', QueryErrorCodes.CURSOR_SORT_TOO_MANY)]:
-    '排序字段太多，没法在这份数据上翻页；去掉几个。',
   [wireKey('runtime.query.failed', QueryErrorCodes.NOT_PROJECTABLE)]:
     '「{field}」不能作为这份数据的列显示。',
   [wireKey(

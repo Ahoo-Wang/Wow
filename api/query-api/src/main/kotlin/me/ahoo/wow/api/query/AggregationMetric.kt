@@ -89,7 +89,7 @@ sealed interface AggregationMetric {
      * store's own pick, and Elasticsearch inside an element scope the value most of the elements hold.
      */
     @Poko
-    class Any @InternalWowApi constructor(
+    class AnyValue @InternalWowApi constructor(
         val field: QueryField<*>,
         override val alias: String,
         override val filter: FilterExpression = MatchAllFilter,
@@ -98,23 +98,23 @@ sealed interface AggregationMetric {
             requireAggregationAlias(alias)
         }
 
-        /** This Any with the given values replaced; for Wow's own query rewriting. */
+        /** This AnyValue with the given values replaced; for Wow's own query rewriting. */
         @InternalWowApi
         fun copy(
             field: QueryField<*> = this.field,
             alias: String = this.alias,
             filter: FilterExpression = this.filter,
-        ): Any = Any(field, alias, filter)
+        ): AnyValue = AnyValue(field, alias, filter)
 
         companion object {
-            /** A [Any] of the given values. */
+            /** An [AnyValue] of the given values. */
             @JvmStatic
             @JvmOverloads
             fun of(
                 field: QueryField<*>,
                 alias: String,
                 filter: FilterExpression = MatchAllFilter,
-            ): Any = Any(field, alias, filter)
+            ): AnyValue = AnyValue(field, alias, filter)
         }
     }
 

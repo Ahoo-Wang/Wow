@@ -111,7 +111,7 @@ class AggregationQueryDslTest {
             AggregationGroup.Terms(QueryField("productId"), "productId"),
         )
         query.metrics.assert().containsExactly(
-            AggregationMetric.Any(QueryField("productName"), "productName"),
+            AggregationMetric.AnyValue(QueryField("productName"), "productName"),
             AggregationMetric.Count("count"),
         )
     }

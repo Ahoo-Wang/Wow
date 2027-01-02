@@ -173,7 +173,7 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         val groups = target.aggregate(
             AggregationQuery(
                 groupBy = listOf(AggregationGroup.Terms(label, "label")),
-                metrics = listOf(AggregationMetric.Any(label, "any")),
+                metrics = listOf(AggregationMetric.AnyValue(label, "any")),
             ),
         )
         groups.map { it.path("label").stringValue() to it.path("any").stringValue() }.assert()

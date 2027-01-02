@@ -34,7 +34,7 @@ internal fun AdmittedQuery<AggregationQuery>.outputReadings(): Map<String, Tempo
     }
     query.metrics.forEach { metric ->
         val field = when (metric) {
-            is AggregationMetric.Any -> metric.field
+            is AggregationMetric.AnyValue -> metric.field
             is AggregationMetric.Edge -> metric.field
             else -> null
         }

@@ -36,7 +36,7 @@ class AggregationWindowsTest {
     private fun windowed(vararg windows: DerivedExpression, groupBy: List<AggregationGroup> = listOf(province, month)) =
         AggregationQuery(
             groupBy = groupBy,
-            metrics = listOf(gmv, average, AggregationMetric.Any(QueryField("city"), "sample")) +
+            metrics = listOf(gmv, average, AggregationMetric.AnyValue(QueryField("city"), "sample")) +
                 windows.mapIndexed { index, window -> AggregationMetric.Derived("w$index", window) },
         )
 

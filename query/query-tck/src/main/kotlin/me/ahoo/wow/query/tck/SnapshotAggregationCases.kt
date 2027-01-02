@@ -253,7 +253,7 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
         }
         val createdAt = QueryField("state.createdAt")
         val metrics = listOfNotNull(
-            AggregationMetric.Any(MIXED, "value"),
+            AggregationMetric.AnyValue(MIXED, "value"),
             AggregationMetric.First(MIXED, "value", createdAt)
                 .takeIf { fixture.schema.storage.aggregation.firstLast != SupportMode.NONE },
             AggregationMetric.Last(MIXED, "value", createdAt)
