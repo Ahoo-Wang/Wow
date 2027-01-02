@@ -126,7 +126,7 @@ class AccessClaimedLogTest : AccessWalkingFixtures() {
 
             val ledger = InMemoryFailureLedger()
             val skips = MaintenanceSkips("office", Work.ACCESS_WALK, { SkipLedger(ledger, backing.partitions) })
-            val walking = AccessWalking(
+            val walking = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-1",
@@ -138,7 +138,7 @@ class AccessClaimedLogTest : AccessWalkingFixtures() {
                 skips = skips,
                 time = walkTime,
             )
-            walking.enter(noHeartbeats)
+            walking.enterMembership(noHeartbeats)
 
             // 1. maintain() walks pages, stamps, detects d-1 moved via claimed.positionOf, and restamps via claimed.read.
             walking.maintain().assert().isFalse()
@@ -235,7 +235,7 @@ class AccessClaimedLogTest : AccessWalkingFixtures() {
     fun `AccessWalking handles a missing log without failing on covers or stampCurrent`(): Unit = runBlocking {
         val backing = InMemoryEventLog()
         val ref = type.ref("tenant", "d-1")
-        val missing = AccessWalking(
+        val missing = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",
@@ -262,7 +262,7 @@ class AccessClaimedLogTest : AccessWalkingFixtures() {
                 override suspend fun walk(type: AggregateType): AccessWalk? = walkRef.get()
             }
             val walking = walkingOf(log)
-            walking.enter(noHeartbeats)
+            walking.enterMembership(noHeartbeats)
             val ownSchema = checkNotNull(walking.schemaOf(type))
             val separateCopy = object : AccessStamps {
                 val stamped = ArrayList<AccessStamp>()
@@ -318,7 +318,7 @@ class AccessClaimedLogTest : AccessWalkingFixtures() {
                     }
             }
             val walking = walkingOf(log)
-            walking.enter(noHeartbeats)
+            walking.enterMembership(noHeartbeats)
             val ownSchema = checkNotNull(walking.schemaOf(type))
             val initial = AccessWalk(ownSchema, epoch = 1, heads = mapOf(0 to 1L), completed = false)
             backing.accessWalks.replace(type, null, initial).assert().isTrue()
@@ -348,7 +348,7 @@ class AccessClaimedLogTest : AccessWalkingFixtures() {
             }
         }
         val walking = walkingOf(log)
-        walking.enter(noHeartbeats)
+        walking.enterMembership(noHeartbeats)
 
         walking.maintain().assert().isFalse()
         backing.accessWalks.walk(type)!!.completed.assert().isFalse()
@@ -368,7 +368,7 @@ class AccessClaimedLogTest : AccessWalkingFixtures() {
                 }
             }
             val walking = walkingOf(log)
-            walking.enter(noHeartbeats)
+            walking.enterMembership(noHeartbeats)
 
             assertThrows<StorageUnavailableException> {
                 walking.stampCurrent(model, ref, Cause.CATCH_UP, epoch = 0)

@@ -51,10 +51,11 @@ import me.ahoo.wow.runtime.snapshot.LeftAloneTable
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.snapshot.RebuildWaits
 import me.ahoo.wow.runtime.snapshot.RebuiltSnapshots
-import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.snapshot.SnapshotOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTableMarks
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import me.ahoo.wow.runtime.snapshot.prepareWithMembership
+import me.ahoo.wow.runtime.snapshot.snapshotMaintenanceWithMembership
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -123,7 +124,7 @@ class MaintenanceHealthTest {
         val snapshots = InMemorySnapshotStore()
         val leases = InMemoryLeaseStore(clockOf { started.elapsedNow().inWholeMilliseconds })
         val ledger = InMemoryFailureLedger()
-        val maintenance = SnapshotMaintenance(
+        val maintenance = snapshotMaintenanceWithMembership(
             type.context,
             LeaseGroup.of(NODE_SERVICE, type.context),
             "node-old",
@@ -213,7 +214,7 @@ class MaintenanceHealthTest {
     fun `maintenance turns DEGRADED at LONGEST, stays DEGRADED when a fixable row rewrites, and recovers on seal`():
         Unit = runBlocking {
         val h = MaintenanceHarness()
-        h.maintenance.prepare()
+        h.maintenance.prepareWithMembership()
         h.seedIncomplete("o-1")
         val ref = type.ref("t", "o-1")
         val epoch = h.snapshots.table(type)?.epoch ?: 1
@@ -258,7 +259,7 @@ class MaintenanceHealthTest {
     fun `maintenance still reaches DEGRADED when an incomplete row lags behind the log on every try`(): Unit =
         runBlocking {
             val h = MaintenanceHarness()
-            h.maintenance.prepare()
+            h.maintenance.prepareWithMembership()
             h.seedIncomplete("o-lag")
             val ref = type.ref("t", "o-lag")
 
@@ -294,7 +295,7 @@ class MaintenanceHealthTest {
                 .assert().isEqualTo(listOf("E:C.a", "E:C.z"))
 
             val h = MaintenanceHarness()
-            h.maintenance.prepare()
+            h.maintenance.prepareWithMembership()
             val epoch = h.snapshots.table(type)?.epoch ?: 1
             repeat(3) { batch ->
                 val ref = type.ref("t", "m-$batch")

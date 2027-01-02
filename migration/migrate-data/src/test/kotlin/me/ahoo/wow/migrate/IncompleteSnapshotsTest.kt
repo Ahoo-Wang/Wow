@@ -29,6 +29,7 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.migrate.example.CartItem
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.runtime.access.AccessSchema
+import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.snapshot.SnapshotOptions
@@ -317,24 +318,30 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
             pendingCalls.get().assert().isEqualTo(0)
         }
 
-    private fun standbyMaintenance(
+    private suspend fun standbyMaintenance(
         regionModel: me.ahoo.wow.kernel.AggregateModel<*>,
         checkpointStore: InMemoryCheckpointStore,
     ): SnapshotMaintenance {
         val group = LeaseGroup.of("example-service", NineXExample.CONTEXT)
         val codec = EventCodec()
+        val models = listOf(NineXExample.orderModel, regionModel)
+        val leases = InMemoryLeaseStore()
+        val options = SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours)
+        val membership = ModelMembership(group, "standby-1", models, leases, options.memberTtl)
+        membership.heartbeat()
         return SnapshotMaintenance(
             context = NineXExample.CONTEXT,
             group = group,
             node = "standby-1",
-            models = listOf(NineXExample.orderModel, regionModel),
+            models = models,
             targets = SnapshotTargets.single(store),
             kernel = Kernel(log, codec),
             codec = codec,
             log = log,
-            leases = InMemoryLeaseStore(),
+            leases = leases,
             progress = listOf(LogProgress(group, log, checkpointStore, InMemoryFailureLedger())),
-            options = SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
+            membership = membership,
+            options = options,
         )
     }
 

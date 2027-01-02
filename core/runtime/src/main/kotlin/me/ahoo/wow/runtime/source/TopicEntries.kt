@@ -15,12 +15,10 @@ package me.ahoo.wow.runtime.source
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transform
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.subscription.EntrySource
-import me.ahoo.wow.runtime.subscription.PassedOverMessage
 import me.ahoo.wow.runtime.subscription.RetiredOnly
 import me.ahoo.wow.runtime.subscription.SourcedEntry
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
@@ -96,6 +94,7 @@ internal class TopicEntries(
     override val incarnation: String? = null,
 ) : EntrySource {
     private val beginnings = TopicBeginnings(topic, source, observer, EnvelopeKind.STATE_EVENT)
+    private val cursor = TopicEntryCursor(topic, source, beginnings, observer, "state event", logger) { incarnation }
 
     override val name: String get() = "topic $topic"
 
@@ -106,37 +105,8 @@ internal class TopicEntries(
     override fun requirePartition(partition: Int) =
         require(partition in 0 until partitions) { "Topic $topic has $partitions partitions." }
 
-    override fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry> = flow {
-        var first = from is ReadPosition.First
-        source.read(topic, partition, positioned(from)).collect { signal ->
-            when (signal) {
-                is SourceMessage -> {
-                    first = false
-                    emit(entryOf(partition, signal))
-                }
-                is AdvancedTo -> {
-                    first = false
-                    if (signal.next > 0L) {
-                        emit(PassedOverMessage.entryOf(LogPosition(partition, signal.next), signal.leaderEpoch))
-                    }
-                }
-                is SourceGap -> {
-                    if (first) {
-                        first = false
-                        beginnings.trimmedTo(partition, signal.next)
-                    }
-                    emit(PassedOverMessage.entryOf(LogPosition(partition, signal.next), null, clearLeaderEpoch = true))
-                }
-            }
-        }
-    }
-
-    /** Strips any persisted leader epoch when the source reports no topic incarnation, avoiding broker stalls. */
-    private fun positioned(from: ReadPosition): ReadPosition = when (from) {
-        is ReadPosition.First -> from
-        is ReadPosition.Resume ->
-            if (incarnation != null || from.leaderEpoch == null) from else ReadPosition.Resume.of(from.offset)
-    }
+    override fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry> =
+        cursor.tail(partition, from, ::entryOf)
 
     override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = when (start) {
         SubscriptionStart.Beginning -> beginnings.checkpointIn(partition)
@@ -243,9 +213,10 @@ internal class TopicEntries(
             if (!EnvelopeCodec.hasEnvelopeHeader(message.headers) && !EnvelopeCodec.isEnvelope(message.value)) {
                 throw ForeignTopicRecordException(topic, partition, message.offset, failure)
             }
-            return undecodable(partition, message, failure)
+            return cursor.undecodable(partition, message, failure)
         }
-        val partitions = logPartitionsOf(message) ?: return undecodable(partition, message, UnplacedRecordException(message.offset))
+        val partitions = logPartitionsOf(message)
+            ?: return cursor.undecodable(partition, message, UnplacedRecordException(message.offset))
         checkPlaced(partition, message, record.ref, partitions)
         return SourcedEntry(
             LogPosition(partition, message.offset + 1),
@@ -298,25 +269,6 @@ internal class TopicEntries(
             "Passing over offset ${message.offset} of partition $partition of $topic while searching for a start " +
                 "instant: it holds no state event this version reads (${FailureReasons.DEFAULT.reasonOf(failure)})."
         }
-    }
-
-    /** The entry of an undecodable [message]: its aggregate's when its key names one, else a [PassedOverMessage]'s. */
-    private fun undecodable(partition: Int, message: SourceMessage, failure: Exception): SourcedEntry {
-        val ref = UndecodableMessage.refOf(message.key)
-        observer.observed(ObservedEvent.Undecodable(topic, partition, message.offset, parked = ref != null))
-        val at = "offset ${message.offset} of partition $partition of $topic"
-        val position = LogPosition(partition, message.offset + 1)
-        // No application code runs here: the failure is a codec's, whose message may quote the record.
-        val logged = failure.redacted()
-        val reason = FailureReasons.DEFAULT.reasonOf(failure)
-        if (ref == null) {
-            logger.error(
-                logged
-            ) { "Passing over $at: it holds no state event this version reads, nor a key ($reason)." }
-            return PassedOverMessage.entryOf(position, message.leaderEpoch)
-        }
-        logger.error(logged) { "Parking $ref at $at: it holds no state event this version reads ($reason)." }
-        return UndecodableMessage.entryOf(ref, position, failure, leaderEpoch = message.leaderEpoch)
     }
 
     internal companion object {

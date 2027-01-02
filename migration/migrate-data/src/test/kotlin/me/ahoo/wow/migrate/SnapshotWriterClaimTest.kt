@@ -37,6 +37,7 @@ import me.ahoo.wow.migrate.example.CartQuantityChanged
 import me.ahoo.wow.migrate.example.CartState
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.runtime.access.AccessSchema
+import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.snapshot.SnapshotOptions
@@ -105,12 +106,16 @@ class SnapshotWriterClaimTest {
         checkpointStore = checkpointStore,
     )
 
-    private fun maintenance(
+    private suspend fun maintenance(
         targetStore: InMemorySnapshotStore = store,
         modelList: List<AggregateModel<*>> = listOf(NineXExample.orderModel, NineXExample.cartModel),
     ): SnapshotMaintenance {
         val group = LeaseGroup.of("example-service", NineXExample.CONTEXT)
         val codec = EventCodec()
+        val leases = InMemoryLeaseStore()
+        val options = SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours)
+        val membership = ModelMembership(group, "node-1", modelList, leases, options.memberTtl)
+        membership.heartbeat()
         return SnapshotMaintenance(
             context = NineXExample.CONTEXT,
             group = group,
@@ -120,9 +125,10 @@ class SnapshotWriterClaimTest {
             kernel = Kernel(log, codec),
             codec = codec,
             log = log,
-            leases = InMemoryLeaseStore(),
+            leases = leases,
             progress = listOf(LogProgress(group, log, InMemoryCheckpointStore(), InMemoryFailureLedger())),
-            options = SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
+            membership = membership,
+            options = options,
         )
     }
 

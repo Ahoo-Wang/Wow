@@ -64,11 +64,11 @@ class SnapshotRetractEdgesTest {
     fun `an outage of the log while an apart row is verified parks nothing, and the row keeps its epoch`(): Unit =
         runBlocking {
             val snapshot = fixture.commit("a")
-            fixture.maintenance().apply { prepare() }.stop()
+            fixture.maintenance().apply { prepareWithMembership() }.stopWithMembership()
             store.save(snapshot.copyWith(epoch = 1)).written.assert().isTrue()
             val log = SnapshotRepairFixture.FailingLog(fixture.log)
             val maintenance = fixture.maintenance(log = log, model = fixture.model(accessRevision = 2), node = "node-2")
-                .apply { prepare() }
+                .apply { prepareWithMembership() }
             store.table(TYPE)!!.epoch.assert().isEqualTo(2)
 
             log.down = true
@@ -89,7 +89,7 @@ class SnapshotRetractEdgesTest {
     fun `an aggregate the log holds nothing of stays parked by the same entry, told once`(): Unit = runBlocking {
         val ghost = fixture.commit("ghost", into = fixture.lost)
         store.save(ghost).written.assert().isTrue()
-        val maintenance = fixture.maintenance().apply { prepare() }
+        val maintenance = fixture.maintenance().apply { prepareWithMembership() }
         fixture.leaveToRebuild(ghost.ref)
         maintenance.maintain()
         val parkingId = fixture.parked().single().parkingId
@@ -108,7 +108,7 @@ class SnapshotRetractEdgesTest {
 
     @Test
     fun `an operator's retry moves an ahead snapshot back, marked or not, and confirms it`(): Unit = runBlocking {
-        val maintenance = fixture.maintenance().apply { prepare() }
+        val maintenance = fixture.maintenance().apply { prepareWithMembership() }
         listOf("clean" to false, "stale" to true).forEach { (id, marked) ->
             val held = fixture.commit(id)
             store.save(held.copyWith(version = 7, epoch = 1, state = """{"total":70}""")).written.assert().isTrue()
@@ -130,7 +130,7 @@ class SnapshotRetractEdgesTest {
         val halting = Retracting { ref, before, snapshot ->
             store.retract(ref, before, snapshot).also { log.down = true }
         }
-        val maintenance = fixture.maintenance(halting, log).apply { prepare() }
+        val maintenance = fixture.maintenance(halting, log).apply { prepareWithMembership() }
         maintenance.maintain()
         store.table(TYPE)!!.rebuilding.assert().isFalse()
         store.save(held.copyWith(version = 7, epoch = 1)).written.assert().isTrue()
@@ -147,7 +147,7 @@ class SnapshotRetractEdgesTest {
 
     @Test
     fun `an operator's retry deletes a snapshot of a lost history in another model's table too`(): Unit = runBlocking {
-        fixture.maintenance(model = fixture.model(revision = 2), node = "newer").prepare()
+        fixture.maintenance(model = fixture.model(revision = 2), node = "newer").prepareWithMembership()
         val ghost = fixture.commit("ghost", into = fixture.lost)
         store.save(ghost).written.assert().isTrue()
         val older = fixture.maintenance(node = "older").apply { membership.heartbeat() }
@@ -159,7 +159,7 @@ class SnapshotRetractEdgesTest {
 
     @Test
     fun `a snapshot of a later claim than the table read is not deleted`(): Unit = runBlocking {
-        val maintenance = fixture.maintenance().apply { prepare() }
+        val maintenance = fixture.maintenance().apply { prepareWithMembership() }
         val ghost = fixture.commit("ghost", into = fixture.lost)
         store.save(ghost.copyWith(epoch = 5)).written.assert().isTrue()
 
@@ -177,7 +177,7 @@ class SnapshotRetractEdgesTest {
             if (snapshot == null) store.save(newer).written.assert().isTrue()
             store.retract(ref, before, snapshot)
         }
-        val maintenance = fixture.maintenance(moving).apply { prepare() }
+        val maintenance = fixture.maintenance(moving).apply { prepareWithMembership() }
         store.save(ghost).written.assert().isTrue()
         fixture.leaveToRebuild(ghost.ref)
         maintenance.maintain()
@@ -222,7 +222,7 @@ class SnapshotRetractEdgesTest {
     /** Only an operator's retry of the parked aggregate deletes: a request names ids, right or wrong. */
     @Test
     fun `a rebuild request leaves a snapshot the log holds nothing of`(): Unit = runBlocking {
-        val maintenance = fixture.maintenance().apply { prepare() }
+        val maintenance = fixture.maintenance().apply { prepareWithMembership() }
         val ghost = fixture.commit("ghost", into = fixture.lost)
         store.save(ghost).written.assert().isTrue()
         fixture.leaveToRebuild(ghost.ref)
@@ -237,7 +237,7 @@ class SnapshotRetractEdgesTest {
     @Test
     fun `a rebuild request has a snapshot past the end of its log moved back by the table's rebuild`(): Unit =
         runBlocking {
-            val maintenance = fixture.maintenance().apply { prepare() }
+            val maintenance = fixture.maintenance().apply { prepareWithMembership() }
             maintenance.maintain()
             store.table(TYPE)!!.rebuilding.assert().isFalse()
             val held = fixture.commit("ahead")
@@ -259,7 +259,7 @@ class SnapshotRetractEdgesTest {
     @Test
     fun `an ahead row the store does not mark or move back is met again before the table is sealed`(): Unit =
         runBlocking {
-            fixture.maintenance().apply { prepare() }.stop()
+            fixture.maintenance().apply { prepareWithMembership() }.stopWithMembership()
             val held = fixture.commit("ahead")
             store.save(held.copyWith(version = 7, epoch = 1)).written.assert().isTrue()
             var marks = 0
@@ -275,7 +275,7 @@ class SnapshotRetractEdgesTest {
             }
             // A raised state revision: the row is met for its epoch, unmarked.
             val maintenance = fixture.maintenance(refusing, model = fixture.model(revision = 2), node = "node-2")
-                .apply { prepare() }
+                .apply { prepareWithMembership() }
 
             // A pass for each refusal, then the three it takes: more pages than one run reads.
             repeat(2) { maintenance.maintain() }

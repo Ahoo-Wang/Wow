@@ -91,7 +91,7 @@ class SnapshotEpochFenceEdgeTest {
         store: SnapshotStore,
         leases: InMemoryLeaseStore,
         m: AggregateModel<Document>,
-    ): SnapshotMaintenance = SnapshotMaintenance(
+    ): SnapshotMaintenance = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         "node-1",
@@ -163,7 +163,7 @@ class SnapshotEpochFenceEdgeTest {
             val b = commit(log, m1, "b", "ops")
             val c = commit(log, m1, "c", "eng")
             val maint = maintenanceOf(log, backing, leases, m1)
-            maint.enter(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()))
+            maint.enterMembership(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()))
 
             // Before any table claim exists:
             // 1. Absent row -> saved at epoch 0.
@@ -192,7 +192,7 @@ class SnapshotEpochFenceEdgeTest {
             }
 
             // Now claim the table at epoch 1 and verify own-target edge cases:
-            maint.prepare()
+            maint.prepareWithMembership()
             // Stored row with epoch > table.epoch -> skipped without overwriting.
             maint.rebuildForTest(b)
             backing.load(b)!!.epoch.assert().isEqualTo(2)
@@ -206,7 +206,7 @@ class SnapshotEpochFenceEdgeTest {
                 }
             }
             val maintPending = maintenanceOf(log, pendingStore, leases, m1)
-            maintPending.enter(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()))
+            maintPending.enterMembership(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()))
             maintPending.rebuildForTest(c)
             backing.table(type)!!.marks.assert().isGreaterThan(0L)
         }
@@ -240,7 +240,7 @@ class SnapshotEpochFenceEdgeTest {
                 }
             }
             val maint = maintenanceOf(log, contending, leases, m1)
-            maint.prepare()
+            maint.prepareWithMembership()
             // Pending row existed, so table is backfilled but stays rebuilding.
             backing.table(type)!!.let {
                 it.backfilled.assert().isTrue()
@@ -257,7 +257,7 @@ class SnapshotEpochFenceEdgeTest {
                     return backing2.replace(type, before, after)
                 }
             }
-            maintenanceOf(log, sealFail, leases, m1).prepare()
+            maintenanceOf(log, sealFail, leases, m1).prepareWithMembership()
             backing2.table(type)!!.let {
                 it.backfilled.assert().isTrue()
                 it.rebuilding.assert().isTrue()
@@ -560,7 +560,7 @@ class SnapshotEpochFenceEdgeTest {
             }
         }
         val maint = maintenanceOf(log, recording, leases, m1)
-        maint.prepare()
+        maint.prepareWithMembership()
         maint.maintain()
         observed.assert().containsExactly(true)
     }

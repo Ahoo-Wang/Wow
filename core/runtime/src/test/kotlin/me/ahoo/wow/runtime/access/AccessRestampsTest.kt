@@ -86,7 +86,7 @@ class AccessRestampsTest : AccessWalkingFixtures() {
         over: EventLog = log,
         skips: MaintenanceSkips? = null,
         progress: LogProgress? = this.progress,
-    ) = AccessWalking(
+    ) = accessWalkingWithMembership(
         "office",
         group,
         "n-1",

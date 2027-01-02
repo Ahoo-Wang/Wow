@@ -15,13 +15,12 @@ package me.ahoo.wow.runtime.command
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.subscribe.CommandReceipt
-import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.source.TopicBeginnings
+import me.ahoo.wow.runtime.source.TopicEntryCursor
 import me.ahoo.wow.runtime.subscription.EntrySource
 import me.ahoo.wow.runtime.subscription.PassedOverMessage
 import me.ahoo.wow.runtime.subscription.SourcedEntry
@@ -38,10 +37,7 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.redacted
-import me.ahoo.wow.spi.transport.AdvancedTo
 import me.ahoo.wow.spi.transport.BoundedOffsets
 import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
@@ -49,7 +45,6 @@ import me.ahoo.wow.spi.transport.EnvelopeKind
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.ReadPosition
-import me.ahoo.wow.spi.transport.SourceGap
 import me.ahoo.wow.spi.transport.SourceMessage
 import kotlin.time.Duration
 
@@ -98,43 +93,15 @@ internal class MessageEntries private constructor(
     )
 
     private val beginnings = TopicBeginnings(topic, source, observer, kind)
+    private val cursor = TopicEntryCursor(topic, source, beginnings, observer, kind.toString(), logger, incarnationOf)
 
     override val name: String get() = "topic $topic"
 
     override fun requirePartition(partition: Int) =
         require(partition in 0 until partitions) { "Topic $topic has $partitions partitions." }
 
-    override fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry> = flow {
-        var first = from is ReadPosition.First
-        source.read(topic, partition, positioned(from)).collect { signal ->
-            when (signal) {
-                is SourceMessage -> {
-                    first = false
-                    emit(entryOf(partition, signal))
-                }
-                is AdvancedTo -> {
-                    first = false
-                    if (signal.next > 0L) {
-                        emit(PassedOverMessage.entryOf(LogPosition(partition, signal.next), signal.leaderEpoch))
-                    }
-                }
-                is SourceGap -> {
-                    if (first) {
-                        first = false
-                        beginnings.trimmedTo(partition, signal.next)
-                    }
-                    emit(PassedOverMessage.entryOf(LogPosition(partition, signal.next), null, clearLeaderEpoch = true))
-                }
-            }
-        }
-    }
-
-    /** Strips any persisted leader epoch when the source reports no topic incarnation, avoiding broker stalls. */
-    private fun positioned(from: ReadPosition): ReadPosition = when (from) {
-        is ReadPosition.First -> from
-        is ReadPosition.Resume ->
-            if (incarnation != null || from.leaderEpoch == null) from else ReadPosition.Resume.of(from.offset)
-    }
+    override fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry> =
+        cursor.tail(partition, from, ::entryOf)
 
     override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = when (start) {
         SubscriptionStart.End -> source.offsets(topic, partition).end
@@ -196,7 +163,7 @@ internal class MessageEntries private constructor(
         require(envelope.kind == kind) { "It holds a ${envelope.kind}, not a $kind." }
         built(partition, message, envelope, decode(envelope))
     } catch (failure: Exception) {
-        undecodable(partition, message, failure)
+        cursor.undecodable(partition, message, failure)
     }
 
     /**
@@ -224,23 +191,6 @@ internal class MessageEntries private constructor(
             message = decoded.message,
             leaderEpoch = message.leaderEpoch,
         )
-    }
-
-    /** The entry of an undecodable [message]: its aggregate's when its key names one, else a [PassedOverMessage]'s. */
-    private fun undecodable(partition: Int, message: SourceMessage, failure: Exception): SourcedEntry {
-        val ref = UndecodableMessage.refOf(message.key)
-        observer.observed(ObservedEvent.Undecodable(topic, partition, message.offset, parked = ref != null))
-        val at = "offset ${message.offset} of partition $partition of $topic"
-        val position = LogPosition(partition, message.offset + 1)
-        // No application code runs here: the failure is a codec's, whose message may quote the record.
-        val logged = failure.redacted()
-        val reason = FailureReasons.DEFAULT.reasonOf(failure)
-        if (ref == null) {
-            logger.error(logged) { "Passing over $at: it holds no $kind this version reads, nor a key ($reason)." }
-            return PassedOverMessage.entryOf(position, message.leaderEpoch)
-        }
-        logger.error(logged) { "Parking $ref at $at: it holds no $kind this version reads ($reason)." }
-        return UndecodableMessage.entryOf(ref, position, failure, leaderEpoch = message.leaderEpoch)
     }
 
     companion object {

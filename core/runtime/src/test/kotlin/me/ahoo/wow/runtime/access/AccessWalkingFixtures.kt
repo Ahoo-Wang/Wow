@@ -106,7 +106,7 @@ abstract class AccessWalkingFixtures {
     protected fun history(log: EventLog, id: String) =
         runBlocking { log.read(type.ref("tenant", id)).toList().map { it.access } }
 
-    protected fun walking(log: InMemoryEventLog, leases: InMemoryLeaseStore = InMemoryLeaseStore()) = AccessWalking(
+    protected fun walking(log: InMemoryEventLog, leases: InMemoryLeaseStore = InMemoryLeaseStore()) = accessWalkingWithMembership(
         "office",
         LeaseGroup.of("service", "office"),
         "n-1",
@@ -124,7 +124,7 @@ abstract class AccessWalkingFixtures {
         leases: LeaseStore = InMemoryLeaseStore(),
         options: AccessStampOptions = this.options,
         time: TimeSource = walkTime,
-    ) = AccessWalking(
+    ) = accessWalkingWithMembership(
         "office",
         LeaseGroup.of("service", "office"),
         "n-1",

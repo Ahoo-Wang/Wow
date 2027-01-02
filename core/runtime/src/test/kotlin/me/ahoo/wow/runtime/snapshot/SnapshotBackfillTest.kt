@@ -83,7 +83,7 @@ class SnapshotBackfillTest {
         node: String,
         store: SnapshotStore = memory,
         progress: List<LogProgress> = listOf(LogProgress(GROUP, log, checkpoints, ledger)),
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         node,
@@ -118,13 +118,13 @@ class SnapshotBackfillTest {
     @Test
     fun `a cluster started on fresh stores runs no backfill, the first node marking the table for the others`(): Unit =
         runBlocking {
-            maintenance("node-1").prepare().assert().isEmpty()
+            maintenance("node-1").prepareWithMembership().assert().isEmpty()
             memory.table(type)!!.backfilled.assert().isTrue()
             // The first node's runtime starts: its starting checkpoints, then commits.
             checkpointed(primary)
             commit("a")
-            maintenance("node-2").prepare().assert().isEmpty()
-            maintenance("node-3").prepare().assert().isEmpty()
+            maintenance("node-2").prepareWithMembership().assert().isEmpty()
+            maintenance("node-3").prepareWithMembership().assert().isEmpty()
         }
 
     @Test
@@ -132,11 +132,11 @@ class SnapshotBackfillTest {
         runBlocking {
             checkpointed(primary)
             // An empty log does not make it marked: the subscription has a checkpoint, so a backfill fills it.
-            maintenance("node-1").prepare().map { it.name }.assert().containsExactly(backfill)
+            maintenance("node-1").prepareWithMembership().map { it.name }.assert().containsExactly(backfill)
             memory.table(type)!!.fill.assert().isEqualTo(SnapshotFill.BACKFILL)
             memory.table(type)!!.backfilled.assert().isFalse()
             // A later node reads the record: it backfills its partitions too.
-            maintenance("node-2").prepare().map { it.name }.assert().containsExactly(backfill)
+            maintenance("node-2").prepareWithMembership().map { it.name }.assert().containsExactly(backfill)
         }
 
     @Test
@@ -148,12 +148,12 @@ class SnapshotBackfillTest {
                 commit("imported-${id++}")
             }
             val first = maintenance("node-1")
-            first.prepare().assert().isEmpty()
+            first.prepareWithMembership().assert().isEmpty()
             memory.table(type)!!.fill.assert().isEqualTo(SnapshotFill.SUBSCRIPTION)
             memory.table(type)!!.backfilled.assert().isFalse()
             // The first node's runtime starts its subscription at the beginning: its starting checkpoints.
             checkpointed(primary)
-            maintenance("node-2").prepare().assert().isEmpty()
+            maintenance("node-2").prepareWithMembership().assert().isEmpty()
 
             // Caught up once the subscription the record names reached every partition's head.
             first.maintain()
@@ -173,9 +173,9 @@ class SnapshotBackfillTest {
             }
             checkpointed(primary) { runBlocking { head(it) } }
             val first = maintenance("node-1")
-            first.prepare().map { it.name }.assert().containsExactly(backfill)
+            first.prepareWithMembership().map { it.name }.assert().containsExactly(backfill)
             // A node joining meanwhile backfills the partitions it runs too.
-            maintenance("node-2").prepare().map { it.name }.assert().containsExactly(backfill)
+            maintenance("node-2").prepareWithMembership().map { it.name }.assert().containsExactly(backfill)
 
             // The first run records the heads the next ones check against.
             first.maintain()
@@ -218,7 +218,7 @@ class SnapshotBackfillTest {
                 }
             }
             val node = maintenance("node-1", progress = listOf(long, short))
-            node.prepare().map { it.name }.assert().containsExactly(backfill)
+            node.prepareWithMembership().map { it.name }.assert().containsExactly(backfill)
             // The first run records the heads of both logs.
             node.maintain()
 
@@ -250,7 +250,7 @@ class SnapshotBackfillTest {
                 }
             }
             val node = maintenance("node-1", progress = listOf(short, long))
-            node.prepare().map { it.name }.assert().containsExactly(backfill)
+            node.prepareWithMembership().map { it.name }.assert().containsExactly(backfill)
             node.maintain()
 
             // The long log's group is done; the short one's has not read its only entry.
@@ -303,7 +303,7 @@ class SnapshotBackfillTest {
             .assert().isTrue()
         checkpointed(primary)
         val node = maintenance("node-2", counting)
-        val running = node.prepare().single()
+        val running = node.prepareWithMembership().single()
         suspend fun handle(ref: AggregateRef) {
             running.subscription.handle(SubscribedEntry(log.read(ref, 1, 1).toList().single(), null, emptyList()))
         }
@@ -330,7 +330,7 @@ class SnapshotBackfillTest {
             }
             checkpointed(primary) { runBlocking { head(it) } }
             val node = maintenance("node-1")
-            val running = node.prepare().single()
+            val running = node.prepareWithMembership().single()
             running.name.assert().isEqualTo(backfill)
             node.maintain()
             // The backfill reaches every head, one aggregate parked on the way.

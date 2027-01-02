@@ -87,7 +87,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         }
     }
 
-    private fun walkingOf(log: EventLog, read: Boolean = true) = AccessWalking(
+    private fun walkingOf(log: EventLog, read: Boolean = true) = accessWalkingWithMembership(
         "office",
         LeaseGroup.of("service", "office"),
         "n-1",
@@ -212,7 +212,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
     fun `an operator's retry of a type the walk does not stamp, or of a walk without skips, should resolve nothing`() {
         val log = InMemoryEventLog()
         runBlocking { walkingOf(log).retry(AggregateType("office", "other").ref("tenant", "a")) }.assert().isFalse()
-        val plain = AccessWalking(
+        val plain = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",
@@ -230,7 +230,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
     fun `a walk without skips should stop at an aggregate whose history does not replay, as it did`() {
         val log = InMemoryEventLog()
         unstamped(log, listOf("b"), "finance", POISON)
-        val walking = AccessWalking(
+        val walking = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",
@@ -363,7 +363,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
                 return ledger.replace(before, after)
             }
         }
-        val walking = AccessWalking(
+        val walking = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",

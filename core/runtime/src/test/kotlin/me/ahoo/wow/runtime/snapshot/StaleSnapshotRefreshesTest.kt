@@ -116,7 +116,7 @@ class StaleSnapshotRefreshesTest {
         model: AggregateModel<*> = counterModel,
         log: EventLog = this.log,
         skips: Map<String, MaintenanceSkips> = emptyMap(),
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         "node",
@@ -192,7 +192,7 @@ class StaleSnapshotRefreshesTest {
             val ledger = InMemoryFailureLedger()
             val skips = MaintenanceSkips(CONTEXT, Work.SNAPSHOT_REWRITE, { SkipLedger(ledger, 2) })
             val maintenance = maintenance(log = counted, skips = mapOf(SnapshotTargets.DEFAULT_STORE to skips))
-                .apply { prepare() }
+                .apply { prepareWithMembership() }
             maintenance.refresh(ref).assert().isTrue()
             memory.load(ref)!!.staleVersion.assert().isEqualTo(9)
             memory.table(TYPE)!!.rebuilding.assert().isTrue()
@@ -219,7 +219,7 @@ class StaleSnapshotRefreshesTest {
     fun `without a skip ledger the rebuild moves a snapshot past the end of its log back too`(): Unit = runBlocking {
         val ref = stored { it.copyWith(version = 9) }
         val counted = CountedLog(log)
-        val maintenance = maintenance(log = counted).apply { prepare() }
+        val maintenance = maintenance(log = counted).apply { prepareWithMembership() }
         maintenance.refresh(ref).assert().isTrue()
 
         counted.reads.set(0)
@@ -241,7 +241,7 @@ class StaleSnapshotRefreshesTest {
             override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
                 log.read(ref, fromVersion, toVersion).filter { it.version != 3 }
         }
-        val maintenance = maintenance(log = gapped).apply { prepare() }
+        val maintenance = maintenance(log = gapped).apply { prepareWithMembership() }
         memory.seal()
         val row = memory.load(ref)
         val table = memory.table(TYPE)
@@ -305,7 +305,7 @@ class StaleSnapshotRefreshesTest {
         runBlocking {
             val ref = stored { it.copyWith(version = 9) }
             val store = FailingMark(memory)
-            assertMarkedOnce(ref, maintenance(store = store).apply { prepare() }, listOf(store))
+            assertMarkedOnce(ref, maintenance(store = store).apply { prepareWithMembership() }, listOf(store))
         }
 
     @Test
@@ -315,14 +315,18 @@ class StaleSnapshotRefreshesTest {
         val row = memory.load(ref)!!
         val copy = FailingMark(InMemorySnapshotStore().apply { save(row).written.assert().isTrue() })
         val own = FailingMark(memory)
-        assertMarkedOnce(ref, maintenance(targets = copiedTo(copy, own)).apply { prepare() }, listOf(own, copy))
+        assertMarkedOnce(
+            ref,
+            maintenance(targets = copiedTo(copy, own)).apply { prepareWithMembership() },
+            listOf(own, copy)
+        )
     }
 
     @Test
     fun `a diverged or undecodable snapshot is rewritten immediately without waiting for a commit`(): Unit =
         runBlocking {
             val divergedRef = stored { it.copyWith(appendId = "append-lost") }
-            val maintenance = maintenance().apply { prepare() }
+            val maintenance = maintenance().apply { prepareWithMembership() }
             maintenance.refresh(divergedRef).assert().isTrue()
             val fixedDiverged = memory.load(divergedRef)!!
             fixedDiverged.version.assert().isEqualTo(3)
@@ -355,7 +359,7 @@ class StaleSnapshotRefreshesTest {
     private suspend fun assertWrittenOnce(change: (SnapshotRecord) -> SnapshotRecord) {
         val own = ofBadModel()
         memory.save(change(own).copyWith(state = """{"value":7}""")).written.assert().isTrue()
-        val maintenance = maintenance(model = badModel).apply { prepare() }
+        val maintenance = maintenance(model = badModel).apply { prepareWithMembership() }
 
         maintenance.refresh(badModel, badRef, codec, gate).assert().isTrue()
 
@@ -393,7 +397,7 @@ class StaleSnapshotRefreshesTest {
                 return memory.rewrite(snapshot, before)
             }
         }
-        val maintenance = maintenance(store = tracked, model = badModel).apply { prepare() }
+        val maintenance = maintenance(store = tracked, model = badModel).apply { prepareWithMembership() }
 
         maintenance.refresh(badModel, badRef, codec, gate).assert().isFalse()
         replays.assert().containsExactly(badRef)
@@ -442,7 +446,7 @@ class StaleSnapshotRefreshesTest {
             val ref = stored { it.copyWith(version = 9) }
             val validCopyRow = memory.load(ref)!!.copyWith(version = 2)
             val copy = InMemorySnapshotStore().apply { save(validCopyRow).written.assert().isTrue() }
-            val maintenance = maintenance(targets = copiedTo(copy)).apply { prepare() }
+            val maintenance = maintenance(targets = copiedTo(copy)).apply { prepareWithMembership() }
             maintenance.refresh(ref).assert().isTrue()
             memory.load(ref)!!.staleVersion.assert().isEqualTo(9)
             copy.load(ref)!!.staleVersion.assert().isNull()
@@ -452,7 +456,7 @@ class StaleSnapshotRefreshesTest {
             val higherEpochStore = InMemorySnapshotStore().apply {
                 save(validCopyRow.copyWith(ref = ref2, version = 9, epoch = 5)).written.assert().isTrue()
             }
-            maintenance(store = higherEpochStore).apply { prepare() }.refresh(ref2).assert().isFalse()
+            maintenance(store = higherEpochStore).apply { prepareWithMembership() }.refresh(ref2).assert().isFalse()
             higherEpochStore.load(ref2)!!.staleVersion.assert().isNull()
 
             val refusingStore = object : SnapshotStore by memory, SnapshotRebuildStore by memory {
@@ -461,7 +465,7 @@ class StaleSnapshotRefreshesTest {
             }
             val ref3 = TYPE.ref("t", "o-refused")
             memory.save(validCopyRow.copyWith(ref = ref3, version = 9)).written.assert().isTrue()
-            maintenance(store = refusingStore).apply { prepare() }.refresh(ref3).assert().isFalse()
+            maintenance(store = refusingStore).apply { prepareWithMembership() }.refresh(ref3).assert().isFalse()
         }
 
     private companion object {

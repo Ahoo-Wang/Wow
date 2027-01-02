@@ -92,7 +92,7 @@ class SnapshotWritersTest {
         models: List<AggregateModel<*>> = listOf(counter, other),
         generation: Int = 1,
         kept: CheckpointStore = checkpoints,
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         name,
@@ -134,14 +134,14 @@ class SnapshotWritersTest {
 
     /** Prepares a node to start: the counters' backfills it is to run. */
     private suspend fun SnapshotMaintenance.counterBackfills(): List<String> =
-        prepare().map { it.name }.filter { "#counter" in it }
+        prepareWithMembership().map { it.name }.filter { "#counter" in it }
 
     /** Runs [node] until its tables hold every commit so far, [subscriptions] being its stores', and stops it. */
     private suspend fun ran(node: SnapshotMaintenance, vararg subscriptions: String) {
-        val backfills = node.prepare().map { it.name }
+        val backfills = node.prepareWithMembership().map { it.name }
         (subscriptions.toList() + backfills).forEach { atHeads(it) }
         repeat(2) { node.maintain() }
-        node.stop()
+        node.stopWithMembership()
     }
 
     /** The table of [store] is at [generation], to be filled by a backfill of it, and a query of it told so. */
@@ -289,7 +289,7 @@ class SnapshotWritersTest {
         commit()
         ran(node("new-1", "a"), SNAPSHOT)
         val old = node("old-1", "a", models = listOf(other))
-        old.prepare()
+        old.prepareWithMembership()
         val raised = node("new-2", "a", generation = 2)
         val backfill = raised.counterBackfills().single()
         raised.maintain()
@@ -300,7 +300,7 @@ class SnapshotWritersTest {
 
         // What it passed over until it left comes after the heads read before.
         commit()
-        old.stop()
+        old.stopWithMembership()
         raised.maintain()
         table("a").backfilled.assert().describedAs("the heads were read while it was live").isFalse()
         raised.maintain()
@@ -314,7 +314,7 @@ class SnapshotWritersTest {
     @Test
     fun `a table first claimed beside a live member without its type is left to a backfill`(): Unit =
         runBlocking {
-            node("old-1", "a", models = listOf(other)).prepare()
+            node("old-1", "a", models = listOf(other)).prepareWithMembership()
 
             // The log is empty: alone, the node would mark the table, which `wow.snapshot` writes from the beginning.
             node("new-1", "a").counterBackfills().assert().containsExactly("wow.snapshot:a#counter")
@@ -342,9 +342,9 @@ class SnapshotWritersTest {
             commit()
             ran(node("new-1", "a"), SNAPSHOT)
             val old = node("old-1", "a", models = listOf(other))
-            old.prepare()
+            old.prepareWithMembership()
 
-            val partial = warned { node("new-2", "a").prepare() }.single()
+            val partial = warned { node("new-2", "a").prepareWithMembership() }.single()
 
             partial.assert().contains(
                 "The snapshot table of shop.counter in the store a may miss commits",
@@ -357,13 +357,13 @@ class SnapshotWritersTest {
     fun `a node that met the table filled writes with its backfill once it prepares again`(): Unit = runBlocking {
         // On an empty log the table is marked at once: as a start on standby leaves it, before the activation.
         val standby = node("node-1", "a")
-        standby.prepare()
+        standby.prepareWithMembership()
         table("a").backfilled.assert().isTrue()
         commit()
         atHeads(SNAPSHOT)
         ran(node("node-2", "b"), SNAPSHOT)
 
-        val backfill = standby.prepare().single { it.name == "wow.snapshot:a#counter@2" }
+        val backfill = standby.prepareWithMembership().single { it.name == "wow.snapshot:a#counter@2" }
         val ref = type.ref("tenant", "c-0")
         val stream = log.read(ref, 1, 1).toList().single()
         backfill.subscription.handle(backfill.subscription.decoder.decode(stream, null, null))
@@ -470,7 +470,7 @@ class SnapshotWritersTest {
             ran(node("old-1", "a", models = listOf(other)), SNAPSHOT)
             recorded().getValue("a" to 0).assert().isEqualTo(2L)
             val raced = RacedRecord(checkpoints)
-            raced.first = { node("old-2", "a", models = listOf(other)).prepare() }
+            raced.first = { node("old-2", "a", models = listOf(other)).prepareWithMembership() }
 
             node("new-2", "a", kept = raced).counterBackfills().assert().containsExactly("wow.snapshot:a#counter@2")
 
@@ -531,7 +531,7 @@ class SnapshotWritersTest {
             commit()
             val claimed = claimedByMigration("a")
             // On standby it recorded no writer yet; once activated, its `wow.snapshot` passes the counters over.
-            node("old-1", "a", models = listOf(other)).prepare(standby = true)
+            node("old-1", "a", models = listOf(other)).prepareWithMembership(standby = true)
 
             val logger = LoggerFactory.getLogger(SnapshotMaintenance::class.java) as Logger
             val appender = ListAppender<ILoggingEvent>().apply { start() }
@@ -567,9 +567,9 @@ class SnapshotWritersTest {
         runBlocking {
             commit()
             val raced = RacedRecord(checkpoints)
-            raced.first = { node("node-1", "b").prepare() }
+            raced.first = { node("node-1", "b").prepareWithMembership() }
 
-            node("node-2", "a", kept = raced).prepare()
+            node("node-2", "a", kept = raced).prepareWithMembership()
 
             recorded().assert().isEqualTo(mapOf(("a" to 0) to 1L, ("b" to 0) to 2L))
         }

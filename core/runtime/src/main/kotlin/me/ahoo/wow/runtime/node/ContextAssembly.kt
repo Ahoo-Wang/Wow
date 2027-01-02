@@ -270,7 +270,6 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         backends.leases,
         progress,
         options.snapshots,
-        { address },
         { subscriptionName -> skipsOf(group.name, REWRITE, ledgers, subscriptionName) },
         membership,
     )
@@ -300,9 +299,9 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val logs = parts.flatMap { part -> part.types.map { it to part.log } }.toMap()
         val progressByType = parts.zip(progress).flatMap { (part, p) -> part.types.map { it to p } }.toMap()
         val walking = AccessWalking(
-            context, progress.first().group, node, models, kernel, logs::get, backends.leases, options.access,
-            { address }, observer, wiring.replayGate, skips = skips, progressOf = progressByType::get,
-            membership = membership, epochs = accessEpochs, ownsMembership = false,
+            context, progress.first().group, node, models, kernel, logs::get, backends.leases, membership,
+            options.access, observer, wiring.replayGate, skips = skips, progressOf = progressByType::get,
+            epochs = accessEpochs,
         )
         walking.serve() // Before any lifecycle starts, so a store created from now on records its walk.
         return AccessStamping(

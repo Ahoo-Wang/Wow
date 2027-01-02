@@ -141,7 +141,7 @@ class SnapshotRemovedTableTest {
         leases: InMemoryLeaseStore = InMemoryLeaseStore(),
         checkpoints: InMemoryCheckpointStore = InMemoryCheckpointStore(),
         pages: Int = SnapshotOptions.DEFAULT_REBUILD_MAX_PAGES,
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         "node",
@@ -171,11 +171,11 @@ class SnapshotRemovedTableTest {
     fun `a removed table should be neither backfilled nor rebuilt, and answered removed`(): Unit = runBlocking {
         val store = RemovedTables()
         val ref = commit("a")
-        maintenance(1, store).prepare()
+        maintenance(1, store).prepareWithMembership()
         store.gone = true
         // A raised revision would rebuild the table; removed, it is left as its record says, never marked rebuilt.
         val raised = maintenance(2, store)
-        raised.prepare().assert().isEmpty()
+        raised.prepareWithMembership().assert().isEmpty()
         raised.removedFrom(type).assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
         raised.maintain()
         raised.maintain()
@@ -193,14 +193,14 @@ class SnapshotRemovedTableTest {
         val leases = InMemoryLeaseStore()
         val ref = commit("a")
         // A node of revision 2 holds the table; one of revision 1, met afterwards, reads it at another revision.
-        maintenance(2, store, leases).prepare()
+        maintenance(2, store, leases).prepareWithMembership()
         store.gone = true
         val older = maintenance(1, store, leases)
         older.membership.heartbeat()
-        older.prepare()
+        older.prepareWithMembership()
         val reads = store.reads.get()
         older.rebuildForTest(ref)
-        older.stop()
+        older.stopWithMembership()
         store.rebuildingMarks.get().assert().isZero()
         store.load(ref).assert().isNull()
         // The request reads the record from the store before it writes; having written nothing, it reads no second time.
@@ -220,7 +220,7 @@ class SnapshotRemovedTableTest {
         // Two pages a run: the run that meets the removal ends before a scan from the first, so only the read
         // after its page finds it.
         val raised = maintenance(2, store, checkpoints = checkpoints, pages = 2)
-        raised.prepare()
+        raised.prepareWithMembership()
         store.memory.table(type)!!.let {
             it.fill.assert().isEqualTo(SnapshotFill.SUBSCRIPTION)
             it.backfilled.assert().isFalse()
@@ -254,7 +254,7 @@ class SnapshotRemovedTableTest {
         val store = RemovedTables()
         commit("a")
         val raised = maintenance(2, store)
-        raised.prepare()
+        raised.prepareWithMembership()
         // Nothing pending: the scan from the first is empty, and the table is dropped as it runs.
         store.beforePending = { after -> if (after == null) store.gone = true }
         raised.maintain()
@@ -268,7 +268,7 @@ class SnapshotRemovedTableTest {
         val store = RemovedTables()
         commit("a")
         val raised = maintenance(2, store)
-        raised.prepare()
+        raised.prepareWithMembership()
         // Dropped between the read before the mark and the mark: the mark lands, on a record that says removed.
         store.beforeMark = { rebuilding -> if (rebuilding == false) store.gone = true }
         val logger = LoggerFactory.getLogger(SnapshotMaintenance::class.java.name) as Logger
@@ -290,7 +290,7 @@ class SnapshotRemovedTableTest {
         commit("a")
         val maintenance = maintenance(1, store)
         maintenance.removedFrom(type).assert().isNull()
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         maintenance.removedFrom(type).assert().isNull()
         // A status that knows of none answers none.
         SnapshotStatus { false }.removedFrom(type).assert().isNull()

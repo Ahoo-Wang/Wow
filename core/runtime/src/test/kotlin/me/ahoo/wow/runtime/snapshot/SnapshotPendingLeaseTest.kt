@@ -160,7 +160,7 @@ class SnapshotPendingLeaseTest {
             kernel.execute(model(1), Command("c-$id", "r-$id", ref, Add(1)))
             store.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
         }
-        return SnapshotMaintenance(
+        return snapshotMaintenanceWithMembership(
             CONTEXT,
             GROUP,
             "node",
@@ -173,7 +173,7 @@ class SnapshotPendingLeaseTest {
             listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), InMemoryFailureLedger())),
             options,
             time = testScheduler.timeSource,
-        ).also { it.prepare() }
+        ).also { it.prepareWithMembership() }
     }
 
     /** A run's failure names the table, and holds what the store failed its part with. */

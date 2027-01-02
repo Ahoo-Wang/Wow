@@ -118,7 +118,7 @@ internal class SnapshotRepairFixture {
         model: AggregateModel<Counter> = model(),
         apart: Boolean = true,
         node: String = "node-1",
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         node,

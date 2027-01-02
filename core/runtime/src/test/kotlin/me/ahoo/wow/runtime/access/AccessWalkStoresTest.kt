@@ -78,7 +78,7 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
     }
 
     private fun node(id: String, models: List<AggregateModel<Document>>, stores: Map<AggregateType, Store>) =
-        AccessWalking(
+        accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             id,
@@ -154,14 +154,14 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
                 after[up.type]!!.heads.assert().describedAs(case).isNotEqualTo(before[up.type]!!.heads)
 
                 // The log records the walk that is left: a node that starts then runs it.
-                staying.stop()
+                staying.stopWithMembership()
                 stores.getValue(down.type).down = null
                 val successor = node("n-2", models, stores)
                 repeat(2) { successor.maintain() }
                 successor.pending(up.type).assert().describedAs(case).isFalse()
                 stores.getValue(up.type).log.read(up.type.ref("tenant", "a-2"))
                     .collect { it.access.assert().describedAs(case).isEqualTo(access("hr")) }
-                successor.stop()
+                successor.stopWithMembership()
             }
         }
     }
@@ -190,7 +190,7 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
                 failures.assert().describedAs(case).isNotEmpty().allMatch { it is StorageUnavailableException }
                 stores.getValue(up.type).log.accessWalks!!.walk(up.type)!!.completed.assert().describedAs(case).isTrue()
                 node.pending(up.type).assert().describedAs(case).isFalse()
-                node.stop()
+                node.stopWithMembership()
             }
         }
     }

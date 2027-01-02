@@ -122,11 +122,10 @@ class StaleSnapshotRejectionReportingTest : SnapshotSubscriptionFixtures() {
                 leases,
                 listOf(progress),
                 options,
-                { "node-1" },
                 { MaintenanceSkips("shop", Work.SNAPSHOT_REWRITE, { null }, subscriptionName = it) },
                 membership,
             )
-            return checkNotNull(maintenance).prepare()
+            return checkNotNull(maintenance).prepareWithMembership()
         }
     }
 

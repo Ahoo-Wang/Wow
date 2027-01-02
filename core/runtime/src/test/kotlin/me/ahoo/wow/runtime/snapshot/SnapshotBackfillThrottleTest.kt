@@ -152,7 +152,7 @@ class SnapshotBackfillThrottleTest {
             val targets = SnapshotTargets.single(trackedStore)
             checkpointPrimary(targets)
 
-            val maintenance = SnapshotMaintenance(
+            val maintenance = snapshotMaintenanceWithMembership(
                 CONTEXT,
                 GROUP,
                 "node-1",
@@ -171,7 +171,7 @@ class SnapshotBackfillThrottleTest {
                     backfillMaxConcurrentWrites = 1,
                 ),
             )
-            val backfills = maintenance.prepare()
+            val backfills = maintenance.prepareWithMembership()
             backfills.assert().hasSize(2)
             val alphaSub = backfills.single { it.name.contains("#alpha") }
             val betaSub = backfills.single { it.name.contains("#beta") }
@@ -201,7 +201,7 @@ class SnapshotBackfillThrottleTest {
 
             // 10 snapshots/s with writeBatch=1 -> 8 entries take ~700ms, exceeding the 200ms handler timeout by 3.5x.
             // Because admission waits outside AttemptWatch, zero entries time out or park.
-            val maintenance = SnapshotMaintenance(
+            val maintenance = snapshotMaintenanceWithMembership(
                 CONTEXT,
                 GROUP,
                 "node-1",
@@ -221,7 +221,7 @@ class SnapshotBackfillThrottleTest {
                     backfillWriteRate = 10,
                 ),
             )
-            val backfill = maintenance.prepare().single()
+            val backfill = maintenance.prepareWithMembership().single()
             val runtime = SubscriptionRuntime(
                 CheckpointGroup.of(GROUP),
                 log,
@@ -257,7 +257,7 @@ class SnapshotBackfillThrottleTest {
             checkpointPrimary(targets)
 
             // Very slow rate (1 snapshot/s, writeBatch=1) so queued entries would sleep for seconds if not stop-aware.
-            val maintenance = SnapshotMaintenance(
+            val maintenance = snapshotMaintenanceWithMembership(
                 CONTEXT,
                 GROUP,
                 "node-1",
@@ -276,7 +276,7 @@ class SnapshotBackfillThrottleTest {
                     backfillWriteRate = 1,
                 ),
             )
-            val backfill = maintenance.prepare().single()
+            val backfill = maintenance.prepareWithMembership().single()
             val runtime = SubscriptionRuntime(
                 CheckpointGroup.of(GROUP),
                 log,
@@ -326,14 +326,13 @@ class SnapshotBackfillThrottleTest {
                     leases,
                     progress,
                     options,
-                    { "node-1" },
                     { MaintenanceSkips(CONTEXT, Work.SNAPSHOT_REWRITE, { null }, subscriptionName = it) },
                     membership,
                 ),
             )
 
             // Fresh store with existing log entries: firstFill is SUBSCRIPTION (prepare returns no dedicated backfill).
-            maintenance.prepare().assert().isEmpty()
+            maintenance.prepareWithMembership().assert().isEmpty()
             val admission = checkNotNull(ownSub.subscription.admission)
             // After a backfill write incurs rate debt, admission waits while backfilling.
             handleEntry(ownSub, ref1)
@@ -367,7 +366,7 @@ class SnapshotBackfillThrottleTest {
             val targets = SnapshotTargets.single(batchTrackingStore)
             checkpointPrimary(targets)
 
-            val maintenance = SnapshotMaintenance(
+            val maintenance = snapshotMaintenanceWithMembership(
                 CONTEXT,
                 GROUP,
                 "node-1",
@@ -387,7 +386,7 @@ class SnapshotBackfillThrottleTest {
                     backfillWriteRate = 500,
                 ),
             )
-            val backfill = maintenance.prepare().single()
+            val backfill = maintenance.prepareWithMembership().single()
             val runtime = SubscriptionRuntime(
                 CheckpointGroup.of(GROUP),
                 log,

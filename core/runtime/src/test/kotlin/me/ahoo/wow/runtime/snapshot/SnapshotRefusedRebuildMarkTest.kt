@@ -91,7 +91,7 @@ class SnapshotRefusedRebuildMarkTest {
             val store = InMemorySnapshotStore()
             val leases = InMemoryLeaseStore()
             val checkpoints = InMemoryCheckpointStore()
-            val newMaintenance = SnapshotMaintenance(
+            val newMaintenance = snapshotMaintenanceWithMembership(
                 CONTEXT,
                 GROUP,
                 "new-node",
@@ -109,7 +109,7 @@ class SnapshotRefusedRebuildMarkTest {
             val ref = type.ref("tenant", "a")
             kernel.execute(model(1), Command("c-1", "r-1", ref, Add(1)))
             store.save(snapshot("a", version = 1, revision = 1)).written.assert().isTrue()
-            newMaintenance.prepare()
+            newMaintenance.prepareWithMembership()
             newMaintenance.maintain()
             val table = store.table(type)!!
             table.revision.assert().isEqualTo(2)
@@ -132,7 +132,7 @@ class SnapshotRefusedRebuildMarkTest {
                 it.state.assert().contains("\"total\":3")
             }
             store.table(type)!!.rebuilding.assert().isFalse()
-            newMaintenance.stop()
+            newMaintenance.stopWithMembership()
         }
 
     @Test

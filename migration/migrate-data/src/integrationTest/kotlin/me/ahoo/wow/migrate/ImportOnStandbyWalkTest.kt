@@ -21,7 +21,9 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.postgres.PostgresEventLog
 import me.ahoo.wow.runtime.access.AccessSchema
+import me.ahoo.wow.runtime.access.AccessStampOptions
 import me.ahoo.wow.runtime.access.AccessWalking
+import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -66,14 +68,26 @@ class ImportOnStandbyWalkTest {
         runBlocking {
             val nodeLog = log()
             val walkTime = TestTimeSource()
+            val group = LeaseGroup.of("service", type.context)
+            val leases = InMemoryLeaseStore()
+            val membership = ModelMembership(
+                group,
+                "n-1",
+                listOf(NineXExample.orderModel),
+                leases,
+                AccessStampOptions().memberTtl,
+                time = walkTime,
+            )
+            membership.heartbeat()
             val walking = AccessWalking(
                 type.context,
-                LeaseGroup.of("service", type.context),
+                group,
                 "n-1",
                 listOf(NineXExample.orderModel),
                 Kernel(nodeLog),
                 { nodeLog },
-                InMemoryLeaseStore(),
+                leases,
+                membership,
                 time = walkTime,
             )
             // The node's assembly, then its start on standby: its query indexes make sure of the table.

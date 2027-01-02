@@ -54,7 +54,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         runBlocking {
             val n = Node("n", older)
             val n1 = Node("n1", newer)
-            listOf(n, n1).forEach { it.maintenance.prepare() }
+            listOf(n, n1).forEach { it.maintenance.prepareWithMembership() }
             val ref = placed("a")
             leftIncomplete(ref)
 
@@ -74,7 +74,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     fun `node N rewrites the snapshots of a page it can, and node N+1 the one it cannot`(): Unit = runBlocking {
         val n = Node("n", older)
         val n1 = Node("n1", newer)
-        listOf(n, n1).forEach { it.maintenance.prepare() }
+        listOf(n, n1).forEach { it.maintenance.prepareWithMembership() }
         // Stale for a reason of their own, of events node N knows whole.
         val fixable = (1..99).map { placed("a$it", 0, by = older) }
         fixable.forEach { ref ->
@@ -100,7 +100,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     @Test
     fun `node N never writes its state over the complete snapshot of the version, though that is marked stale`(): Unit =
         runBlocking {
-            val n = Node("n", older).also { it.maintenance.prepare() }
+            val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
             val ref = placed("a")
             val complete = snapshotBy(newer, ref).copyWith(epoch = 1)
             store.save(complete).written.assert().isTrue()
@@ -115,7 +115,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     @Test
     fun `node N rewrites a snapshot behind the log or of another state revision, and leaves it stale`(): Unit =
         runBlocking {
-            val n = Node("n", older).also { it.maintenance.prepare() }
+            val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
             val behind = placed("behind")
             leftIncomplete(behind)
             commit(newer, behind, DISCOUNT)
@@ -142,7 +142,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         val n = Node("n", older)
         // Its replay fails where the older version, which leaves the field out, has none.
         val n1 = Node("n1", newer(unreadable = 4))
-        listOf(n, n1).forEach { it.maintenance.prepare() }
+        listOf(n, n1).forEach { it.maintenance.prepareWithMembership() }
         val parked = placed("parked", 4)
         leftIncomplete(parked)
         n1.round()
@@ -166,7 +166,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     @Test
     fun `with no newer node left, node N should try an incomplete snapshot again ever less often, never giving up`():
         Unit = runBlocking {
-        val n = Node("n", older).also { it.maintenance.prepare() }
+        val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
         val ref = placed("a")
         leftIncomplete(ref)
 
@@ -183,7 +183,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
 
     @Test
     fun `node N should start over at the shortest wait once it rewrote a snapshot`(): Unit = runBlocking {
-        val n = Node("n", older).also { it.maintenance.prepare() }
+        val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
         val lacking = placed("lacking")
         leftIncomplete(lacking)
         n.rounds(1.hours)
@@ -204,7 +204,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     @Test
     fun `node N should try at once when the table was claimed at another revision and is its own again`(): Unit =
         runBlocking {
-            val n = Node("n", older).also { it.maintenance.prepare() }
+            val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
             val ref = placed("a")
             leftIncomplete(ref)
             n.rounds(1.hours)
@@ -224,7 +224,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
 
     @Test
     fun `an incomplete snapshot should not keep node N from those behind it`(): Unit = runBlocking {
-        val n = Node("n", older, SnapshotOptions(rebuildPageSize = 2)).also { it.maintenance.prepare() }
+        val n = Node("n", older, SnapshotOptions(rebuildPageSize = 2)).also { it.maintenance.prepareWithMembership() }
         val lacking = listOf("a", "b").map { placed(it) }
         lacking.forEach { leftIncomplete(it) }
         val fixable = listOf("c", "d").map { placed(it, 0, by = older) }
@@ -245,7 +245,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         val n1 = Node("n1", newer)
         listOf(n, n1).forEach {
             it.maintenance.membership.heartbeat()
-            it.maintenance.prepare()
+            it.maintenance.prepareWithMembership()
         }
         val ref = placed("a")
         // Written before the model declared the attribute: what the rebuild is asked for.
@@ -271,7 +271,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     fun `node N should give up the lease between two runs of one scan too, and try each snapshot once in it`(): Unit =
         runBlocking {
             val options = SnapshotOptions(rebuildPageSize = 1, rebuildMaxPages = 1)
-            val n = Node("n", older, options).also { it.maintenance.prepare() }
+            val n = Node("n", older, options).also { it.maintenance.prepareWithMembership() }
             val refs = listOf("a", "b", "c").map { placed(it) }
             refs.forEach { leftIncomplete(it) }
 
@@ -288,7 +288,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     @Test
     fun `a run that fails behind an incomplete snapshot should give up the lease, and go on where it failed`(): Unit =
         runBlocking {
-            val n = Node("n", older).also { it.maintenance.prepare() }
+            val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
             val lacking = placed("a")
             leftIncomplete(lacking)
             val busy = placed("b", 0, by = older)
@@ -311,7 +311,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     /** A node of N+1 wrote a rule node N cannot read, say: its load answers null, as of no snapshot. */
     @Test
     fun `node N should leave a stored snapshot it cannot read`(): Unit = runBlocking {
-        val n = Node("n", older).also { it.maintenance.prepare() }
+        val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
         val ref = placed("a")
         val complete = snapshotBy(newer, ref).copyWith(epoch = 1)
         store.save(complete).written.assert().isTrue()
@@ -332,7 +332,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
             val fixed = Node("n1-fixed", newer)
             listOf(n, broken, fixed).forEach {
                 it.maintenance.membership.heartbeat()
-                it.maintenance.prepare()
+                it.maintenance.prepareWithMembership()
             }
             val ref = placed("a", 4)
             leftIncomplete(ref)
@@ -363,7 +363,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         Unit = runBlocking {
         val n = Node("n", older)
         val n1 = Node("n1", newer)
-        listOf(n, n1).forEach { it.maintenance.prepare() }
+        listOf(n, n1).forEach { it.maintenance.prepareWithMembership() }
         val first = placed("a")
         val second = placed("b")
         leftIncomplete(first)
@@ -393,7 +393,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     @Test
     fun `a node that gives the field up in JsonIgnoreProperties should seal a table an older node left`(): Unit =
         runBlocking {
-            val n = Node("n", older).also { it.maintenance.prepare() }
+            val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
             val ref = placed("a")
             leftIncomplete(ref)
             n.round()
@@ -405,7 +405,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
                 decide<Place>(Creation.ALLOWED) { _, body -> Decision.events(GivingUpPlaced(body.amount)) }
                 evolve<GivingUpPlaced>(PLACED) { total += it.amount }
             }
-            val fixed = Node("n-fixed", givingUp).also { it.maintenance.prepare() }
+            val fixed = Node("n-fixed", givingUp).also { it.maintenance.prepareWithMembership() }
             fixed.round()
 
             rebuilding().assert().isFalse()
@@ -417,7 +417,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
 
     @Test
     fun `more than 128 distinct left-out fields across snapshots should collapse to star`(): Unit = runBlocking {
-        val n = Node("n", older).also { it.maintenance.prepare() }
+        val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
         // Commit 3 aggregates with 50 distinct unknown fields each (150 > 128).
         repeat(3) { batch ->
             val ref = placed("many-$batch", 0, by = older)

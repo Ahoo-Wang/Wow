@@ -106,7 +106,7 @@ class PartialStateAccessStampingTest {
         olderKernel.execute(older, Command("c-2", "r-2", ref, Touch("ping"), scope = Scope("alice")))
 
         // 3. AccessStamping and AccessWalking on the older node process stream 2.
-        val olderWalking = AccessWalking(
+        val olderWalking = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("svc", "office"),
             "old-node",
@@ -142,7 +142,7 @@ class PartialStateAccessStampingTest {
     /** `wow.access` of a node of [model], over the stores the nodes share, for the partition they take in turn. */
     private inner class Follower(private val model: AggregateModel<Document>) {
         private val kernel = Kernel(log, EventCodec())
-        private val walking = AccessWalking(
+        private val walking = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("svc", "office"),
             "node",

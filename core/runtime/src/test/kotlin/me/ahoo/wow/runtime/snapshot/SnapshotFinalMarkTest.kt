@@ -128,7 +128,7 @@ class SnapshotFinalMarkTest {
         store: SnapshotStore,
         skips: Boolean = true,
         pages: Int = 20,
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         "node",
@@ -179,7 +179,7 @@ class SnapshotFinalMarkTest {
             val a = stored(store, "a", 1, revision = 1)
             val b = stored(store, "b", 2, revision = 1)
             val raised = maintenance(model(2), store, skips = false)
-            raised.prepare()
+            raised.prepareWithMembership()
             // Just before finish CAS, a stale mark and marks bump land on `a`.
             store.beforeFinish = {
                 store.memory.markStale(a).assert().isTrue()
@@ -202,7 +202,7 @@ class SnapshotFinalMarkTest {
             val a = stored(store, "a", 1, revision = 2, epoch = 1)
             val parked = listOf("p1", "p2", "p3").map { stored(store, it, POISON, revision = 1) }
             val raised = maintenance(model(2, poisoned = true), store)
-            raised.prepare()
+            raised.prepareWithMembership()
             store.beforePage = { after ->
                 if (after == parked[1]) {
                     store.beforePage = {}
@@ -227,7 +227,7 @@ class SnapshotFinalMarkTest {
         val store = HookedStore()
         val a = stored(store, "a", 1, revision = 1)
         val raised = maintenance(model(2), store)
-        raised.prepare()
+        raised.prepareWithMembership()
         store.beforeFinish = {
             val current = checkNotNull(store.memory.table(type))
             store.memory.replace(type, current, current.claimed(3, "")).assert().isTrue()
@@ -248,7 +248,7 @@ class SnapshotFinalMarkTest {
         val store = HookedStore()
         stored(store, "a", 1, revision = 1)
         val raised = maintenance(model(2), store)
-        raised.prepare()
+        raised.prepareWithMembership()
         store.beforeFinish = { store.gone = true }
         raised.maintain()
         raised.removedFrom(type).assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
@@ -269,7 +269,7 @@ class SnapshotFinalMarkTest {
             stored(store, "a", 1, revision = 1)
             val p1 = stored(store, "p1", POISON, revision = 1)
             val raised = maintenance(model(2, poisoned = true), store)
-            raised.prepare()
+            raised.prepareWithMembership()
             store.beforePage = { after ->
                 if (after == type.ref("tenant", "a")) {
                     store.beforePage = {}

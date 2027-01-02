@@ -377,7 +377,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             val head = checkNotNull(log.head(nonEmpty))
             val checkpoints = CountingCheckpoints()
             val progress = LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger())
-            val walking = AccessWalking(
+            val walking = accessWalkingWithMembership(
                 "office",
                 OFFICE,
                 "n-1",
@@ -429,7 +429,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             val head = checkNotNull(log.head(0))
             val checkpoints = CountingCheckpoints()
             val progress = LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger())
-            val walking = AccessWalking(
+            val walking = accessWalkingWithMembership(
                 "office",
                 OFFICE,
                 "n-1",
@@ -503,7 +503,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                     return held.acquire(group, partition, owner, ttl)
                 }
             }
-            fun node(id: String) = AccessWalking(
+            fun node(id: String) = accessWalkingWithMembership(
                 "office",
                 OFFICE,
                 id,
@@ -681,7 +681,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             val checkpoints = InMemoryCheckpointStore()
             suspend fun passes(position: Long) =
                 checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of(AccessStamping.NAME, 0, position)))
-            val walking = AccessWalking(
+            val walking = accessWalkingWithMembership(
                 "office", OFFICE, "n-1", listOf(model), Kernel(stuck), { stuck }, leases, options,
                 progressOf = { LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger()) },
                 time = walkTime,
@@ -757,7 +757,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             memoModel.type to LogProgress(OFFICE, memoLog, memoCheckpoints, InMemoryFailureLedger()),
         )
         val logs = mapOf(type to docLog, memoModel.type to memoLog)
-        val walking = AccessWalking(
+        val walking = accessWalkingWithMembership(
             "office",
             OFFICE,
             "n-1",

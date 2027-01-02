@@ -86,7 +86,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
             override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
                 super.aggregates(type, after, limit).also { time += 100.milliseconds }
         }
-        val dying = AccessWalking(
+        val dying = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",
@@ -105,7 +105,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         recorded.assert().isBetween(1, ids.size - 1)
 
         val taking = Recording(log)
-        val next = AccessWalking(
+        val next = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-2",
@@ -148,7 +148,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         val logger = LoggerFactory.getLogger(LoopReport::class.java) as Logger
         val warnings = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(warnings)
-        val walking = AccessWalking(
+        val walking = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",
@@ -167,7 +167,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         )
         broken = true
         val scope = CoroutineScope(Dispatchers.Default)
-        walking.enter(scope)
+        walking.enterMembership(scope)
         walking.start(scope)
         // Multiple runs failed, logged once at WARN while the loop keeps trying.
         eventually { attempts.get() >= 2 }
@@ -183,7 +183,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         broken = false
         eventually(5.seconds) { log.accessWalks.walk(type)?.completed == true }
         leases.members("service", "office#model").map { it.node }.assert().containsExactly("n-1")
-        walking.stop()
+        walking.stopWithMembership()
         leases.members("service", "office#model").assert().isEmpty()
         scope.cancel()
         walking.toString().assert().isEqualTo("AccessWalking(office)")
@@ -208,7 +208,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         reportLogger.addAppender(logged)
         walkLogger.addAppender(logged)
         val fatals = NodeFatals("node-1")
-        val walking = AccessWalking(
+        val walking = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",
