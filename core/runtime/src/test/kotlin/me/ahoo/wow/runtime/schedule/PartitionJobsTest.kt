@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.schedule
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
@@ -45,6 +44,7 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
 
@@ -118,7 +118,7 @@ class PartitionJobsTest {
             inLine.startPartition(other)
             eventually { sent.size == 3 }
             inLine.stop()
-            // Sent in order within a partition, the SYSTEM instance's first; a TENANT job's instances are its tenants'.
+            // Each instance in a partition runs in its own coroutine; a TENANT job's instances are its tenants'.
             sent.filter { it.first == system }.assert().containsExactly(system to EnableJob("nightly"))
             sent.map { it.first.id }.toSet().assert().containsExactlyInAnyOrder(
                 "nightly",
@@ -157,32 +157,35 @@ class PartitionJobsTest {
         }
 
     @Test
-    fun `a hand-off cancels what the partition has not sent, and a second start sends nothing more`(): Unit =
+    fun `a hand-off cancels in-flight sends in the partition, and a second start sends nothing more`(): Unit =
         runBlocking {
-            val reached = CompletableDeferred<Unit>()
-            val cancelled = CompletableDeferred<Throwable>()
+            val system = ScheduleJobModel.refOf("shop", "nightly")
+            val home = Partitioner.partitionOf(system, PARTITIONS)
+            val shard = ScheduleJobModel.shardRef("shop", "sweep", home, PARTITIONS)
+            val cancelled = AtomicInteger()
             val held = checkNotNull(
                 of { command ->
                     sent += command.ref to command.body
-                    reached.complete(Unit)
                     try {
                         awaitCancellation()
                     } catch (stopped: CancellationException) {
-                        cancelled.complete(stopped)
+                        cancelled.incrementAndGet()
                         throw stopped
                     }
                 },
             )
-            val home = Partitioner.partitionOf(ScheduleJobModel.refOf("shop", "nightly"), PARTITIONS)
             held.startPartition(home)
             // Bounded, so that a sender that sends nothing fails the test instead of hanging it.
-            withTimeout(10.seconds) { reached.await() }
+            withTimeout(10.seconds) { eventually { sent.size == 2 } }
             held.startPartition(home)
             held.partitions.assert().containsExactly(home)
             held.stopPartition(home)
-            // The send in flight was cancelled, and the partition's SHARDED instance, after it, never sent.
-            cancelled.isCompleted.assert().isTrue()
-            sent.assert().containsExactly(ScheduleJobModel.refOf("shop", "nightly") to EnableJob("nightly"))
+            // Both instances' in-flight sends were cancelled, and the second startPartition launched no duplicate send.
+            cancelled.get().assert().isEqualTo(2)
+            sent.assert().containsExactlyInAnyOrder(
+                system to EnableJob("nightly"),
+                shard to EnableJob("sweep"),
+            )
             held.partitions.assert().isEmpty()
         }
 

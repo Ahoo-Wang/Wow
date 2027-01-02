@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
@@ -32,6 +33,7 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.traceContext
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -46,27 +48,26 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * A send its wait left, at the deadline or with its caller, runs on to its own end, as an execution its waiter left
  * does: the command may be written all the same, which the answer says, and a failure is logged, the client's own
- * give-up included. Cancelled, it would end as a cancellation whatever the broker did. The node counts those sends
- * ([WaitRegistry.sendsLeft]) and holds at most [maxLeft] of them, the waits' own limit: at it, a command for a command
- * topic is answered at once as busy and starts no send, while a command that goes to no topic is not affected. Without
- * that bound, a broker that does not answer would let the node pile up a send for every command its clients send in
- * `max.block.ms`, since nothing holds their callers any more. The bound is checked, not reserved: sends started
- * together may pass it by as many as were started at once.
+ * give-up included. Cancelled, it would end as a cancellation whatever the broker did. The node reserves a permit for
+ * each send before starting it ([WaitRegistry.sendsInFlight]) and holds at most [maxInFlight] in flight at once, the
+ * waits' own limit: at it, a command for a command topic is answered at once as busy and starts no send, while a
+ * command that goes to no topic is not affected. Without that pre-send reservation, a broker that stalls would let
+ * concurrent callers (including `ACCEPTED`-only waits that register no wait) exceed the node's ceiling.
  */
 internal class RelayedSends(
     private val clock: Clock,
     private val executions: CoroutineScope,
     private val registry: WaitRegistry,
-    /** The most sends that outlived their waits the node holds ([WaitOptions.maxRegistered]). */
-    private val maxLeft: Int,
+    /** The most sends to command topics the node holds in flight at once ([WaitOptions.maxRegistered]). */
+    private val maxInFlight: Int,
     private val observer: Observer,
 ) {
     /**
      * Writes [command] to [relay]'s command topic with [wait] (the topic router, or a peer's topic);
      * null once the broker acknowledged it, else its result at ACCEPTED, FAILED: [ResultCodes.UNKNOWN] when the
      * send failed, the command perhaps written all the same, or [ResultCodes.WAIT_TIMEOUT] at [deadline]. Either way a
-     * retry with the same request id is safe. [ResultCodes.BUSY] at once, with no send started, when the node holds
-     * [maxLeft] sends that outlived their waits.
+     * retry with the same request id is safe. [ResultCodes.BUSY] at once, with no send started, when the node already
+     * holds [maxInFlight] sends in flight.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever the producer throws, the command may or may not be written.
     suspend fun sendThrough(
@@ -76,19 +77,25 @@ internal class RelayedSends(
         wait: WaitContext?,
         deadline: Long,
     ): CommandResult? {
+        currentCoroutineContext().ensureActive()
         val accepted = { reachedResult(command, function, Hop.accepted(command.ref.type.context), clock.millis()) }
-        if (!registry.sendsBelow(maxLeft)) {
+        if (!registry.tryAcquireSend(maxInFlight)) {
             observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.BUSY))
             return accepted().failed(
                 ResultCodes.BUSY,
-                "The node holds the $maxLeft sends to command topics it allows that outlived their waits, the broker " +
-                    "not having answered them; the command was not sent. Retry it later.",
+                "The node holds the $maxInFlight sends to command topics it allows in flight, the broker not having " +
+                    "answered them; the command was not sent. Retry it later.",
             )
         }
-        val sending = executions.asyncRecorded(currentCoroutineContext().traceContext) { relay.send(command, wait) }
+        val sending = startPermittedSend(relay, command, wait)
+        var waiterLeft = false
         val sent = try {
             withTimeoutOrNull((deadline - clock.millis()).coerceAtLeast(0).milliseconds) { sending.await() }
+                .also { if (it == null) waiterLeft = true }
         } catch (cancelled: CancellationException) {
+            if (!sending.isCompleted) {
+                waiterLeft = true
+            }
             throw cancelled
         } catch (failure: Exception) {
             logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
@@ -101,8 +108,8 @@ internal class RelayedSends(
                     "with the same request id.",
             )
         } finally {
-            if (!sending.isCompleted) {
-                left(sending, command, relay)
+            if (waiterLeft) {
+                logFailureAfterWait(sending, command, relay)
             }
         }
         return if (sent == null) {
@@ -115,9 +122,29 @@ internal class RelayedSends(
         }
     }
 
-    /** Counts [sending], left by its wait, until it ends, and logs its failure then: nobody else reads it. */
-    private fun left(sending: Deferred<Unit>, command: Command<*>, relay: CommandRelay) {
-        registry.left(sending)
+    @Suppress("TooGenericExceptionCaught") // Releases the reserved permit on any synchronous launch failure.
+    private suspend fun startPermittedSend(
+        relay: CommandRelay,
+        command: Command<*>,
+        wait: WaitContext?,
+    ): Deferred<Unit> {
+        val released = AtomicBoolean(false)
+        val releasePermit: (Throwable?) -> Unit = {
+            if (released.compareAndSet(false, true)) {
+                registry.releaseSend()
+            }
+        }
+        return try {
+            executions.asyncRecorded(currentCoroutineContext().traceContext) { relay.send(command, wait) }
+                .also { it.invokeOnCompletion(releasePermit) }
+        } catch (failure: Throwable) {
+            releasePermit(failure)
+            throw failure
+        }
+    }
+
+    /** Logs [sending]'s failure once it ends after its wait left it: nobody else reads it. */
+    private fun logFailureAfterWait(sending: Deferred<Unit>, command: Command<*>, relay: CommandRelay) {
         sending.invokeOnCompletion { failure ->
             if (failure != null && failure !is CancellationException) {
                 logger.warn(FailureReasons.DEFAULT.forLog(failure)) {

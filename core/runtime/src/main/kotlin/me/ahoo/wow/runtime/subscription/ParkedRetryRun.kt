@@ -142,7 +142,7 @@ internal class ParkedRetryRun(
             leaseLost(pass)
             return
         }
-        pass.parked = finishStopped(pass.ref, pass.item, pass.named(), stopped, retried)
+        finishStopped(pass, stopped, retried)
     }
 
     /**
@@ -155,7 +155,8 @@ internal class ParkedRetryRun(
             leaseLost(pass)
             return
         }
-        restoreParked(pass.ref, pass.item, writes.unrecoverable(pass.named(), gone))
+        val skipOnly = writes.unrecoverable(pass.named(), gone).also { pass.parked = it }
+        restoreParked(pass.ref, pass.item, skipOnly)
         pass.item.result.complete(RetryOutcome.PARKED)
     }
 
@@ -499,17 +500,14 @@ internal class ParkedRetryRun(
     }
 
     /**
-     * Persists a retry or replay that stopped at [stopped], restores its parked state, completes [item], emits a
-     * live-park notice after state restoration when a replay created a new parking (#8119), and signals [stopped]'s
-     * wait hop with its failure or rejection (#10766).
+     * Persists a retry or replay of [pass] that stopped at [stopped], updates [Pass.parked] before any further
+     * suspension so a late stop keeps the reparked row, restores its parked state, completes the item, emits a
+     * live-park notice when a replay created a new parking (#8119), and signals [stopped]'s wait hop (#10766).
      */
-    private suspend fun finishStopped(
-        ref: AggregateRef,
-        item: LaneItem.Retry,
-        parked: ParkedAggregate,
-        stopped: RetryStopped,
-        retried: RetryWalk.Retried?,
-    ): ParkedAggregate {
+    private suspend fun finishStopped(pass: Pass, stopped: RetryStopped, retried: RetryWalk.Retried?) {
+        val ref = pass.ref
+        val item = pass.item
+        val parked = pass.named()
         synchronized(lock) {
             // Copies of the entries handled here that the tail delivers later are skipped.
             retried?.let {
@@ -524,13 +522,13 @@ internal class ParkedRetryRun(
         // Its position is the lowest unhandled offset across a state topic's buffered window (#8230).
         val (reparked, changed) =
             writes.repark(ref, stopped.failure, parked.tokenInPartition, stopped.from, stopped.position)
+        pass.parked = reparked
         restoreParked(ref, item, reparked)
         item.result.complete(RetryOutcome.PARKED)
         if (item.replay && changed) {
             tellParked(reparked)
         }
         stopped.entry?.let { hops.signal(it, Result.failure(stopped.failure)) }
-        return reparked
     }
 
     /**

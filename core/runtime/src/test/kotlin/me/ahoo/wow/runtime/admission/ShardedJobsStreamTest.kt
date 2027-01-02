@@ -23,6 +23,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
@@ -60,6 +61,10 @@ import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.Observation
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.observation.TraceContext
+import me.ahoo.wow.spi.observation.trace
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.wait.Origin
@@ -578,5 +583,122 @@ class ShardedJobsStreamTest {
         result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         result.error!!.extensions.assert().isEqualTo(mapOf("taken" to 1, "total" to 2))
         result.error!!.message.assert().contains("1 of 2").doesNotContain("sweep~")
+    }
+
+    @Test
+    fun `derived shard commands preserve sourceAppendId, decidedAt, and caller metadata`() {
+        val jobRef = AggregateType("shop", ScheduleJobs.AGGREGATE).ref(Caller.DEFAULT_TENANT, sweep.name)
+        val entry = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to 2)).find("shop", sweep.name)!!
+        val scope = Scope(ownerId = "owner-1", spaceId = "space-1")
+        val headers = mapOf("x-req" to "req-meta")
+        val causation = Causation("root-cmd", "shop/default/order-1@2")
+        val operator = Operator.of("op-1", Caller.DEFAULT_TENANT, actedElsewhere = true)
+        val wait = WaitPlan.COMMITTED.within(500.milliseconds)
+
+        var seq = 0
+        val timedParent = Command(
+            id = "parent-timed",
+            requestId = "req-timed",
+            ref = jobRef,
+            body = EnableJob(sweep.name),
+            expectedVersion = 3,
+            scope = scope,
+            headers = headers,
+            causation = causation,
+            operator = operator,
+            wait = wait,
+            assigned = true,
+            decidedAt = 1_700_000_123_456L,
+            sourceAppendId = "append-42",
+        )
+        val timedShards = ShardedJobs.shardCommands(timedParent, entry) { "shard-${++seq}" }
+        timedShards.size.assert().isEqualTo(2)
+        timedShards.forEachIndexed { partition, shard ->
+            shard.id.assert().isEqualTo("shard-${partition + 1}")
+            shard.requestId.assert().isEqualTo(ShardedJobs.shardRequestId("req-timed", partition))
+            shard.ref.assert().isEqualTo(ScheduleJobModel.shardRef("shop", sweep.name, partition, 2))
+            shard.body.assert().isEqualTo(timedParent.body)
+            shard.expectedVersion.assert().isNull()
+            shard.scope.assert().isEqualTo(scope)
+            shard.headers.assert().isEqualTo(headers)
+            shard.causation.assert().isEqualTo(causation)
+            shard.operator.assert().isEqualTo(operator)
+            shard.wait.assert().isEqualTo(wait)
+            shard.caller.assert().isNull()
+            shard.assigned.assert().isTrue()
+            shard.decidedAt.assert().isEqualTo(1_700_000_123_456L)
+            shard.sourceAppendId.assert().isEqualTo("append-42")
+        }
+
+        val caller = Caller.of(Caller.DEFAULT_TENANT, scope = scope, subject = "operator", roles = setOf("ops"))
+        val callerParent = Command(
+            id = "parent-caller",
+            requestId = "req-caller",
+            ref = jobRef,
+            body = EnableJob(sweep.name),
+            expectedVersion = 1,
+            caller = caller,
+            decidedAt = 1_700_000_999_000L,
+        )
+        ShardedJobs.shardCommands(callerParent, entry) { "caller-shard-${++seq}" }.forEach { shard ->
+            shard.expectedVersion.assert().isNull()
+            shard.caller.assert().isEqualTo(caller)
+            shard.decidedAt.assert().isEqualTo(1_700_000_999_000L)
+            shard.sourceAppendId.assert().isNull()
+        }
+    }
+
+    @Test
+    fun `sharded job dispatch propagates admission trace context to every shard`(): Unit = runBlocking {
+        val traceFields = mapOf("traceparent" to "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+        val observedTraces = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Map<String, String>>>()
+        val traceContext = object : TraceContext() {
+            override val fields: Map<String, String> = traceFields
+        }
+        val observer = object : Observer {
+            override fun admitting(
+                context: String,
+                aggregate: String,
+                command: String,
+                trace: Map<String, String>,
+            ): Observation = object : Observation {
+                override val context = traceContext
+            }
+        }
+        val waits = WaitRegistry()
+        val coordinator = WaitCoordinator(
+            Executor(Kernel(InMemoryEventLog(partitions = 2))),
+            waits,
+            SubscriptionDirectory.NONE,
+            LocalSignalSender("node-1", waits),
+            Origin("shop-service", "node-1"),
+            router = CommandRouter { _, command, _, local ->
+                observedTraces += command.ref.id to kotlin.coroutines.coroutineContext.trace
+                local()
+            },
+            observer = observer,
+        )
+        val gw = CommandGateway(
+            ModelRegistry(listOf(ScheduleJobModel.model("shop", listOf(sweep)))),
+            mapOf("shop" to coordinator),
+            committed = CommittedRequests.NONE,
+            policies = WritePolicies.NONE,
+            observer = observer,
+            shardedJobs = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to 2)),
+        )
+        val dispatched = gw.execute(
+            ServerCommandRequest(
+                context = "shop",
+                aggregate = ScheduleJobs.AGGREGATE,
+                command = ScheduleJobs.ENABLE_JOB,
+                body = CommandBody.Value(EnableJob(sweep.name)),
+                caller = Caller.of(Caller.DEFAULT_TENANT, subject = "operator"),
+                aggregateId = sweep.name,
+                trace = traceFields,
+            ),
+        )
+        dispatched.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        observedTraces.size.assert().isEqualTo(2)
+        observedTraces.forEach { (_, shardTrace) -> shardTrace.assert().isEqualTo(traceFields) }
     }
 }

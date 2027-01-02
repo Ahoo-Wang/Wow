@@ -141,14 +141,27 @@ class ParkedAggregates(private val ledger: FailureLedger) {
 
     /**
      * Replaces where [token]'s aggregate is parked and why while the standing entry matches [token]. Keeps retry
-     * state; keeps an operator request only when `entry.parkingId == current.parkingId` (re-home or advance), clearing
-     * it on a new parking id. Unschedules and increments revision.
+     * state, and keeps the standing entry's recoverability unless [unrecoverable] marks the failure
+     * [Recoverable.UNRECOVERABLE] in the same write (clearing any unrecognized recoverability mark); keeps an operator
+     * request only when `entry.parkingId == current.parkingId` (re-home or advance), clearing it on a new parking id.
+     * Unschedules and increments revision.
      */
-    suspend fun repark(token: ParkingToken, entry: ParkedAggregate): Parking {
+    suspend fun repark(
+        token: ParkingToken,
+        entry: ParkedAggregate,
+        unrecoverable: Boolean = false,
+    ): Parking {
         require(token.subscription == entry.subscription && token.ref == entry.ref) {
             "A repark token (${token.subscription}, ${token.ref}) must match entry (${entry.subscription}, ${entry.ref})."
         }
-        return change(token) { current -> current.placedAs(entry) }
+        return change(token) { current ->
+            val placed = current.placedAs(entry)
+            if (unrecoverable) {
+                placed.copyWith(recoverable = Recoverable.UNRECOVERABLE, unknownRecoverable = null)
+            } else {
+                placed
+            }
+        }
     }
 
     /**

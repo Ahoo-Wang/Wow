@@ -134,7 +134,7 @@ class ShardedJobs private constructor(
          */
         internal fun shardCommands(parent: Command<*>, entry: Entry, nextId: () -> String): List<Command<*>> =
             (0 until entry.partitions).map { partition ->
-                Command(
+                parent.copyWith(
                     id = nextId(),
                     requestId = shardRequestId(parent.requestId, partition),
                     ref = ScheduleJobModel.shardRef(
@@ -143,14 +143,7 @@ class ShardedJobs private constructor(
                         partition,
                         entry.partitions,
                     ),
-                    body = parent.body,
                     expectedVersion = null,
-                    scope = parent.scope,
-                    headers = parent.headers,
-                    causation = parent.causation,
-                    operator = parent.operator,
-                    wait = parent.wait,
-                    caller = parent.caller,
                 )
             }
 
