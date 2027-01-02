@@ -371,6 +371,7 @@ class ClusterReadersTest {
             "resolvedParkingIds": [],
             "retries": 3,
             "retrySpec": {"claimTtl": "PT1M", "initialBackoff": "PT5S", "maxRetries": 5},
+            "revision": 1,
             "service": "eshop-payment-service",
             "skipOnly": false,
             "status": "$status",
