@@ -14,13 +14,13 @@
 package me.ahoo.wow.postgres.query
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.cancelQueryInBackground
 import me.ahoo.wow.postgres.finishTransaction
@@ -36,22 +36,18 @@ import java.sql.ResultSet
 import java.sql.SQLException
 import java.time.Duration
 import java.util.concurrent.Semaphore
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Streams rows of [statement] lazily inside a `REPEATABLE READ, READ ONLY` transaction using a PostgreSQL server-side
- * portal ([fetchSize]), reading one row per emission on [dispatcher] so residual operators (such as
- * `maxResidualGroups`) can stop after at most the probe rows they need and immediately release `ResultSet`,
- * `PreparedStatement`, and `Connection` without materializing unbounded result sets.
+ * portal ([fetchSize]) so residual operators (`maxResidualGroups`) stop after at most the probe rows they need.
  *
- * The transaction bound (`SET TRANSACTION ...; SET LOCAL ...`) is sent on its own before preparing [statement], so
- * pgjdbc executes a single-statement query and honors [fetchSize] with a real server-side cursor. Normal completion
- * commits interruptibly before leaving the flow so a stalled commit reply still honors the query deadline. When
- * [onMissingTable] is provided and `42P01` occurs, the aborted transaction is rolled back and its connection returned
- * to the pool before [onMissingTable] runs (so single-connection pools never deadlock and an aborted transaction is
- * never committed).
+ * The transaction bound is executed separately so pgjdbc sends a single-statement query and honors [fetchSize].
+ * Normal completion commits interruptibly via [onSqlException]; resource cleanup always runs on one exclusive owner
+ * thread while a watchdog only aborts stalled sockets. On `42P01`, the transaction is rolled back and released before
+ * [onMissingTable] runs interruptibly on [dispatcher].
  */
 @Suppress("LongParameterList")
 internal fun <T> streamReadQuery(
@@ -67,37 +63,28 @@ internal fun <T> streamReadQuery(
     if (timeout != null && !timeout.isPositive) throw StorageTimeoutException(timeout)
     val state = StreamState()
     try {
-        val resultSet = openStream(
-            state = state,
-            dataSource = dataSource,
-            dispatcher = dispatcher,
-            timeout = timeout,
-            fetchSize = fetchSize,
-            statement = statement,
-            handleMissingTable = onMissingTable != null,
-            onSqlException = onSqlException,
+        val rs = openStream(
+            state,
+            dataSource,
+            dispatcher,
+            timeout,
+            fetchSize,
+            statement,
+            onMissingTable != null,
+            onSqlException,
         )
-        if (resultSet != null) {
+        if (rs != null) {
             while (true) {
-                val next = nextStreamRow(state, resultSet, dispatcher, onSqlException, map) ?: break
-                emit(next)
+                emit(nextStreamRow(state, rs, dispatcher, onSqlException, map) ?: break)
             }
-            commitAndCloseStream(state, dispatcher)
+            commitStream(state, dispatcher, onSqlException)
         }
     } finally {
-        if (state.closePhase.get() == ClosePhase.OPEN) {
-            state.connection?.let { releaseUncommittedStream(dispatcher, state, it) }
-        }
+        state.connection?.let { releaseStream(state, it) }
     }
     if (state.missingTable && onMissingTable != null) {
         dispatcher.jdbcRead(onMissingTable)
     }
-}
-
-private enum class ClosePhase {
-    OPEN,
-    CLOSING,
-    ABORTED,
 }
 
 private class StreamState {
@@ -107,8 +94,9 @@ private class StreamState {
     var prepared: PreparedStatement? = null
     var rows: ResultSet? = null
     var missingTable: Boolean = false
+    var committed: Boolean = false
     var readInterrupted: Boolean = false
-    val closePhase = AtomicReference(ClosePhase.OPEN)
+    val released = AtomicBoolean(false)
 }
 
 @Suppress("LongParameterList")
@@ -128,11 +116,8 @@ private suspend fun openStream(
     state.executor = queryExecutorOf(conn)
     conn.autoCommit = false
     executeOnStream(state, handleMissingTable, onSqlException) {
-        val bound = PostgresTimeouts.transactionBound(
-            conn,
-            timeout?.let(PostgresQueryBackend::statementTimeout),
-            readOnly = true,
-        )
+        val stmtTimeout = timeout?.let(PostgresQueryBackend::statementTimeout)
+        val bound = PostgresTimeouts.transactionBound(conn, stmtTimeout, readOnly = true)
         conn.createStatement().use { it.execute(bound.alone) }
         val stmt = statement.prepare(conn)
         state.prepared = stmt
@@ -153,40 +138,21 @@ private suspend fun <T> nextStreamRow(
     }
 }
 
-/**
- * Commits and closes a cleanly exhausted stream interruptibly on [dispatcher] so a stalled `COMMIT` reply honors the
- * query timeout and caller cancellation rather than blocking indefinitely inside [NonCancellable].
- */
-private suspend fun commitAndCloseStream(state: StreamState, dispatcher: CoroutineDispatcher) {
+private suspend fun commitStream(
+    state: StreamState,
+    dispatcher: CoroutineDispatcher,
+    onSqlException: (SQLException) -> Exception,
+) {
     val connection = state.connection ?: return
     runStreamRead(state, dispatcher) {
-        var failure: Throwable? = null
-        state.rows?.let { failure = suppressCleanup(failure) { it.close() } }
-        state.prepared?.let { failure = suppressCleanup(failure) { it.close() } }
-        var committed = false
-        if (failure == null) {
-            failure = suppressCleanup(null) {
-                connection.commit()
-                committed = true
-            }
-        }
-        if (state.closePhase.compareAndSet(ClosePhase.OPEN, ClosePhase.CLOSING)) {
-            failure = suppressCleanup(failure) {
-                finishTransaction(connection, committed, state.originalAutoCommit, primary = null)
-            }
-            failure = suppressCleanup(failure) { connection.close() }
-        }
-        if (failure != null) {
-            throw (failure as? SQLException)?.let(PostgresFailures::translate) ?: failure
+        executeOnStream(state, handleMissingTable = false, onSqlException = onSqlException) {
+            connection.commit()
+            state.committed = true
         }
     }
 }
 
-private suspend fun <T> runStreamRead(
-    state: StreamState,
-    dispatcher: CoroutineDispatcher,
-    block: () -> T,
-): T = try {
+private suspend fun <T> runStreamRead(state: StreamState, dispatcher: CoroutineDispatcher, block: () -> T): T = try {
     dispatcher.jdbcRead(block)
 } catch (cancelled: CancellationException) {
     state.readInterrupted = true
@@ -213,81 +179,54 @@ private inline fun <T> executeOnStream(
     }
 }
 
-private suspend fun releaseUncommittedStream(
-    dispatcher: CoroutineDispatcher,
-    state: StreamState,
-    connection: Connection,
-) {
-    if (state.readInterrupted) {
-        closeStreamInBackground(state, connection)
-        return
-    }
-    withContext(NonCancellable) {
-        val finished = withTimeoutOrNull(STREAM_CLOSE_TIMEOUT) {
-            dispatcher.jdbcRead { rollbackAndClose(state, connection) }
-            true
-        }
-        if (finished == null) {
-            abortAndClose(state, connection)
-        }
-    }
-}
-
-private fun rollbackAndClose(state: StreamState, connection: Connection) {
-    if (state.closePhase.get() != ClosePhase.OPEN) return
-    var failure: Throwable? = null
-    state.rows?.let { failure = suppressCleanup(failure) { it.close() } }
-    state.prepared?.let { failure = suppressCleanup(failure) { it.close() } }
-    if (state.closePhase.get() == ClosePhase.OPEN) {
-        failure = suppressCleanup(failure) {
-            finishTransaction(connection, committed = false, state.originalAutoCommit, primary = null)
-        }
-    }
-    if (state.closePhase.compareAndSet(ClosePhase.OPEN, ClosePhase.CLOSING)) {
-        suppressCleanup(failure) { connection.close() }
-    }
-}
-
-/**
- * Evicts [connection] immediately without waiting for a stalled server so a borrowed pool slot is never leaked when
- * polite cleanup times out or background close capacity is saturated. Coordinated through [StreamState.closePhase]
- * so exactly one thread ever calls `connection.close()`.
- */
-private fun abortAndClose(state: StreamState, connection: Connection) {
-    if (!state.closePhase.compareAndSet(ClosePhase.OPEN, ClosePhase.ABORTED)) return
-    var failure = suppressCleanup(null) { connection.abort(PostgresTimeouts.DIRECT) }
-    failure = suppressCleanup(failure) { state.rows?.close() }
-    failure = suppressCleanup(failure) { state.prepared?.close() }
-    suppressCleanup(failure) { connection.close() }
-}
-
-private fun closeStreamInBackground(state: StreamState, connection: Connection) {
+private suspend fun releaseStream(state: StreamState, connection: Connection) {
     if (!streamClosePermits.tryAcquire()) {
-        streamLog.debug(
-            "Background PostgreSQL stream close permits saturated ({}); aborting connection immediately.",
-            STREAM_CLOSE_LIMIT,
-        )
-        abortAndClose(state, connection)
+        streamLog.debug("PostgreSQL stream close permits saturated ({}); aborting connection.", STREAM_CLOSE_LIMIT)
+        abortAndCloseDirectly(state, connection)
         return
     }
+    val done = CompletableDeferred<Unit>()
     val closer = Thread.ofVirtual().name("wow-pg-stream-close").start {
         try {
-            rollbackAndClose(state, connection)
+            closeStreamResources(state, connection)
         } finally {
+            state.released.set(true)
+            done.complete(Unit)
             streamClosePermits.release()
         }
     }
     Thread.ofVirtual().name("wow-pg-stream-close-timer").start {
         try {
             closer.join(STREAM_CLOSE_TIMEOUT.inWholeMilliseconds)
-            if (closer.isAlive) {
+            if (closer.isAlive && !state.released.get()) {
                 closer.interrupt()
-                abortAndClose(state, connection)
+                suppressCleanup(null) { connection.abort(PostgresTimeouts.DIRECT) }
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
     }
+    if (!state.readInterrupted) {
+        withContext(NonCancellable) { withTimeoutOrNull(STREAM_CLOSE_TIMEOUT) { done.await() } }
+    }
+}
+
+private fun closeStreamResources(state: StreamState, connection: Connection) {
+    var failure: Throwable? = null
+    state.rows?.let { failure = suppressCleanup(failure) { it.close() } }
+    state.prepared?.let { failure = suppressCleanup(failure) { it.close() } }
+    failure = suppressCleanup(failure) {
+        finishTransaction(connection, state.committed, state.originalAutoCommit, primary = null)
+    }
+    suppressCleanup(failure) { connection.close() }
+}
+
+private fun abortAndCloseDirectly(state: StreamState, connection: Connection) {
+    var failure = suppressCleanup(null) { connection.abort(PostgresTimeouts.DIRECT) }
+    failure = suppressCleanup(failure) { state.rows?.close() }
+    failure = suppressCleanup(failure) { state.prepared?.close() }
+    suppressCleanup(failure) { connection.close() }
+    state.released.set(true)
 }
 
 internal const val STREAM_CLOSE_LIMIT = 16

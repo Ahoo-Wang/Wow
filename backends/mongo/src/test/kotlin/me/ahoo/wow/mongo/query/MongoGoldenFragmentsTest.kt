@@ -346,12 +346,18 @@ class MongoGoldenFragmentsTest {
             "AGGREGATE_TERMS(),CURSOR_SORT(:idx),EXACT_MATCH(),LITERAL_MATCH(),PRESENCE(),RANGE(),SORT(:idx)"
         private const val NUM =
             "AGGREGATE_NUMERIC(),AGGREGATE_TERMS(),CURSOR_SORT(),EXACT_MATCH(),PRESENCE(),RANGE(),SORT()"
+        private const val DEC =
+            "AGGREGATE_NUMERIC(decimal),AGGREGATE_TERMS(decimal),CURSOR_SORT(decimal)," +
+                "EXACT_MATCH(decimal),PRESENCE(decimal),RANGE(decimal),SORT(decimal)"
         private const val EPOCH =
             "AGGREGATE_NUMERIC(),AGGREGATE_TEMPORAL(),AGGREGATE_TERMS(),CURSOR_SORT(),EXACT_MATCH(),PRESENCE(),RANGE(),SORT()"
         private const val ITEM_STR =
             "AGGREGATE_TERMS(),EXACT_MATCH(),LITERAL_MATCH(),PRESENCE(),RANGE(),SORT()"
         private const val ITEM_NUM =
             "AGGREGATE_NUMERIC(),AGGREGATE_TERMS(),EXACT_MATCH(),PRESENCE(),RANGE(),SORT()"
+        private const val ITEM_DEC =
+            "AGGREGATE_NUMERIC(decimal),AGGREGATE_TERMS(decimal),EXACT_MATCH(decimal)," +
+                "PRESENCE(decimal),RANGE(decimal),SORT(decimal)"
         private const val ARR_NUM =
             "AGGREGATE_TERMS(),EXACT_MATCH(),PRESENCE(),RANGE(),SORT()"
         private const val PRESENCE = "PRESENCE()"
@@ -433,24 +439,24 @@ class MongoGoldenFragmentsTest {
                 "state.email" to STR,
                 "state.lines" to ELEM_SCOPE,
                 "state.lines.Item" to PRESENCE,
-                "state.lines.Item.quantity" to ITEM_NUM,
+                "state.lines.Item.quantity" to ITEM_DEC,
                 "state.lines.Item.sku" to ITEM_STR,
                 "state.note" to STR,
-                "state.paid" to NUM,
+                "state.paid" to DEC,
                 "state.password" to STR,
                 "state.phone" to STR,
                 "state.placedAt" to PRESENCE,
                 "state.productIds" to ITEM_STR,
                 "state.productIds.Item" to ITEM_STR,
-                "state.rate" to NUM,
+                "state.rate" to DEC,
                 "state.shippedAt" to STR,
                 "state.shipping" to PRESENCE,
                 "state.shipping.city" to STR,
                 "state.shipping.street" to STR,
                 "state.timeout" to NUM,
-                "state.tip" to NUM,
+                "state.tip" to DEC,
                 "state.token" to STR,
-                "state.total" to NUM,
+                "state.total" to DEC,
             ),
         )
     }

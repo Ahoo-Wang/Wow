@@ -30,19 +30,18 @@ import org.bson.conversions.Bson
  */
 internal fun Bson.toGuardCondition(): Any = toGuardCondition(toBsonDocument())
 
-private fun toGuardCondition(document: BsonDocument): Any =
-    if (document.size == 0) {
-        Document("\$literal", true)
-    } else {
-        toGuardCondition(document.entries.single())
-    }
+private fun toGuardCondition(document: BsonDocument): Any = when (document.size) {
+    0 -> Document("\$literal", true)
+    1 -> toGuardCondition(document.entries.single())
+    else -> Document("\$and", document.entries.map(::toGuardCondition))
+}
 
 private fun toGuardCondition(entry: Map.Entry<String, BsonValue>): Any {
     val path = entry.key
     val condition = entry.value
     return when {
-        path == "\$and" -> andGuard(condition.asArray())
-        path == "\$or" -> Document(path, condition.asArray().map { toGuardCondition(it.asDocument()) })
+        path == "\$and" || path == "\$or" ->
+            Document(path, condition.asArray().map { toGuardCondition(it.asDocument()) })
 
         // An EXPRESSION filter is already an aggregation expression.
         path == "\$expr" -> condition
@@ -71,7 +70,8 @@ private fun toGuardCondition(path: String, condition: BsonValue): Any {
     if (!condition.isDocument) {
         return Document("\$eq", listOf(fieldRef(path), condition.literalOperand()))
     }
-    return condition.asDocument().entries.single().let { (operator, value) -> toGuardCondition(path, operator, value) }
+    val parts = condition.asDocument().entries.map { (operator, value) -> toGuardCondition(path, operator, value) }
+    return parts.singleOrNull() ?: Document("\$and", parts)
 }
 
 private fun toGuardCondition(path: String, operator: String, value: BsonValue): Any = when (operator) {
@@ -155,35 +155,22 @@ private fun typeOf(path: String): Document = Document("\$type", fieldRef(path))
 
 private fun isPresent(path: String): Document = Document("\$ne", listOf(typeOf(path), "missing"))
 
-/**
- * Translates an `$and` match document into an aggregation guard that strictly evaluates non-`$expr` conjuncts before
- * any `$expr` conjunct via `$cond`, so records excluded by ordinary predicates never trigger expression guards.
- */
-private fun andGuard(operands: BsonArray): Any {
-    val flattened = mutableListOf<BsonDocument>()
-    fun collect(item: BsonDocument) {
-        if (item.size == 1 && item.containsKey("\$and")) {
-            item.getArray("\$and").forEach { collect(it.asDocument()) }
-        } else {
-            flattened += item
+/** Whether [document] uses only operators that [toGuardCondition] can faithfully translate into an aggregation expression. */
+internal fun isGuardable(document: BsonDocument): Boolean {
+    if (document.isEmpty()) return true
+    return document.entries.all { (key, value) ->
+        when (key) {
+            "\$and", "\$or", "\$nor" ->
+                value.isArray && value.asArray().all { it.isDocument && isGuardable(it.asDocument()) }
+            "\$expr" -> true
+            else -> !key.startsWith("$") && isGuardableFieldCondition(value)
         }
     }
-    operands.forEach { collect(it.asDocument()) }
-    val (computed, immediate) = flattened.partition(::containsExpr)
-    if (computed.isEmpty() || immediate.isEmpty()) {
-        return Document("\$and", flattened.map(::toGuardCondition))
-    }
-    val immediateCond = immediate.singleOrNull()?.let(::toGuardCondition)
-        ?: Document("\$and", immediate.map(::toGuardCondition))
-    val computedCond = computed.singleOrNull()?.let(::toGuardCondition)
-        ?: Document("\$and", computed.map(::toGuardCondition))
-    return Document("\$cond", listOf(immediateCond, computedCond, false))
 }
 
-private fun containsExpr(document: BsonDocument): Boolean = document.entries.any { (key, value) ->
-    key == "\$expr" || when {
-        value.isDocument -> containsExpr(value.asDocument())
-        value.isArray -> value.asArray().any { it.isDocument && containsExpr(it.asDocument()) }
-        else -> false
-    }
+private fun isGuardableFieldCondition(condition: BsonValue): Boolean = when {
+    condition.isNull || condition.isRegularExpression || !condition.isDocument -> true
+    else -> condition.asDocument().entries.all { (op, _) -> op in GUARDABLE_FIELD_OPERATORS }
 }
+
+private val GUARDABLE_FIELD_OPERATORS = setOf("\$ne", "\$gt", "\$gte", "\$lt", "\$lte", "\$in", "\$nin", "\$exists")

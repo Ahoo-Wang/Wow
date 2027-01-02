@@ -40,7 +40,6 @@ import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.mongo.query.pipeline.MongoAggregationCompiler
@@ -217,10 +216,8 @@ class MongoAggregationCompilerTest {
         val stages = pipeline(WINDOWED, limit = 3)
         stages.map { it.toBsonDocument().firstKey }.assert().containsExactly(
             "\$match", "\$set", "\$group", "\$project",
-            "\$setWindowFields", "\$set",
-            "\$setWindowFields", "\$set",
             "\$set", "\$setWindowFields", "\$set",
-            "\$project", "\$project", "\$project", "\$project",
+            "\$project", "\$project",
             "\$unset", "\$match", "\$set", "\$sort", "\$limit", "\$unset",
         )
         val compiled = stages.joinToString("\n") { it.toBsonDocument().toJson() }
@@ -228,7 +225,7 @@ class MongoAggregationCompilerTest {
         compiled.assert().contains(""""method": "approximate"""")
         compiled.assert().contains(""""${'$'}stdDevPop"""")
         compiled.assert().contains(""""${'$'}addToSet"""")
-        compiled.assert().contains(""""${'$'}unset": ["__wow_w0", "__wow_w0_n", "__wow_w0_k"""")
+        compiled.assert().contains(""""${'$'}unset": ["__wow_w0", "__wow_w0_k"]""")
         compiled.assert().contains(""""${'$'}limit": 3""")
     }
 
@@ -498,23 +495,6 @@ class MongoAggregationCompilerTest {
                     InFilter(STATUS, listOf("A"))
                 ),
                 AggregationMetric.Any(NAME, "anyName", ContainsFilter(NAME, "a")),
-                AggregationMetric.Derived(
-                    "share",
-                    DerivedExpression.Binary(
-                        AggregationExpressionOperator.DIVIDE,
-                        DerivedExpression.MetricRef("total"),
-                        DerivedExpression.Total("total"),
-                    ),
-                ),
-                AggregationMetric.Derived(
-                    "running",
-                    DerivedExpression.Running(
-                        "total",
-                        Sort(QueryField("status"), Sort.Direction.ASC),
-                        frame = 2,
-                        function = RunningFunction.SUM
-                    )
-                ),
                 AggregationMetric.Derived("rank", DerivedExpression.Rank("total", direction = Sort.Direction.DESC)),
                 AggregationMetric.Derived("constant", DerivedExpression.Constant(1.0)),
             ),
@@ -523,7 +503,7 @@ class MongoAggregationCompilerTest {
                     HavingExpression.Condition.of("count", ComparisonOperator.GT, 1.0),
                     HavingExpression.Between.of("total", 1.0, 2.0),
                     HavingExpression.In.of("count", listOf(1.0)),
-                    HavingExpression.IsNull("share", negated = true),
+                    HavingExpression.IsNull("constant", negated = true),
                     HavingExpression.IsNull("rank"),
                 ),
             ),

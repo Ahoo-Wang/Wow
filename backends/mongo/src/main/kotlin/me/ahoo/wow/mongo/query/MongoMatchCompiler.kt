@@ -58,6 +58,8 @@ import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoAccess
 import me.ahoo.wow.mongo.log.MongoEventLog
+import me.ahoo.wow.mongo.query.pipeline.compileWithExpressionGuard
+import me.ahoo.wow.mongo.query.pipeline.hasRootExpressionFilter
 import me.ahoo.wow.mongo.query.pipeline.toMongoExpression
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotWrites
 import me.ahoo.wow.query.admission.AdmittedQuery
@@ -108,12 +110,24 @@ internal object MongoMatchCompiler {
      * filter also applies inside unwound element scopes. When [useNullMarker] is `true`, a snapshot query's
      * `EXISTS f AND IS_NULL f` pair on a declared access attribute compiles to `{access_null: "<name>"}` (#7425).
      */
-    fun compile(filter: FilterExpression, admitted: AdmittedQuery<*>, useNullMarker: Boolean = true): Bson =
-        compile(filter.also(::validateNativeText), admitted, ROOT, useNullMarker = useNullMarker)
+    fun compile(
+        filter: FilterExpression,
+        admitted: AdmittedQuery<*>,
+        useNullMarker: Boolean = true,
+        scope: Bson? = null,
+    ): Bson {
+        validateNativeText(filter)
+        if (hasRootExpressionFilter(filter)) {
+            return compileWithExpressionGuard(filter, admitted, useNullMarker, scope) { part, marker ->
+                compile(part, admitted, ROOT, useNullMarker = marker)
+            }
+        }
+        return scoped(compile(filter, admitted, ROOT, useNullMarker = useNullMarker), scope)
+    }
 
     /** Compiles an element-scope or metric filter of an aggregation, whose paths stay absolute after `$unwind`. */
     fun compileScoped(filter: FilterExpression, admitted: AdmittedQuery<*>): Bson =
-        compile(filter, admitted, ROOT, useNullMarker = false)
+        compile(filter, admitted, useNullMarker = false, scope = null as Bson?)
 
     /**
      * MongoDB runs at most one `$text` per query, and none beneath `$or` or `$nor`: the server cannot plan a `$text`
@@ -385,32 +399,14 @@ internal object MongoMatchCompiler {
         scope: String?,
         useNullMarker: Boolean,
     ): Bson {
-        val flattened = mutableListOf<FilterExpression>()
-        flattenAnd(filter, flattened)
-        // Evaluate non-expression conjuncts before ExpressionFilter so excluded rows never touch computed operands,
-        // matching InMemoryFilters.checkedConjuncts regardless of written operand order.
-        val (computed, immediate) = flattened.partition(::hasExpressionFilter)
         if (!useNullMarker || scope != ROOT || admitted.model != QueryModel.SNAPSHOT) {
-            return Filters.and((immediate + computed).map { compile(it, admitted, scope, useNullMarker) })
+            return Filters.and(filter.operands.map { compile(it, admitted, scope, useNullMarker) })
         }
-        val (nulls, rest) = AccessFilters.declaredNulls(immediate) { admitted.field(it).logicalField }
+        val (nulls, rest) = AccessFilters.declaredNulls(filter.operands) { admitted.field(it).logicalField }
         val markers = nulls.map {
             Filters.eq(MongoSnapshotWrites.ACCESS_NULL, AccessFilters.declaredOf(admitted.field(it).logicalField))
         }
-        return Filters.and(markers + (rest + computed).map { compile(it, admitted, scope, useNullMarker) })
-    }
-
-    private fun flattenAnd(filter: FilterExpression, out: MutableList<FilterExpression>) {
-        if (filter is AndFilter) filter.operands.forEach { flattenAnd(it, out) } else out += filter
-    }
-
-    private fun hasExpressionFilter(filter: FilterExpression): Boolean = when (filter) {
-        is ExpressionFilter -> true
-        is AndFilter -> filter.operands.any(::hasExpressionFilter)
-        is OrFilter -> filter.operands.any(::hasExpressionFilter)
-        is NorFilter -> filter.operands.any(::hasExpressionFilter)
-        is ElementMatchFilter -> hasExpressionFilter(filter.predicate)
-        else -> false
+        return Filters.and(markers + rest.map { compile(it, admitted, scope, useNullMarker) })
     }
 
     /**

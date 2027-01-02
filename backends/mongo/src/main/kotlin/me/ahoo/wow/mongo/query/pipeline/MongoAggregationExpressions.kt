@@ -67,38 +67,39 @@ internal fun AggregationExpression.toMongoExpression(admitted: AdmittedQuery<*>)
 }
 
 /**
- * Converts [input] to a double in the same space as core's `nearestDouble()` / `computedOrNull()`:
- * non-numbers become `null`; numbers in `[-Double.MAX_VALUE, Double.MAX_VALUE]` convert with `onError: 0.0`
- * (so Decimal128 underflows such as `1e-330` become `0.0`); numbers beyond Double's range or non-finite evaluate
- * [onOutOfRange] (which may reference `$$value`).
+ * Converts [input] to a double using MongoDB's IEEE-754 `$convert` rounding, matching core's `nearestDouble()` /
+ * `computedOrNull()`: underflows (`|value| < 1`) become `0.0`, while overflows (`|value| >= 1`) or already-non-finite
+ * doubles evaluate [onOutOfRange] (which may reference `$$value`).
  */
-internal fun convertDouble(input: Any, onOutOfRange: Any?): Document = Document(
-    "\$let",
-    Document("vars", Document("value", input)).append(
-        "in",
-        Document(
-            "\$cond",
-            listOf(
-                Document("\$isNumber", "\$\$value"),
-                Document(
-                    "\$cond",
-                    listOf(
-                        inDoubleRange("\$\$value"),
-                        Document(
-                            "\$convert",
-                            Document("input", "\$\$value")
-                                .append("to", "double")
-                                .append("onError", 0.0)
-                                .append("onNull", null),
-                        ),
-                        onOutOfRange,
-                    ),
-                ),
-                null,
-            ),
-        ),
-    ),
-)
+internal fun convertDouble(input: Any, onOutOfRange: Any?): Document {
+    val gtNegOne = Document("\$gt", listOf("\$\$value", -1))
+    val ltPosOne = Document("\$lt", listOf("\$\$value", 1))
+    val underflow = Document("\$and", listOf(gtNegOne, ltPosOne))
+    val converted = Document(
+        "\$convert",
+        Document("input", "\$\$value")
+            .append("to", "double")
+            .append("onError", Document("\$cond", listOf(underflow, 0.0, OUT_OF_RANGE_SENTINEL)))
+            .append("onNull", null),
+    )
+    val isFiniteConverted = Document(
+        "\$and",
+        listOf(Document("\$ne", listOf("\$\$converted", OUT_OF_RANGE_SENTINEL)), inDoubleRange("\$\$converted")),
+    )
+    val checked = Document(
+        "\$let",
+        Document("vars", Document("converted", converted))
+            .append("in", Document("\$cond", listOf(isFiniteConverted, "\$\$converted", onOutOfRange))),
+    )
+    return Document(
+        "\$let",
+        Document("vars", Document("value", input))
+            .append("in", Document("\$cond", listOf(Document("\$isNumber", "\$\$value"), checked, null))),
+    )
+}
+
+/** Non-numeric sentinel distinguishing `$convert` overflow from valid double or `null` results. */
+internal const val OUT_OF_RANGE_SENTINEL = "__wow_out_of_range__"
 
 /** Whether [expression] is a finite number within IEEE-754 double bounds. */
 internal fun inDoubleRange(expression: Any): Document = Document(
@@ -106,23 +107,6 @@ internal fun inDoubleRange(expression: Any): Document = Document(
     listOf(
         Document("\$gte", listOf(expression, -Double.MAX_VALUE)),
         Document("\$lte", listOf(expression, Double.MAX_VALUE)),
-    ),
-)
-
-/** Maps an out-of-double-range or non-finite numeric [expression] to signed `±Infinity` or `NaN`. */
-internal fun signedNonFinite(expression: Any): Document = Document(
-    "\$cond",
-    listOf(
-        Document("\$eq", listOf(expression, expression)),
-        Document(
-            "\$cond",
-            listOf(
-                Document("\$lt", listOf(expression, 0)),
-                Double.NEGATIVE_INFINITY,
-                Double.POSITIVE_INFINITY,
-            ),
-        ),
-        Double.NaN,
     ),
 )
 

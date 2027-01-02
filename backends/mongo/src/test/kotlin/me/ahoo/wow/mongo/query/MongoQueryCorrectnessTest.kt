@@ -37,7 +37,9 @@ import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryField
@@ -158,7 +160,7 @@ class MongoQueryCorrectnessTest {
     }
 
     @Test
-    fun `derived MetricRef and Window stages use onError-guarded convert and Running AVG guards non-finite outputs`() {
+    fun `derived MetricRef uses IEEE-754 guarded convert without bare toDouble`() {
         val query = AggregationQuery(
             groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
             metrics = listOf(
@@ -169,21 +171,8 @@ class MongoQueryCorrectnessTest {
                 ),
                 AggregationMetric.Derived("copy", DerivedExpression.MetricRef("total")),
                 AggregationMetric.Derived(
-                    "share",
-                    DerivedExpression.Binary(
-                        AggregationExpressionOperator.DIVIDE,
-                        DerivedExpression.MetricRef("total"),
-                        DerivedExpression.Total("total"),
-                    ),
-                ),
-                AggregationMetric.Derived(
-                    "avgRunning",
-                    DerivedExpression.Running(
-                        "total",
-                        me.ahoo.wow.api.query.Sort(QueryField("status"), me.ahoo.wow.api.query.Sort.Direction.ASC),
-                        frame = 1,
-                        function = me.ahoo.wow.api.query.RunningFunction.AVG,
-                    ),
+                    "rank",
+                    DerivedExpression.Rank("total", direction = me.ahoo.wow.api.query.Sort.Direction.DESC),
                 ),
             ),
         )
@@ -194,13 +183,12 @@ class MongoQueryCorrectnessTest {
             .doesNotContain("\"\$toDouble\"")
             .contains("\"\$convert\"")
             .contains("\"onError\"")
-            .contains("\"\$avg\"")
-            .contains("\"\$toDecimal\"")
+            .contains("__wow_out_of_range__")
             .contains("1.7976931348623157E+308")
     }
 
     @Test
-    fun `AND filters place ordinary predicates before ExpressionFilter in match documents and metric guards`() {
+    fun `AND filters guard ExpressionFilter via cond with ordinary predicates while keeping decimal siblings checked`() {
         val exprFilter = ExpressionFilter(
             AggregationExpression.Binary(
                 AggregationExpressionOperator.MULTIPLY,
@@ -211,17 +199,21 @@ class MongoQueryCorrectnessTest {
             0.0,
         )
         val statusFilter = EqualFilter(QueryField("state.status"), "OK")
+        val orExpr = OrFilter(listOf(EqualFilter(QueryField("state.name"), "X"), exprFilter))
         val query = AggregationQuery(
-            filter = AndFilter(listOf(exprFilter, statusFilter)),
+            filter = AndFilter(listOf(orExpr, statusFilter)),
             metrics = listOf(
                 AggregationMetric.Count("n", filter = AndFilter(listOf(exprFilter, statusFilter))),
+                AggregationMetric.Count(
+                    "dec",
+                    filter = AndFilter(listOf(LessThanFilter(QueryField("state.amount"), 0), exprFilter)),
+                ),
             ),
         )
         val compiled = MongoAggregationCompiler.compile(QueryAdmission.Trusted.aggregate(query, schema), 10)
         val matchJson = compiled.first().toBsonDocument().toJson()
-        (matchJson.indexOf("\"state.status\"") < matchJson.indexOf("\"\$expr\"")).assert().isTrue()
+        matchJson.assert().contains("\"\$cond\"").contains("\"state.status\"")
         val groupJson = compiled.first { it.toBsonDocument().containsKey("\$group") }.toBsonDocument().toJson()
         groupJson.assert().contains("\"\$cond\"")
-        (groupJson.indexOf("\"state.status\"") < groupJson.indexOf("non-finite:")).assert().isTrue()
     }
 }

@@ -30,8 +30,11 @@ import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NorFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryField
@@ -380,6 +383,10 @@ class MongoQueryCorrectnessIntegrationTest {
             // Finite pairs whose intermediate double sum would overflow (1e308 + 1e308) keep finite mean 1e308;
             // opposite-sign cancellation and Decimal128 underflow (1e-330 -> 0.0) match InMemoryQueryStorage.
             val cases = listOf(
+                "decimal-tie" to listOf("0.1", "0.2"),
+                "int16-diff" to listOf("1000000000000001", "-1000000000000000"),
+                "exact-cancel" to listOf("1e100", "1", "-1e100"),
+                "single-53bit" to listOf("9007199254740991"),
                 "same-pos" to listOf("1e308", "1e308"),
                 "same-neg" to listOf("-1e308", "-1e308"),
                 "cancel" to listOf("1e308", "-1e308", "10"),
@@ -451,14 +458,50 @@ class MongoQueryCorrectnessIntegrationTest {
             val memTotals = ufMem.aggregate(QueryAdmission.Trusted.aggregate(totalQuery, ufMemSchema))
                 .toList().map { it.path("grand").doubleValue() }
             mongoTotals.assert().isEqualTo(listOf(5.0, 5.0)).isEqualTo(memTotals)
+
+            // IEEE-754 overflow midpoint: below midpoint rounds to ±Double.MAX_VALUE; above midpoint overflows.
+            val belowPos = "1.79769313486231575E308"
+            val belowNeg = "-1.79769313486231575E308"
+            val abovePos = "1.7976931348623159E308"
+            val aboveNeg = "-1.7976931348623159E308"
+            val midDocs = listOf(
+                "bp" to """{"status":"BP","amount":$belowPos}""",
+                "bn" to """{"status":"BN","amount":$belowNeg}""",
+                "ap" to """{"status":"AP","amount":$abovePos}""",
+                "an" to """{"status":"AN","amount":$aboveNeg}""",
+            )
+            val (midType, midMongo, midMongoSchema) = setupMongo("it_mg_mid", midDocs)
+            val (midMem, midMemSchema) = setupMemory(midType, midDocs)
+            val midQuery = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Field(QueryField("state.amount")),
+                        "total",
+                    ),
+                    AggregationMetric.Derived("copy", DerivedExpression.MetricRef("total")),
+                ),
+                sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC)),
+            )
+            val midMongoCopy = midMongo.aggregate(QueryAdmission.Trusted.aggregate(midQuery, midMongoSchema))
+                .toList().associate { it.path("status").stringValue() to it.path("copy").takeUnless { n -> n.isNull }?.doubleValue() }
+            val midMemCopy = midMem.aggregate(QueryAdmission.Trusted.aggregate(midQuery, midMemSchema))
+                .toList().associate { it.path("status").stringValue() to it.path("copy").takeUnless { n -> n.isNull }?.doubleValue() }
+            midMongoCopy["BP"].assert().isEqualTo(Double.MAX_VALUE)
+            midMongoCopy["BN"].assert().isEqualTo(-Double.MAX_VALUE)
+            midMongoCopy["AP"].assert().isNull()
+            midMongoCopy["AN"].assert().isNull()
+            midMongoCopy.assert().isEqualTo(midMemCopy)
         }
 
     @Test
+    @Suppress("LongMethod")
     fun `excluded rows with stored 1e400 are ignored regardless of AND operand order in filters and metric guards`(): Unit =
         runBlocking {
             val docs = listOf(
-                "ok-1" to """{"status":"OK","amount":10}""",
-                "skip-huge" to """{"status":"SKIP","amount":1e400}""",
+                "ok-1" to """{"status":"OK","name":"X","amount":10}""",
+                "skip-huge" to """{"status":"SKIP","name":"Y","amount":1e400}""",
             )
             val (type, mongoBackend, mongoSchema) = setupMongo("it_mg_excl", docs)
             val (memoryBackend, memorySchema) = setupMemory(type, docs)
@@ -472,12 +515,17 @@ class MongoQueryCorrectnessIntegrationTest {
                 0.0,
             )
             val statusFilter = EqualFilter(QueryField("state.status"), "OK")
+            val nameFilter = EqualFilter(QueryField("state.name"), "Z")
             val orders = listOf(
                 AndFilter(listOf(exprFilter, statusFilter)),
                 AndFilter(listOf(statusFilter, exprFilter)),
+                AndFilter(listOf(statusFilter, OrFilter(listOf(nameFilter, exprFilter)))),
+                AndFilter(listOf(OrFilter(listOf(nameFilter, exprFilter)), statusFilter)),
+                AndFilter(listOf(statusFilter, NorFilter(listOf(nameFilter, exprFilter)))),
+                AndFilter(listOf(NorFilter(listOf(nameFilter, exprFilter)), statusFilter)),
             )
             orders.forEach { combined ->
-                // Metric filter (both operand orders)
+                // Metric filter (both operand orders, including nested OR and NOR)
                 val aggQuery = AggregationQuery(
                     metrics = listOf(AggregationMetric.Count("n", filter = combined)),
                 )
@@ -485,18 +533,54 @@ class MongoQueryCorrectnessIntegrationTest {
                     .toList().single().path("n").longValue()
                 val memN = memoryBackend.aggregate(QueryAdmission.Trusted.aggregate(aggQuery, memorySchema))
                     .toList().single().path("n").longValue()
-                mongoN.assert().isEqualTo(1L).isEqualTo(memN)
+                mongoN.assert().isEqualTo(memN)
 
                 // Top-level filter in count and list (both operand orders)
                 val mongoCount = mongoBackend.count(QueryAdmission.Trusted.count(CountQuery(combined), mongoSchema))
                 val memCount = memoryBackend.count(QueryAdmission.Trusted.count(CountQuery(combined), memorySchema))
-                mongoCount.assert().isEqualTo(1L).isEqualTo(memCount)
+                mongoCount.assert().isEqualTo(memCount)
 
                 val mongoList = mongoBackend.stream(QueryAdmission.Trusted.list(ListQuery(combined), mongoSchema))
                     .toList()
                 val memList = memoryBackend.stream(QueryAdmission.Trusted.list(ListQuery(combined), memorySchema))
                     .toList()
-                mongoList.assert().hasSize(1).hasSize(memList.size)
+                mongoList.assert().hasSize(memList.size)
+            }
+
+            // Excluded row with 1e400 in a filtered computed metric (SUM(amount * 2) FILTER (status = OK)).
+            val filtSumQuery = AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Binary(
+                            AggregationExpressionOperator.MULTIPLY,
+                            AggregationExpression.Field(QueryField("state.amount")),
+                            AggregationExpression.Constant(2.0),
+                        ),
+                        "s",
+                        filter = statusFilter,
+                    ),
+                ),
+            )
+            mongoBackend.aggregate(QueryAdmission.Trusted.aggregate(filtSumQuery, mongoSchema))
+                .toList().single().path("s").doubleValue().assert().isEqualTo(20.0)
+
+            // Sibling decimal predicate AND(amount < 0, amount * 2 > 0) must still refuse stored 1e400 in both orders.
+            val hugeIncluded = listOf("h1" to """{"status":"OK","name":"X","amount":1e400}""")
+            val (hType, hMongo, hMongoSchema) = setupMongo("it_mg_dec_and", hugeIncluded)
+            val (hMem, hMemSchema) = setupMemory(hType, hugeIncluded)
+            val decMiss = LessThanFilter(QueryField("state.amount"), 0)
+            listOf(
+                AndFilter(listOf(decMiss, exprFilter)),
+                AndFilter(listOf(exprFilter, decMiss)),
+            ).forEach { filter ->
+                val metricQuery = AggregationQuery(metrics = listOf(AggregationMetric.Count("n", filter = filter)))
+                assertThrows<QueryExecutionException> {
+                    hMongo.aggregate(QueryAdmission.Trusted.aggregate(metricQuery, hMongoSchema)).toList()
+                }.message.assert().contains("must be finite")
+                assertThrows<QueryExecutionException> {
+                    hMem.aggregate(QueryAdmission.Trusted.aggregate(metricQuery, hMemSchema)).toList()
+                }
             }
         }
 }

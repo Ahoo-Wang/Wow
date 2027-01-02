@@ -28,7 +28,6 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.mongo.query.MongoMatchCompiler
 import me.ahoo.wow.mongo.query.MongoSnapshotDocuments
-import me.ahoo.wow.mongo.query.scoped
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.schema.QueryViolation
 import org.bson.Document
@@ -54,7 +53,7 @@ internal object MongoAggregationCompiler {
         val query = admitted.query
         val tieBreakers = admitted.aggregationTieKey.map { MongoSnapshotDocuments.checked(it.path) }
         requireNoMetricAliasedGroupKey(query)
-        add(Aggregates.match(scoped(MongoMatchCompiler.compile(query.filter, admitted), scope)))
+        add(Aggregates.match(MongoMatchCompiler.compile(query.filter, admitted, scope = scope)))
 
         query.elements.forEach { element ->
             val path = admitted.path(element.path)
@@ -329,11 +328,11 @@ internal object MongoAggregationCompiler {
         Document("\$cond", listOf(this, input, null))
     }
 
-    /** Extends a contribution predicate with the filter so rejected records add zero to the value count. */
+    /** Extends a contribution predicate with the filter so rejected records add zero without evaluating [contributes]. */
     private fun Any?.wrapContribution(contributes: Any): Any = if (this == null) {
         contributes
     } else {
-        Document("\$and", listOf(this, contributes))
+        Document("\$cond", listOf(this, contributes, false))
     }
 
     private fun AggregationFunction.accumulate(field: String, input: Any): BsonField = when (this) {
