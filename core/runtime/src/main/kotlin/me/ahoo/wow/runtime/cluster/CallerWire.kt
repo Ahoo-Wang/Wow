@@ -20,10 +20,10 @@ import me.ahoo.wow.api.caller.Caller
 
 /**
  * Who sent a command, in its wire form ([CommandWire.caller]): the fields of a [Caller], `{tenantId, scope, subject,
- * crossScope, attributes, service, tenantLevel, rolesKnown}`, and nothing else: no credential, token or request header.
- * Its [toString] leaves the [attributes] out, the caller's claims. A writer that does not say [tenantLevel] says false:
- * its caller, without an owner, reaches only what records none. A writer that does not say [rolesKnown] says true, as
- * older writers that carried resolved roles did.
+ * crossScope, attributes, service, tenantLevel, roles}`, and nothing else: no credential, token or request header.
+ * Its [toString] leaves the [attributes] out and prints only the count of [roles]. A writer that does not say
+ * [tenantLevel] says false: its caller, without an owner, reaches only what records none. A writer that omits [roles]
+ * (or writes `null`) leaves the caller's roles unknown (`roles = null`).
  */
 @InternalWowApi
 @Poko
@@ -35,23 +35,23 @@ class CallerWire(
     val attributes: Map<String, List<String>> = emptyMap(),
     val service: Boolean = false,
     val tenantLevel: Boolean = false,
-    val rolesKnown: Boolean = true,
+    val roles: List<String>? = null,
 ) {
     /** The caller this wire form holds. */
     fun caller(): Caller = Caller.of(
-        tenantId,
-        scope,
-        subject,
-        crossScope,
-        attributes,
-        service,
+        tenantId = tenantId,
+        scope = scope,
+        subject = subject,
+        crossScope = crossScope,
+        attributes = attributes,
+        service = service,
+        roles = roles,
         tenantLevel = tenantLevel,
-        rolesKnown = rolesKnown,
     )
 
     override fun toString(): String =
         "CallerWire(tenantId=$tenantId, scope=$scope, subject=$subject, crossScope=$crossScope, service=$service, " +
-            "tenantLevel=$tenantLevel, rolesKnown=$rolesKnown)"
+            "tenantLevel=$tenantLevel, roles=${roles?.size})"
 
     @InternalWowApi
     companion object {
@@ -65,7 +65,7 @@ class CallerWire(
             caller.attributes,
             caller.service,
             caller.tenantLevel,
-            caller.rolesKnown,
+            caller.roles,
         )
     }
 }

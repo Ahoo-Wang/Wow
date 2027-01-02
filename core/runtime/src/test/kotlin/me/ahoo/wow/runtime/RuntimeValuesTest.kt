@@ -226,7 +226,7 @@ class RuntimeValuesTest {
                 "alice",
                 crossScope = true,
                 attributes = mapOf(Caller.APP to listOf("console")),
-                rolesKnown = false,
+                roles = null,
             ),
         )
         // A service asserts no root that is a service but itself.
@@ -237,7 +237,7 @@ class RuntimeValuesTest {
         rootOf("system:timer").service.assert().isFalse()
         // A call carries no roles, whoever its root is.
         CallContext.of("call-1", "t-1", Scope.NONE, causation).callerOf(billing).assert()
-            .isEqualTo(Caller.of("t-1", rolesKnown = false))
+            .isEqualTo(Caller.of("t-1", roles = null))
         // A reach is an authenticated caller's: a root with no operator claims none.
         val anonymous = runCatching { CallContext("c", "t-1", Scope.NONE, null, request = CallRequest(true)) }
         anonymous.exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
@@ -268,13 +268,13 @@ class RuntimeValuesTest {
 
         val clerk = root(Scope.NONE, Operator("clerk", "t-1"))
         clerk.callerOf(billing).assert()
-            .isEqualTo(Caller.of("t-1", subject = "clerk", tenantLevel = true, rolesKnown = false))
+            .isEqualTo(Caller.of("t-1", subject = "clerk", roles = null, tenantLevel = true))
         CallHeaders.parse(CallHeaders.format(clerk)).assert().isEqualTo(clerk)
         // A command a timer fired records a caller of no subject that reaches the tenant: its root names no operator.
         val fired = root(Scope(spaceId = "north"), operator = null)
         val recorded = fired.callerOf(billing)
         recorded.assert()
-            .isEqualTo(Caller.of("t-1", Scope(spaceId = "north"), tenantLevel = true, rolesKnown = false))
+            .isEqualTo(Caller.of("t-1", Scope(spaceId = "north"), roles = null, tenantLevel = true))
         recorded.subject.assert().isNull()
         recorded.reachesWholeTenant().assert().isTrue()
         CallHeaders.parse(CallHeaders.format(fired)).assert().isEqualTo(fired)

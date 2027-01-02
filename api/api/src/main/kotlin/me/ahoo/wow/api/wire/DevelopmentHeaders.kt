@@ -58,7 +58,7 @@ object DevelopmentHeaders {
         put(USER, subject)
         put(TENANT, caller.tenantId)
         caller.scope.ownerId?.let { put(OWNER, it) }
-        caller.roles.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
+        caller.roles?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
             ?.let { put(ROLES, it.joinToString(",")) }
     }
 }

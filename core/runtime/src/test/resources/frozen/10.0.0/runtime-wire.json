@@ -83,7 +83,7 @@
           },
           "service" : true,
           "tenantLevel" : true,
-          "rolesKnown" : true
+          "roles" : [ "teller" ]
         },
         "actingTenant" : "t1",
         "target" : {

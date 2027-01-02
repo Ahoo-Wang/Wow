@@ -63,7 +63,7 @@ class LeftoverQueryPolicy {
 class ReadersOnly {
     @Bean
     fun readerRole(): ReadAuthorizer = ReadAuthorizer { caller, read ->
-        if ("reader" in caller.attributes["roles"].orEmpty()) {
+        if (caller.hasRole("reader") == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of("${caller.subject} may not read ${read.ref}: it needs the reader role.")
@@ -76,7 +76,7 @@ class ReadersOnly {
 class TellersReadAccounts {
     @Bean
     fun accountAccess(): AccessPolicy<Account> = accessPolicy {
-        read { caller -> allowIf(caller.hasRole("teller") || caller.hasRole("auditor")) }
+        read { caller -> anyOf(allowIf(caller.hasRole("teller")), allowIf(caller.hasRole("auditor"))) }
         write { caller -> allowIf(caller.hasRole("teller")) }
     }
 }
@@ -125,7 +125,7 @@ class HostQueryAccessTest {
             fun accounts(caller: Caller) = runBlocking {
                 engine.snapshots(ACCOUNT)!!.list(ListQuery(MatchAllFilter, limit = 10), QueryCaller(caller)).toList()
             }
-            val tom = Caller.of(subject = "tom", attributes = mapOf("roles" to listOf("teller")))
+            val tom = Caller.of(subject = "tom", roles = listOf("teller"))
             eventually { accounts(tom).size == 1 }
             // Not by its owner: the policy alone decides.
             accounts(Caller.of(subject = "mona", scope = Scope("mona"))).assert().isEmpty()

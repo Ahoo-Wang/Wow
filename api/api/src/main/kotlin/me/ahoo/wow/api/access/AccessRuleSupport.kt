@@ -22,8 +22,8 @@ import java.security.MessageDigest
 /**
  * Evaluates a declarative [AccessRule] for [caller] and [ownership] into an [AccessPredicate] with strict fail-closed
  * semantics: missing, empty or blank claims yield [AccessPredicate.Unknown] (which denies even under negation), as does
- * any role of a caller whose roles are not known ([Caller.rolesKnown]); a role a caller of known roles does not hold
- * yields [AccessPredicate.Denied].
+ * any role of a caller whose roles are not known ([Caller.roles] is `null`); a role a caller of known roles does not
+ * hold yields [AccessPredicate.Denied].
  *
  * When [attributes] supplies the source aggregate's typed [AccessAttribute] references (e.g. an enum attribute),
  * local evaluation preserves the typed attribute and enum constants so in-process kernel checks work identically to
@@ -39,10 +39,10 @@ fun evaluateAccessRule(
     AccessRule.Allow -> AccessPredicate.Allowed
     AccessRule.Deny -> AccessPredicate.Denied
     AccessRule.OwnerAndSpace -> ScopeAccess.of(caller, ownership)
-    is AccessRule.HasRole -> when {
-        !caller.rolesKnown -> AccessPredicate.Unknown
-        caller.hasRole(rule.role) -> AccessPredicate.Allowed
-        else -> AccessPredicate.Denied
+    is AccessRule.HasRole -> when (caller.hasRole(rule.role)) {
+        true -> AccessPredicate.Allowed
+        false -> AccessPredicate.Denied
+        null -> AccessPredicate.Unknown
     }
     is AccessRule.Not -> AccessPredicate.Not(evaluateAccessRule(rule.rule, caller, ownership, attributes))
     is AccessRule.AllOf -> AccessPredicate.AllOf(
@@ -89,12 +89,18 @@ private const val HEX_CHARS = "0123456789abcdef"
 
 /**
  * The values of [caller]'s claim [name] a policy compares, by a rule and by a closure alike: none when the caller does
- * not hold it, a blank one left out. An identity provider that sends `""` says it has no value: compared as one, it
- * would be the prefix of every value, and equal to an attribute still at its default `""`. Beside other values it is left
- * out alone, and the comparison, negated or not, is with those.
+ * not hold it, a blank one left out. Refuses `"roles"` because roles live on [Caller.roles] rather than
+ * [Caller.attributes]. An identity provider that sends `""` says it has no value: compared as one, it would be the
+ * prefix of every value, and equal to an attribute still at its default `""`. Beside other values it is left out
+ * alone, and the comparison, negated or not, is with those.
  */
-internal fun claimsOf(caller: Caller, name: String): List<String> =
-    caller.attributes[name].orEmpty().filter { it.isNotBlank() }
+internal fun claimsOf(caller: Caller, name: String): List<String> {
+    require(name != Caller.ROLES_ATTRIBUTE) {
+        "A caller's roles are not a claim; use caller.hasRole(role) or caller.roles instead of " +
+            "claim(\"roles\") / claims(\"roles\")."
+    }
+    return caller.attributes[name].orEmpty().filter { it.isNotBlank() }
+}
 
 private fun evaluateComparison(
     rule: AccessRule.Comparison,

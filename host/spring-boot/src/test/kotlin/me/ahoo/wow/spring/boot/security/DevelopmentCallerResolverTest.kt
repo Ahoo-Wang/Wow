@@ -48,7 +48,7 @@ class DevelopmentCallerResolverTest {
             Caller.of(
                 tenantId = "acme",
                 subject = "erin",
-                attributes = mapOf(Caller.ROLES to listOf("employee", "auditor")),
+                roles = listOf("employee", "auditor"),
                 tenantLevel = true,
             ),
         )
@@ -85,10 +85,8 @@ class DevelopmentCallerResolverTest {
             Caller.of(
                 tenantId = "acme",
                 subject = "erin",
-                attributes = mapOf(
-                    Caller.ROLES to listOf("employee", "auditor"),
-                    Caller.APP to listOf("console"),
-                ),
+                attributes = mapOf(Caller.APP to listOf("console")),
+                roles = listOf("employee", "auditor"),
                 tenantLevel = true,
             ),
             Caller.of(attributes = mapOf(Caller.APP to listOf("console"))),

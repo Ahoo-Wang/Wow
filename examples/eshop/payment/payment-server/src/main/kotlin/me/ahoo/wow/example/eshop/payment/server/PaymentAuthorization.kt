@@ -63,7 +63,12 @@ class PaymentAuthorization {
                     Authorization.Denied.of("Sign in to ${action.type.name}.")
                 }
 
-            caller.hasRole(PAYMENT_GATEWAY) ->
+            caller.roles == null ->
+                Authorization.Denied.of(
+                    "The caller's roles are unknown; ${caller.subject} may not ${action.type.name}.",
+                )
+
+            caller.hasRole(PAYMENT_GATEWAY) == true ->
                 if (chargeback) {
                     Authorization.Allowed
                 } else {

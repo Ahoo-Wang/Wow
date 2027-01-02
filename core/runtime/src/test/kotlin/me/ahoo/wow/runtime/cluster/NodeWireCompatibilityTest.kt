@@ -120,8 +120,9 @@ class NodeWireCompatibilityTest {
               "scope": {"ownerId": "u-1", "spaceId": null},
               "subject": "u-1",
               "crossScope": true,
-              "attributes": {"roles": ["clerk"]},
+              "attributes": {"department": ["sales"]},
               "service": false,
+              "roles": ["clerk"],
               "futureCaller": "x"
             },
             "actingTenant": "t1",

@@ -76,19 +76,21 @@ class PlainValuesTest {
             tenantId = "tenant",
             scope = Scope(ownerId = "alice"),
             subject = "alice",
-            attributes = mapOf("roles" to listOf("admin")),
+            roles = listOf("admin"),
         )
         valueSemantics({ Caller.of(tenantId = "tenant", subject = "alice") }, Caller.of(tenantId = "tenant"))
         caller.toString().assert().isEqualTo(
             "Caller(tenantId=tenant, scope=Scope(ownerId=alice, spaceId=null), subject=alice, crossScope=false, " +
-                "attributes=[roles], service=false, tenantLevel=false, rolesKnown=true)",
+                "attributes=[], service=false, tenantLevel=false, roles=1)",
         )
-        // Its attributes by their names, never their values: equal by them still (#8118).
-        val claimed = caller.copyWith(attributes = mapOf("roles" to listOf("admin"), "email" to listOf("a@b.c")))
-        claimed.toString().assert().contains("attributes=[roles, email]")
+        // Its attributes by their names and roles by their count, never their values: equal by them still (#8118).
+        val claimed = caller.copyWith(attributes = mapOf("email" to listOf("a@b.c")))
+        claimed.toString().assert().contains("attributes=[email]", "roles=1")
             .doesNotContain("admin").doesNotContain("a@b.c")
         claimed.assert()
-            .isNotEqualTo(claimed.copyWith(attributes = mapOf("roles" to listOf("admin"), "email" to listOf())))
+            .isNotEqualTo(claimed.copyWith(attributes = mapOf("email" to listOf())))
+            .isNotEqualTo(claimed.copyWith(roles = listOf("auditor")))
+            .isNotEqualTo(claimed.copyWith(roles = null))
         Caller.of().assert().isEqualTo(Caller.ANONYMOUS)
         caller.copyWith(tenantId = "other").tenantId.assert().isEqualTo("other")
         valueSemantics({ Operator.of("alice", "tenant") }, Operator.of("alice", "tenant", actedElsewhere = true))

@@ -132,7 +132,15 @@ internal fun computeCallerDigest(caller: Caller): String {
     out.writeBoolean(caller.crossScope)
     out.writeBoolean(caller.service)
     out.writeBoolean(caller.tenantLevel)
-    out.writeBoolean(caller.rolesKnown)
+    val roles = caller.roles
+    if (roles == null) {
+        out.writeInt(-1)
+    } else {
+        out.writeInt(roles.size)
+        for (role in roles) {
+            out.writeFramed(role)
+        }
+    }
     val entries = caller.attributes.entries.sortedBy { it.key }
     out.writeInt(entries.size)
     for ((key, values) in entries) {

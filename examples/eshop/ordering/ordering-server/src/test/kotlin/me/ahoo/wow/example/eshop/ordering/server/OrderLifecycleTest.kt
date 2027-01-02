@@ -121,7 +121,7 @@ class OrderLifecycleTest {
         const val NOT_FOUND = 404
         val EMPLOYEE = Caller.of(
             subject = "erin",
-            attributes = mapOf(Caller.ROLES to listOf("employee")),
+            roles = listOf("employee"),
         )
         val TO_VALIDATION: WaitPlan = WaitPlan.of(
             EshopOrderingContract.Wait.ORDER_PROCESS_SAGA__ON_ORDER_SUBMITTED,

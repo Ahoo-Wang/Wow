@@ -138,6 +138,7 @@ class FrozenWireShapesGuardTest {
                     crossScope = true,
                     attributes = linkedMapOf("role" to listOf("teller")),
                     service = true,
+                    roles = listOf("teller"),
                     tenantLevel = true,
                 ),
                 assigned = true,

@@ -237,7 +237,7 @@ class TransformedPlatformTenantTest {
 
     @Test
     fun `whatever its roles and reach say`(): Unit = runBlocking {
-        val operator = alice.copyWith(crossScope = true, attributes = mapOf(Caller.ROLES to listOf("platform-admin")))
+        val operator = alice.copyWith(crossScope = true, roles = listOf("platform-admin"))
         gateway(toEntry).execute(register(operator)).assertBackstop(TENANT)
         assertNothingAppended()
     }

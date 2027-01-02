@@ -274,13 +274,13 @@ class AccessPolicyBoundaryParityTest {
     }
 
     @Test
-    fun `Command recordedCaller has rolesKnown false so negated role read policies match nothing`() = runTest {
+    fun `Command recordedCaller has null roles so negated role read policies match nothing`() = runTest {
         val negatedRoleRule = accessPolicy<DocState> {
             read(not(callerHasRole("contractor")))
             write(denyAll())
         }
         val negatedRoleClosure = accessPolicy<DocState> {
-            read { caller -> allowIf(!caller.hasRole("contractor")) }
+            read { caller -> allowIf(caller.hasRole("contractor")?.not()) }
             write { denyAll() }
         }
         val command = me.ahoo.wow.api.decide.Command(
@@ -293,7 +293,7 @@ class AccessPolicyBoundaryParityTest {
             caller = Caller.of("t1", Scope("alice"), subject = "alice", roles = listOf("contractor")),
         )
         val recorded = command.recordedCaller
-        recorded.rolesKnown.assert().isFalse()
+        recorded.roles.assert().isNull()
         listOf(negatedRoleRule, negatedRoleClosure).forEach { policy ->
             val predicate = policy.read(recorded, Ownership.OWNER)
             AccessFilters.compile(predicate) { DatasetAccess.fieldOf(it) }.assert().isEqualTo(MatchNoneFilter)
@@ -394,7 +394,7 @@ class AccessPolicyBoundaryParityTest {
             write(denyAll())
         }
         val authorizer = ReadAuthorizer { caller, _ ->
-            if (caller.hasRole("reader")) Authorization.Allowed else Authorization.Denied.of("role required")
+            if (caller.hasRole("reader") == true) Authorization.Allowed else Authorization.Denied.of("role required")
         }
         val engine = QueryEngine.Builder(manifest)
             .contexts(setOf("shop"))
@@ -429,7 +429,7 @@ class AccessPolicyBoundaryParityTest {
             write(denyAll())
         }
         val authorizer = ReadAuthorizer { caller, read ->
-            if (read.ref == QueryModelRef.Snapshot(docType) && !caller.hasRole("doc.reader")) {
+            if (read.ref == QueryModelRef.Snapshot(docType) && caller.hasRole("doc.reader") != true) {
                 Authorization.Denied.of("forbidden")
             } else {
                 Authorization.Allowed

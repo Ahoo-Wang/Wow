@@ -134,11 +134,12 @@ class KernelAccessPolicyTest {
     private val ref = model.type.ref("acme", "doc-1")
     private var sequence = 0
 
-    private fun caller(subject: String, vararg departments: String, roles: List<String> = emptyList()) = Caller.of(
+    private fun caller(subject: String, vararg departments: String, roles: List<String>? = emptyList()) = Caller.of(
         "acme",
         Scope(subject),
         subject,
-        attributes = mapOf("departments" to departments.toList(), "roles" to roles),
+        attributes = mapOf("departments" to departments.toList()),
+        roles = roles,
     )
 
     private val alice = caller("alice", "sales")

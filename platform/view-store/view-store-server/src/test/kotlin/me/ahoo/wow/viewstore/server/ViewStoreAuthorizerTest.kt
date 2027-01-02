@@ -108,7 +108,8 @@ class ViewStoreAuthorizerTest {
         scope = Scope(ownerId = owner, spaceId = space),
         subject = owner,
         crossScope = true,
-        attributes = mapOf(Caller.ROLES to roles.toList()) + app?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty(),
+        attributes = app?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty(),
+        roles = roles.toList(),
     )
 
     private fun allowed(caller: Caller, action: CommandAction): Boolean =
@@ -121,6 +122,10 @@ class ViewStoreAuthorizerTest {
         allowed(caller("alice"), rename(Scope.NONE)).assert().isFalse()
         allowed(caller("alice"), rename(Scope(ownerId = "alice"))).assert().isTrue()
         allowed(caller("alice"), rename(Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID))).assert().isFalse()
+        allowed(
+            caller("alice").toBuilder().roles(null).build(),
+            rename(Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID)),
+        ).assert().isFalse()
         allowed(
             caller("carol", ViewStoreRoles.SHARED_WRITER),
             rename(Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID)),
@@ -175,10 +180,8 @@ class ViewStoreAuthorizerTest {
             scope = Scope(ownerId = "alice", spaceId = "space-a"),
             subject = "alice",
             crossScope = false,
-            attributes = mapOf(
-                Caller.APP to listOf(Who.APP),
-                Caller.ROLES to listOf(ViewStoreRoles.SHARED_WRITER),
-            ),
+            attributes = mapOf(Caller.APP to listOf(Who.APP)),
+            roles = listOf(ViewStoreRoles.SHARED_WRITER),
         )
         allowed(confinedInA, rename(Scope(ViewStoreContext.SHARED_OWNER_ID, "space-a"))).assert().isTrue()
         refusal(confinedInA, rename(Scope(ViewStoreContext.SHARED_OWNER_ID))).assert()
@@ -192,10 +195,8 @@ class ViewStoreAuthorizerTest {
             scope = Scope(ownerId = "admin", spaceId = "space-a"),
             subject = "admin",
             crossScope = false,
-            attributes = mapOf(
-                Caller.APP to listOf(Who.APP),
-                Caller.ROLES to listOf(ViewStoreRoles.SYSTEM_WRITER),
-            ),
+            attributes = mapOf(Caller.APP to listOf(Who.APP)),
+            roles = listOf(ViewStoreRoles.SYSTEM_WRITER),
         )
         allowed(confinedSystemWriter, rename(Scope(ViewStoreContext.SYSTEM_OWNER_ID))).assert().isTrue()
     }

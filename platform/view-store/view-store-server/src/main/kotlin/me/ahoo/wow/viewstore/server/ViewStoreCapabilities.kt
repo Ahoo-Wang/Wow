@@ -84,10 +84,10 @@ data class ViewStoreCapabilities(
             val hasApp = caller != null && ViewApps.appOf(caller) != null
             val ownerId = caller?.scope?.ownerId
             val hasPersonalOwner = hasApp && ownerId != null && !ViewStoreContext.isReserved(ownerId)
-            val sharedWriter = hasApp && caller.hasRole(ViewStoreRoles.SHARED_WRITER)
+            val sharedWriter = hasApp && caller.hasRole(ViewStoreRoles.SHARED_WRITER) == true
             val systemWriter = hasApp &&
                 caller.tenantId == ViewStoreContext.SYSTEM_TENANT_ID &&
-                caller.hasRole(ViewStoreRoles.SYSTEM_WRITER)
+                caller.hasRole(ViewStoreRoles.SYSTEM_WRITER) == true
             return ViewStoreCapabilities(
                 available = true,
                 audiences = ViewStoreAudienceCapabilities(

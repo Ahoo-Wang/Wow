@@ -38,7 +38,8 @@ The host's caller resolver (such as CoSec) translates the authenticated principa
 
 - **Tenant** (default tenant if none), **subject** (principal ID), and **scope** (owner and space).
 - **Cross-scope capability**: whether the caller may act in another tenant or scope via the `Wow-Scope` header.
-- **Attributes (claims)**: roles, departments, or groups evaluated by custom access policies.
+- **Roles**: the principal's authenticated roles (`Caller.roles`, or `null` when unknown), checked via `Caller.hasRole`.
+- **Attributes (claims)**: departments, groups, or other principal claims evaluated by custom access policies.
 - **Service flag**: distinguishes internal services from human users.
 
 What a caller reaches of the `OWNER` aggregates depends on its owner and on what its resolver states. **Owner-level** callers (whose scope includes an owner) read and modify only their own. **Tenant-level** callers (such as support staff) have no owner, and their resolver states that they act across their tenant (`Caller.tenantLevel`). A caller with no owner and no such statement, the anonymous caller among them, reaches only the aggregates that record no owner. All are narrowed by space if present.

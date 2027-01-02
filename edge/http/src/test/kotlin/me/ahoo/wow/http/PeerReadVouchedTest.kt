@@ -193,8 +193,11 @@ class PeerReadVouchedTest {
     fun `a policy that keeps a role out should hide the rows from a vouched caller, and from no other`() {
         mapOf(
             "rule" to accessPolicy<Cart> { readWrite(allOf(ownerAndSpace(), not(callerHasRole("suspended")))) },
-            "closure" to accessPolicy<Cart> {
-                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(!caller.hasRole("suspended"))) }
+            "closure-not-allowIf" to accessPolicy<Cart> {
+                readWrite { caller -> allOf(ownerAndSpace(caller), not(allowIf(caller.hasRole("suspended")))) }
+            },
+            "closure-safe-not" to accessPolicy<Cart> {
+                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(caller.hasRole("suspended")?.not())) }
             },
         ).forEach { (kind, policy) ->
             val access = AccessPolicies.of(queryManifest(), setOf(CONTEXT), listOf(policy), { listOf(cartType) })

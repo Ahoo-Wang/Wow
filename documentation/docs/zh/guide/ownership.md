@@ -185,9 +185,9 @@ private fun <S : Any> AccessScope<S>.exactSpace(space: AccessAttribute.Single<S,
 | `A.isNull()` | 单值属性标记为 `null`（新增 `A` 之前的旧流既不匹配 `isNull()` 也不匹配 `not(...)`） |
 | `M contains value`、`M containsAny values`、`M.isEmpty()` | 多值属性包含或为空 |
 | `allOf(…)`、`anyOf(…)`、`not(p)` | 逻辑组合（`not` 仅在聚合存在该属性值时成立） |
-| `allowIf(condition)`、`allowAll()`、`denyAll()` | 仅基于调用方的条件（如 `caller.hasRole("auditor")`）、显式公开或全拒绝 |
+| `allowIf(condition)`、`allowAll()`、`denyAll()` | 仅基于调用方的三值条件（`Boolean?`：`true` 允许、`false` 拒绝、`null` 为 `Unknown`——直接传 `caller.hasRole("auditor")`，取反用 `not(allowIf(caller.hasRole("suspended")))`，不要先 `== true` 折叠）、显式公开或全拒绝 |
 
-**缺失即拒绝**：调用方缺少声明（`caller.claim("org")`、`caller.claims("departments")`）或聚合尚未标记该属性时，任何比较均不放行，即使在 `not(...)` 内也是如此。PostgreSQL/MongoDB 上 `isNull()` 无法走索引，大量公开数据请改用显式枚举属性（如 `visibility eq "public"`）。
+**缺失即拒绝**：调用方缺少声明（`caller.claim("org")`、`caller.claims("departments")`）、聚合尚未标记该属性，或调用方角色未知（`caller.roles == null`，`caller.hasRole(...)` 返回 `null`）时，均不放行，即使在 `not(...)` 内也是如此。`"roles"` 不允许作为声明名读取，请使用 `callerHasRole(role)` 或 `allowIf(caller.hasRole(role))`。PostgreSQL/MongoDB 上 `isNull()` 无法走索引，大量公开数据请改用显式枚举属性（如 `visibility eq "public"`）。
 
 <!-- sample: test/test-dsl/src/test/kotlin/me/ahoo/wow/test/AccessPolicySpecTest.kt#policy -->
 

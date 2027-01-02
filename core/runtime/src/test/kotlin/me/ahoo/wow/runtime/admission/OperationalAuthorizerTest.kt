@@ -52,7 +52,7 @@ class OperationalAuthorizerTest {
     private val asked = mutableListOf<CommandAction>()
     private val operators = CommandAuthorizer.operational { caller, action ->
         asked += action
-        if (caller.hasRole("operator")) Authorization.Allowed else Authorization.Denied.of("Not an operator.")
+        if (caller.hasRole("operator") == true) Authorization.Allowed else Authorization.Denied.of("Not an operator.")
     }
 
     @Test

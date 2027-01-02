@@ -158,9 +158,9 @@ class AccessRuleTest {
             subject = "alice",
             scope = Scope("alice"),
             attributes = mapOf("dept" to listOf("sales")),
-            rolesKnown = false,
+            roles = null,
         )
-        val known = vouched.copyWith(rolesKnown = true)
+        val known = vouched.copyWith(roles = emptyList())
         val hasRole = AccessRule.HasRole("auditor")
         evaluateAccessRule(hasRole, vouched).assert().isEqualTo(Unknown)
         evaluateAccessRule(AccessRule.Not(hasRole), vouched).assert().isEqualTo(Not(Unknown))
@@ -458,5 +458,19 @@ class AccessRuleTest {
             AccessValue.CallerSpace,
             AccessValue.CallerApp,
         ).forEach { it.toString().assert().isNotBlank() }
+    }
+
+    @Test
+    fun `reading roles as a declarative claim is refused at rule construction with a fix hint`() {
+        assertThrownBy<IllegalArgumentException> { AccessValue.CallerClaim("roles") }
+            .hasMessageContaining("callerHasRole")
+        assertThrownBy<IllegalArgumentException> { AccessValue.CallerClaims("roles") }
+            .hasMessageContaining("callerHasRole")
+        assertThrownBy<IllegalArgumentException> {
+            accessPolicy<DocumentState> { readWrite(DocumentStateAccess.DEPARTMENT eq callerClaim("roles")) }
+        }.hasMessageContaining("callerHasRole")
+        assertThrownBy<IllegalArgumentException> {
+            accessPolicy<DocumentState> { readWrite(DocumentStateAccess.DEPARTMENT isIn callerClaims("roles")) }
+        }.hasMessageContaining("callerHasRole")
     }
 }

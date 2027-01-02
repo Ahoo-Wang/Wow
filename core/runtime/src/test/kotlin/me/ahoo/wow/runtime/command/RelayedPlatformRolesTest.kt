@@ -75,7 +75,7 @@ class RelayedPlatformRolesTest {
     /** The stock's authorizer: it allows a caller that holds [STOCK_ADMIN] or [CLERK], and records what it is asked. */
     private val byRole = CommandAuthorizer { caller, action ->
         asked += caller to action
-        if (caller.hasRole(STOCK_ADMIN) || caller.hasRole(CLERK)) Authorization.Allowed else DENIAL
+        if (caller.hasRole(STOCK_ADMIN) == true || caller.hasRole(CLERK) == true) Authorization.Allowed else DENIAL
     }
 
     private suspend fun stockNode(

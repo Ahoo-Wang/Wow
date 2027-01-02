@@ -80,7 +80,7 @@ class CatalogNode(private val server: WowServer) : AutoCloseable {
 }
 
 /** An employee of the default tenant, a tenant-level caller ([DevelopmentCallerResolver]): it changes the catalog. */
-val EMPLOYEE: Caller = Caller.of(subject = "erin", attributes = mapOf(Caller.ROLES to listOf("employee")))
+val EMPLOYEE: Caller = Caller.of(subject = "erin", roles = listOf("employee"))
 
 /** A buyer of the default tenant, an owner-level caller ([DevelopmentCallerResolver]): it reads the catalog. */
 val BUYER: Caller = Caller.owner("alice")

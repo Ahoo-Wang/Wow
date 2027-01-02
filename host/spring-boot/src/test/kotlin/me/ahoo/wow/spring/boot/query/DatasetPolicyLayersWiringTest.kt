@@ -334,7 +334,7 @@ class DatasetPolicyLayersWiringTest {
                     )
                 }
                 val layer3B = DatasetPolicyResolver { caller, _, _ ->
-                    if ("k_anon" in caller.roles) {
+                    if (caller.hasRole("k_anon") == true) {
                         DatasetPolicyDecision.of(minGroupCount = 3)
                     } else {
                         DatasetPolicyDecision.of(minGroupCount = 1)
@@ -709,7 +709,7 @@ class DatasetPolicyLayersWiringTest {
             field("internal_margin") { types(QueryValueType.INTEGER) }
         }
         val resolver = DatasetPolicyResolver { caller, _, _ ->
-            if ("analyst" in caller.roles) {
+            if (caller.hasRole("analyst") == true) {
                 DatasetPolicyDecision.of(
                     columnActions = mapOf(
                         "customer_email" to ColumnAction.MASK,

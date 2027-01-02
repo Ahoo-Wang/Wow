@@ -48,11 +48,14 @@ class CallContextRoleBoundaryTest {
 
     @Test
     fun `a reconstructed peer caller is read by a policy that does not depend on its roles`() {
-        caller.rolesKnown.assert().isFalse()
-        caller.roles.assert().isEmpty()
+        caller.roles.assert().isNull()
+        caller.hasRole("cart.admin").assert().isNull()
         listOf(
             accessPolicy<CartState> { readWrite(anyOf(ownerAndSpace(), callerHasRole("cart.admin"))) },
             accessPolicy<CartState> { readWrite(anyOf(ownerAndSpace(), not(callerHasRole("cart.guest")))) },
+            accessPolicy<CartState> {
+                readWrite { c -> anyOf(allowIf(c.hasRole("cart.admin")), ownerAndSpace(c)) }
+            },
             accessPolicy<CartState> {
                 readWrite { c -> allOf(ownerAndSpace(c), allowIf(c.app == "console" && c.subject == "chief")) }
             },
@@ -73,7 +76,7 @@ class CallContextRoleBoundaryTest {
             readWrite(allOf(ownerAndSpace(), not(callerHasRole("cart.admin"))))
         }
         val closure = accessPolicy<CartState> {
-            readWrite { c -> allOf(ownerAndSpace(c), allowIf(!c.hasRole("cart.admin"))) }
+            readWrite { c -> allOf(ownerAndSpace(c), allowIf(c.hasRole("cart.admin")?.not())) }
         }
         ruled.read(caller, Ownership.OWNER).allows(values).assert().isFalse()
         ruled.write(caller, Ownership.OWNER).allows(values).assert().isFalse()

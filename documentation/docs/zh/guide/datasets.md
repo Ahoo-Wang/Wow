@@ -134,7 +134,7 @@ import org.springframework.context.annotation.Bean
 
 @Bean
 fun enterpriseDatasetPolicy(): DatasetPolicyResolver = DatasetPolicyResolver { caller, _, _ ->
-    if ("analyst" !in caller.roles) {
+    if (caller.hasRole("analyst") != true) {
         DatasetPolicyDecision.deny()
     } else {
         DatasetPolicyDecision.of(

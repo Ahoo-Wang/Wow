@@ -50,12 +50,12 @@ class OpsSystemCommandsTest {
         "operator" to Caller.of(
             "acme",
             subject = "olga",
-            attributes = mapOf(Caller.ROLES to listOf(OpsRoles.OPERATOR)),
+            roles = listOf(OpsRoles.OPERATOR),
         ),
         "viewer" to Caller.of(
             "acme",
             subject = "victor",
-            attributes = mapOf(Caller.ROLES to listOf(OpsRoles.VIEWER)),
+            roles = listOf(OpsRoles.VIEWER),
         ),
     )
 

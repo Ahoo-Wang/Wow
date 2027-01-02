@@ -118,12 +118,10 @@ class LibraryModels : ModelProvider {
  * (the ops service's `ReaderRole`). Trusted code, which has no caller, is not asked.
  */
 class LibrarianRole : ReadAuthorizer {
-    override suspend fun authorize(caller: Caller, read: ReadAction): Authorization {
-        val roles = caller.attributes[Caller.ROLES].orEmpty()
-        return if (read.ref.context != LIBRARY || LIBRARIAN in roles) {
+    override suspend fun authorize(caller: Caller, read: ReadAction): Authorization =
+        if (read.ref.context != LIBRARY || caller.hasRole(LIBRARIAN) == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of("${caller.subject} reads no book: it needs $LIBRARIAN.")
         }
-    }
 }

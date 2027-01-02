@@ -88,11 +88,10 @@ class AccessPolicySpec<S : Any> internal constructor(
     fun whenCaller(
         subject: String? = null,
         claims: Map<String, List<String>> = emptyMap(),
-        roles: List<String> = emptyList(),
+        roles: List<String>? = emptyList(),
         block: AccessExpectations.() -> Unit,
     ) {
-        val attributes = if (roles.isEmpty()) claims else claims + (Caller.ROLES to roles)
-        whenCaller(Caller(subject = subject, attributes = attributes), block)
+        whenCaller(Caller(subject = subject, attributes = claims, roles = roles), block)
     }
 
     /** Whether [caller] may change ([write]) or read the aggregate is [granted]; fails, saying why, otherwise. */

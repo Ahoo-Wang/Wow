@@ -49,11 +49,11 @@ class OpsAuthorizerTest {
     private val parked = AggregateType("ops", "parked").ref(Caller.PLATFORM_TENANT, "svc:Saga.on:shop.payment:(0):p-1")
     private val operator = Caller.of(
         subject = "alice",
-        attributes = mapOf(Caller.ROLES to listOf(OpsRoles.OPERATOR))
+        roles = listOf(OpsRoles.OPERATOR),
     )
     private val viewer = Caller.of(
         subject = "victor",
-        attributes = mapOf(Caller.ROLES to listOf(OpsRoles.VIEWER))
+        roles = listOf(OpsRoles.VIEWER),
     )
 
     private fun action(name: String, type: Class<*>): CommandAction =
@@ -96,6 +96,8 @@ class OpsAuthorizerTest {
             .contains(OpsRoles.OPERATOR)
         (runBlocking { role.authorize(viewer, skip) } as Authorization.Denied).message.assert()
             .startsWith("victor may not ${Ledger.SKIP_PARKED}")
+        (runBlocking { role.authorize(Caller.of(subject = "alice", roles = null), skip) } as Authorization.Denied)
+            .message.assert().startsWith("alice may not ${Ledger.SKIP_PARKED}")
         (runBlocking { role.authorize(Caller.ANONYMOUS, skip) } as Authorization.Denied).message.assert()
             .startsWith("An anonymous caller may not")
     }
@@ -119,8 +121,9 @@ class OpsAuthorizerTest {
             val role = ReaderRole()
             val stranger = Caller.of(
                 subject = "sam",
-                attributes = mapOf(Caller.ROLES to listOf("someone.else"))
+                roles = listOf("someone.else"),
             )
+            val unknownRoles = Caller.of(subject = "uri", roles = null)
             listOf(AggregateType("ops", "parked"), AggregateType("ops", "topology")).forEach { type ->
                 val read = ReadAction.of(
                     QueryModelRef.Snapshot(type),
@@ -129,7 +132,7 @@ class OpsAuthorizerTest {
                 )
                 role.authorize(operator, read).assert().isEqualTo(Authorization.Allowed)
                 role.authorize(viewer, read).assert().isEqualTo(Authorization.Allowed)
-                listOf(Caller.of(subject = "nora"), stranger).forEach { reader ->
+                listOf(Caller.of(subject = "nora"), stranger, unknownRoles).forEach { reader ->
                     val refused = role.authorize(reader, read) as Authorization.Denied
                     refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
                     refused.message.assert().isEqualTo(
@@ -168,14 +171,19 @@ class OpsAuthorizerTest {
             val stranger = Caller.of(
                 subject = "sam",
                 tenantId = Caller.PLATFORM_TENANT,
-                attributes = mapOf(Caller.ROLES to listOf("someone.else")),
+                roles = listOf("someone.else"),
+            )
+            val unknownRoles = Caller.of(
+                subject = "uri",
+                tenantId = Caller.PLATFORM_TENANT,
+                roles = null,
             )
 
             // Both ops context routes and /wow/ops/subscriptions require ops.viewer or ops.operator.
             listOf(opsRoute, wowRoute).forEach { route ->
                 authorizer.authorize(viewer, route).assert().isEqualTo(Authorization.Allowed)
                 authorizer.authorize(operator, route).assert().isEqualTo(Authorization.Allowed)
-                listOf(roleless, stranger).forEach { caller ->
+                listOf(roleless, stranger, unknownRoles).forEach { caller ->
                     val denied = authorizer.authorize(caller, route) as Authorization.Denied
                     denied.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
                     denied.message.assert().isEqualTo(

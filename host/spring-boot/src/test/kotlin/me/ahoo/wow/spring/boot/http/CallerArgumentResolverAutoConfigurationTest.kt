@@ -76,12 +76,9 @@ class CallerArgumentResolverAutoConfigurationTest {
                 val resolved = DevelopmentCallerResolver().resolve(request)
                 val space = request.headers().firstHeader("X-Resolved-Space")
                 if (space != null) {
-                    Caller.of(
-                        tenantId = resolved.tenantId,
-                        scope = Scope(ownerId = resolved.scope.ownerId, spaceId = space),
-                        subject = resolved.subject,
-                        roles = resolved.roles,
-                    )
+                    resolved.toBuilder()
+                        .scope(Scope(ownerId = resolved.scope.ownerId, spaceId = space))
+                        .build()
                 } else {
                     resolved
                 }

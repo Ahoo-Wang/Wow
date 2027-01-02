@@ -185,9 +185,9 @@ private fun <S : Any> AccessScope<S>.exactSpace(space: AccessAttribute.Single<S,
 | `A.isNull()` | Single attribute was stamped as `null` (streams stamped before `A` existed match neither `isNull()` nor `not(...)`) |
 | `M contains value`, `M containsAny values`, `M.isEmpty()` | Multi-valued attribute membership or emptiness |
 | `allOf(…)`, `anyOf(…)`, `not(p)` | Boolean combinators (`not` matches only when the aggregate holds a value) |
-| `allowIf(condition)`, `allowAll()`, `denyAll()` | Caller-only condition (e.g. `caller.hasRole("auditor")`), explicit public access, or deny |
+| `allowIf(condition)`, `allowAll()`, `denyAll()` | Three-valued caller condition (`Boolean?`: `true` allows, `false` denies, `null` yields `Unknown` — pass `caller.hasRole("auditor")` directly and negate via `not(allowIf(caller.hasRole("suspended")))` rather than `== true`), explicit public access, or deny |
 
-**Fail-closed missing values:** comparing against a missing caller claim (`caller.claim("org")`, `caller.claims("departments")`) or an unstamped attribute never grants access, even inside `not(...)`. For large amounts of public data on PostgreSQL/MongoDB, prefer an indexed attribute (`visibility eq "public"`) over `isNull()` (which cannot use an index).
+**Fail-closed missing values:** comparing against a missing caller claim (`caller.claim("org")`, `caller.claims("departments")`), an unstamped attribute, or unknown caller roles (`caller.roles == null`, where `caller.hasRole(...)` returns `null`) never grants access, even inside `not(...)`. `"roles"` is refused as a claim name — use `callerHasRole(role)` or `allowIf(caller.hasRole(role))`. For large amounts of public data on PostgreSQL/MongoDB, prefer an indexed attribute (`visibility eq "public"`) over `isNull()` (which cannot use an index).
 
 <!-- sample: test/test-dsl/src/test/kotlin/me/ahoo/wow/test/AccessPolicySpecTest.kt#policy -->
 

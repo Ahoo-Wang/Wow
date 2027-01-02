@@ -76,6 +76,7 @@ class CatalogRouteAuthorizerTest {
             listOf(
                 stranger,
                 caller("nora"),
+                Caller.of(tenantId = AnalyticsCatalogContext.TENANT_ID, subject = "uri", roles = null),
                 // The reader's role in another tenant than the platform's, the edge's refusal of it aside.
                 caller("mallory", AnalyticsCatalogRoles.ADMIN, tenantId = Caller.DEFAULT_TENANT),
                 Caller.ofService("peer", AnalyticsCatalogContext.TENANT_ID),

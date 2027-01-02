@@ -35,7 +35,7 @@ import me.ahoo.wow.spi.auth.Authorization
  */
 class ReaderRole : ReadAuthorizer {
     override suspend fun authorize(caller: Caller, read: ReadAction): Authorization =
-        if (caller.roles.any { it in OpsRoles.READERS }) {
+        if (caller.roles?.any { it in OpsRoles.READERS } == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of(
@@ -53,7 +53,7 @@ class ReaderRole : ReadAuthorizer {
  */
 class OpsRouteAuthorizer : ServiceRouteAuthorizer {
     override suspend fun authorize(caller: Caller, action: RouteAction): Authorization =
-        if (caller.roles.any { it in OpsRoles.READERS }) {
+        if (caller.roles?.any { it in OpsRoles.READERS } == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of(

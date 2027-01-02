@@ -166,7 +166,7 @@ class BasketServerTest {
         const val BAD_REQUEST = 400
         val EMPLOYEE = Caller.of(
             subject = "erin",
-            attributes = mapOf(Caller.ROLES to listOf("employee")),
+            roles = listOf("employee"),
             tenantLevel = true,
         )
 

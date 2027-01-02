@@ -137,7 +137,7 @@ class DatasetPolicyEnforcementTest {
     fun `multiple Layer 3 DatasetPolicyResolvers compose via AND, enforce column actions, confidential floor, and k-anonymity`() =
         runTest {
             val resolverA = DatasetPolicyResolver { caller, _, _ ->
-                if ("analyst" in caller.roles) {
+                if (caller.hasRole("analyst") == true) {
                     DatasetPolicyDecision.of(
                         rowFilter = AccessPredicate.Comparison(regionAttr, AccessOperator.EQUAL, listOf("east")),
                         columnActions = mapOf(
@@ -151,7 +151,7 @@ class DatasetPolicyEnforcementTest {
                 }
             }
             val resolverB = DatasetPolicyResolver { caller, _, _ ->
-                if ("web_only" in caller.roles) {
+                if (caller.hasRole("web_only") == true) {
                     DatasetPolicyDecision.of(
                         rowFilter = AccessPredicate.Comparison(channelAttr, AccessOperator.EQUAL, listOf("web")),
                     )
@@ -160,7 +160,7 @@ class DatasetPolicyEnforcementTest {
                 }
             }
             val resolverKAnon = DatasetPolicyResolver { caller, _, _ ->
-                if ("k_anon" in caller.roles) {
+                if (caller.hasRole("k_anon") == true) {
                     DatasetPolicyDecision.of(minGroupCount = 2)
                 } else {
                     DatasetPolicyDecision.ALLOW
@@ -241,13 +241,13 @@ class DatasetPolicyEnforcementTest {
         runTest {
             val resolver = DatasetPolicyResolver { caller, _, _ ->
                 when {
-                    "restricted" in caller.roles -> DatasetPolicyDecision.of(
+                    caller.hasRole("restricted") == true -> DatasetPolicyDecision.of(
                         columnActions = mapOf(
                             "internal_margin" to ColumnAction.DENY,
                             "customer_email" to ColumnAction.REDACT,
                         ),
                     )
-                    "masked" in caller.roles -> DatasetPolicyDecision.of(
+                    caller.hasRole("masked") == true -> DatasetPolicyDecision.of(
                         columnActions = mapOf("customer_email" to ColumnAction.MASK),
                     )
                     else -> DatasetPolicyDecision.ALLOW
@@ -282,8 +282,8 @@ class DatasetPolicyEnforcementTest {
         runTest {
             val resolver = DatasetPolicyResolver { caller, _, _ ->
                 when {
-                    "blocked" in caller.roles -> DatasetPolicyDecision.deny()
-                    "redacted" in caller.roles -> DatasetPolicyDecision.of(
+                    caller.hasRole("blocked") == true -> DatasetPolicyDecision.deny()
+                    caller.hasRole("redacted") == true -> DatasetPolicyDecision.of(
                         rowFilter = AccessPredicate.Comparison(regionAttr, AccessOperator.EQUAL, listOf("east")),
                         columnActions = mapOf(
                             "customer_email" to ColumnAction.REDACT,

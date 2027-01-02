@@ -342,7 +342,7 @@ class ServiceCallRoutesTest {
         mapOf(
             "rule" to accessPolicy<Cart> { readWrite(allOf(ownerAndSpace(), not(callerHasRole("suspended")))) },
             "closure" to accessPolicy<Cart> {
-                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(!caller.hasRole("suspended"))) }
+                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(caller.hasRole("suspended")?.not())) }
             },
         ).forEach { (kind, policy) ->
             val node = HttpNode(callers = headerCallers, writePolicies = writePoliciesOf(policy))

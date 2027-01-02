@@ -66,7 +66,7 @@ class ReadAuthorizerTest {
     /** Lets a reader, a caller with the `reader` role, read; refuses everyone else. */
     private val readers = ReadAuthorizer { caller, read ->
         asked += caller.subject to read
-        if ("reader" in caller.attributes["roles"].orEmpty()) {
+        if (caller.hasRole("reader") == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of("${caller.subject} reads nothing here: it needs the reader role.")
@@ -86,7 +86,7 @@ class ReadAuthorizerTest {
         .readAuthorizers(authorizers.toList())
         .build()
 
-    private val reader = caller("alice", "roles" to listOf("reader"))
+    private val reader = caller("alice", roles = listOf("reader"))
     private val stranger = caller("alice")
 
     private fun refused(read: suspend () -> Unit): QueryError =

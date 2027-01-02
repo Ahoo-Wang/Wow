@@ -95,7 +95,7 @@ class AccessResolveRoutesTest {
     // Closure-based AccessPolicy relying on caller.roles and custom caller.claims("departments")!
     private val closurePolicy = accessPolicy<DocumentState> {
         read { caller ->
-            if (caller.hasRole("super-auditor")) {
+            if (caller.hasRole("super-auditor") == true) {
                 allowAll()
             } else {
                 anyOf(
@@ -162,7 +162,7 @@ class AccessResolveRoutesTest {
     @Test
     fun `batch evaluation executes custom closure AccessPolicy and custom ReadAuthorizer with full roles and claims`() {
         val authorizer = ReadAuthorizer { caller, action ->
-            if (action.operation == QueryType.AGGREGATION && !caller.hasRole("super-auditor")) {
+            if (action.operation == QueryType.AGGREGATION && caller.hasRole("super-auditor") != true) {
                 Authorization.Denied.of("Only super-auditor may aggregate.", code = "docs.agg.denied")
             } else {
                 Authorization.Allowed
@@ -223,7 +223,7 @@ class AccessResolveRoutesTest {
     @Test
     fun `auditor caller satisfies role exemption branch of closure policy and custom ReadAuthorizer`() {
         val authorizer = ReadAuthorizer { caller, action ->
-            if (action.operation == QueryType.AGGREGATION && !caller.hasRole("super-auditor")) {
+            if (action.operation == QueryType.AGGREGATION && caller.hasRole("super-auditor") != true) {
                 Authorization.Denied.of("Only super-auditor may aggregate.", code = "docs.agg.denied")
             } else {
                 Authorization.Allowed

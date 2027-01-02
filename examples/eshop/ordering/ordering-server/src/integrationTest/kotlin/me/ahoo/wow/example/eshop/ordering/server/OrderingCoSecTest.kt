@@ -87,7 +87,7 @@ class OrderingCoSecTest {
 
     /** The credential the gateway forwards: the caller as the principal it verified, with the roles it has. */
     private val gateway = UserCredential { caller ->
-        signedIn(checkNotNull(caller.subject), *caller.attributes[Caller.ROLES].orEmpty().toTypedArray())
+        signedIn(checkNotNull(caller.subject), *caller.roles.orEmpty().toTypedArray())
     }
 
     @Test
@@ -97,7 +97,7 @@ class OrderingCoSecTest {
         runBlocking { server.commands(alice, gateway).wait(SubmitOrder(items), "cosec-alice-1") }
         checkNotNull(read("cosec-alice-1", alice)).scope.ownerId.assert().isEqualTo("alice")
         read("cosec-alice-1", Caller.of(subject = "bob")).assert().isNull()
-        read("cosec-alice-1", Caller.of(subject = "erin", attributes = mapOf(Caller.ROLES to listOf("employee"))))
+        read("cosec-alice-1", Caller.of(subject = "erin", roles = listOf("employee")))
             .assert().isNotNull()
     }
 
@@ -125,7 +125,7 @@ class OrderingCoSecTest {
         submitted.status.assert().isEqualTo(BAD_REQUEST)
         submitted.body!!["type"].asString().assert().endsWith("invalid-request")
         // No command reached the service: an employee, who reads every order of the tenant, finds none.
-        read("cosec-blank-1", Caller.of(subject = "erin", attributes = mapOf(Caller.ROLES to listOf("employee"))))
+        read("cosec-blank-1", Caller.of(subject = "erin", roles = listOf("employee")))
             .assert().isNull()
     }
 

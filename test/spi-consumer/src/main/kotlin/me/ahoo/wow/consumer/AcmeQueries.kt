@@ -171,12 +171,12 @@ object AcmeStorageAdapter : QueryStorageAdapter {
  */
 class AcmeReadAuthorizer(private val allowedRole: String) : ReadAuthorizer {
     override suspend fun authorize(caller: Caller, read: ReadAction): Authorization = when (val ref = read.ref) {
-        is QueryModelRef.Snapshot -> if (ref.type.context == "acme" || allowedRole in caller.roles) {
+        is QueryModelRef.Snapshot -> if (ref.type.context == "acme" || caller.hasRole(allowedRole) == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of("Role [$allowedRole] required to read snapshot ${ref.type}.")
         }
-        is QueryModelRef.Dataset -> if (ref.name.context == "acme" && allowedRole in caller.roles) {
+        is QueryModelRef.Dataset -> if (ref.name.context == "acme" && caller.hasRole(allowedRole) == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of("Role [$allowedRole] required to read dataset ${ref.name}.")

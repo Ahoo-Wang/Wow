@@ -199,7 +199,7 @@ class TransformedRetriesSecurityTest : TransformedRetryFixtures() {
         log: EventLog,
     ): Unit = runBlocking {
         val clerks = accessPolicy(Account::class.java) {
-            read { caller -> if ("clerk" in caller.roles) allowAll() else denyAll() }
+            read { caller -> allowIf(caller.hasRole("clerk")) }
             write { allowAll() }
         }
         val policies = WritePolicies { type -> clerks.takeIf { type == account.type } }

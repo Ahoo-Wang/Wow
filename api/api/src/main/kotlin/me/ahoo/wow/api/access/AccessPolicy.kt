@@ -28,9 +28,14 @@ import me.ahoo.wow.api.caller.Caller
  * only where the policy compares them, so a policy that keeps the aggregates to their owner and space says so
  * ([AccessScope.ownerAndSpace]).
  *
- * It decides neither way ([AccessPredicate.Unknown]) by a role of a caller whose roles are not known
- * ([Caller.rolesKnown]): a rule's `callerHasRole` alone, so the rest of the rule still decides, and a closure as a whole,
- * as soon as it asks for the caller's roles, since its code may have used the answer anywhere.
+ * A declarative `callerHasRole(role)` rule or a closure passing `caller.hasRole(role)` directly to
+ * `allowIf(caller.hasRole(role))` (and negating with `not(allowIf(caller.hasRole(role)))` or
+ * `allowIf(caller.hasRole(role)?.not())`) yields [AccessPredicate.Unknown] when the caller's roles are not known
+ * ([Caller.roles] is `null`, [Caller.hasRole] is `null`), so neither a positive nor a negated role predicate grants
+ * while the rest of the policy (such as `anyOf(..., ownerAndSpace(caller))`) still decides. Collapsing
+ * `caller.hasRole(role)` to a plain `Boolean` (`== true` / `?: false`) inside a closure loses the `null` state, so
+ * closures must keep role checks in `Boolean?` / `AccessPredicate` form or require `caller.hasRole(role) == false`
+ * when granting on a role's absence.
  */
 class AccessPolicy<S : Any> @InternalWowApi constructor(
     val stateType: Class<S>,
@@ -42,89 +47,18 @@ class AccessPolicy<S : Any> @InternalWowApi constructor(
     /** The access attributes the policy's rules compare, by name: [readRule] holds their names, not their classes. */
     @property:InternalWowApi
     val attributes: Map<String, AccessAttribute<S, *>> = emptyMap(),
-    /** Whether [write] evaluates an [AccessRule], which reads the caller's roles as a rule does, not as a closure. */
-    private val writeIsRule: Boolean = false,
 ) {
-    private val readIsRule: Boolean = readRule != null
-
     private val scopes = Ownership.entries.associateWith { AccessScope<S>(it) }
 
     /** What [caller] may read of the aggregates, whose [ownership] is the aggregate's ([AccessScope.ownerAndSpace]). */
     fun read(caller: Caller, ownership: Ownership): AccessPredicate =
-        if (readIsRule) scopes.getValue(ownership).read(caller) else decide(read, caller, ownership)
+        scopes.getValue(ownership).read(caller)
 
     /** What [caller] may change of the aggregates, whose [ownership] is the aggregate's ([AccessScope.ownerAndSpace]). */
     fun write(caller: Caller, ownership: Ownership): AccessPredicate =
-        if (writeIsRule) scopes.getValue(ownership).write(caller) else decide(write, caller, ownership)
-
-    /** What the closure [predicate] decides for [caller]: [AccessPredicate.Unknown] when it asks for unknown roles. */
-    private fun decide(
-        predicate: AccessScope<S>.(Caller) -> AccessPredicate,
-        caller: Caller,
-        ownership: Ownership,
-    ): AccessPredicate {
-        val scope = scopes.getValue(ownership)
-        if (caller.rolesKnown) return scope.predicate(caller)
-        val raw = (caller.attributes as? UnknownRolesAttributes)?.known ?: caller.attributes
-        val attributes = UnknownRolesAttributes(raw)
-        val guarded = caller.copyWith(attributes = attributes).also { attributes.guarding = true }
-        val result = try {
-            scope.predicate(guarded)
-        } catch (_: UnknownRolesException) {
-            return AccessPredicate.Unknown
-        }
-        return if (attributes.asked) AccessPredicate.Unknown else result
-    }
+        scopes.getValue(ownership).write(caller)
 
     override fun toString(): String = "AccessPolicy(stateType=${stateType.name}, aggregate=$aggregate)"
-}
-
-/** Leaves a policy's closure that asked for the roles of a caller whose roles are not known ([Caller.rolesKnown]). */
-private class UnknownRolesException : RuntimeException("The caller's roles are not known.") {
-    override fun fillInStackTrace(): Throwable = this
-}
-
-/**
- * The attributes of a caller whose roles are not known, as a policy's closure reads them: [known], each as it is, but
- * whatever would tell that the caller has no [Caller.ROLES] (a lookup of it, and any listing or count of them all)
- * latches [asked] and throws [UnknownRolesException] so even a closure that swallows exceptions still yields
- * [AccessPredicate.Unknown].
- */
-private class UnknownRolesAttributes(
-    val known: Map<String, List<String>>,
-) : AbstractMap<String, List<String>>() {
-    /** Off while the guarded caller is built, whose own check reads its roles. */
-    @Volatile
-    var guarding: Boolean = false
-
-    /** Latched as soon as guarded code reads or enumerates the caller's unknown roles. */
-    @Volatile
-    var asked: Boolean = false
-        private set
-
-    override val entries: Set<Map.Entry<String, List<String>>>
-        get() = if (guarding) unknown() else known.entries
-
-    override val keys: Set<String> = object : AbstractSet<String>() {
-        override val size: Int get() = entries.size
-
-        override fun contains(element: String): Boolean = containsKey(element)
-
-        override fun iterator(): Iterator<String> = entries.map { it.key }.iterator()
-
-        // A closure may log its caller, whose text names its attributes.
-        override fun toString(): String = known.keys.toString()
-    }
-
-    override fun get(key: String): List<String>? =
-        if (guarding && key == Caller.ROLES) unknown() else known[key]
-
-    override fun containsKey(key: String): Boolean = get(key) != null
-
-    private fun unknown(): Nothing {
-        asked = true
-        throw UnknownRolesException()
-    }
 }
 
 /**
@@ -239,7 +173,10 @@ class AccessPolicyBuilder<S : Any> internal constructor(
     /** The caller's application (`caller.app`). */
     fun callerApp(): AccessValue.Single = AccessValue.CallerApp
 
-    /** Every aggregate when the caller holds [role] (`caller.hasRole(role)`), none otherwise. */
+    /**
+     * Every aggregate when the caller holds [role], none when known not to, and [AccessPredicate.Unknown] when its
+     * roles are unknown (`allowIf(caller.hasRole(role))`).
+     */
     fun callerHasRole(role: String): AccessRule = AccessRule.HasRole(role)
 
     /** The attribute's value equals [value] (a caller value). */
@@ -351,7 +288,6 @@ class AccessPolicyBuilder<S : Any> internal constructor(
             writePredicate,
             readRule,
             attributes,
-            writeIsRule = writeRule != null,
         )
     }
 }
@@ -403,9 +339,17 @@ class AccessScope<S : Any> internal constructor(internal val ownership: Ownershi
     /** [predicate] does not hold, of a value the aggregate has: an absent value grants neither way. */
     fun not(predicate: AccessPredicate): AccessPredicate = AccessPredicate.Not(predicate)
 
-    /** Every aggregate when [condition] holds, none otherwise: a condition on the caller alone, such as a role. */
-    fun allowIf(condition: Boolean): AccessPredicate =
-        if (condition) AccessPredicate.Allowed else AccessPredicate.Denied
+    /**
+     * Every aggregate when [condition] is `true`, none when `false`, and [AccessPredicate.Unknown] (which grants
+     * neither positively nor under [not]) when `null`: a condition on the caller alone, such as
+     * `allowIf(caller.hasRole("auditor"))` or `not(allowIf(caller.hasRole("suspended")))`. Pass `caller.hasRole(...)`
+     * directly rather than collapsing it with `== true` before negating.
+     */
+    fun allowIf(condition: Boolean?): AccessPredicate = when (condition) {
+        true -> AccessPredicate.Allowed
+        false -> AccessPredicate.Denied
+        null -> AccessPredicate.Unknown
+    }
 
     /** Every aggregate: public data, said explicitly. */
     fun allowAll(): AccessPredicate = AccessPredicate.Allowed
@@ -413,10 +357,16 @@ class AccessScope<S : Any> internal constructor(internal val ownership: Ownershi
     /** No aggregate: `write { denyAll() }` for one no caller changes. */
     fun denyAll(): AccessPredicate = AccessPredicate.Denied
 
-    /** The first value of the caller's claim [name] that is not blank, or null when the caller holds none. */
+    /**
+     * The first value of the caller's claim [name] that is not blank, or null when the caller holds none. Refuses
+     * `"roles"` — use [Caller.hasRole] or [Caller.roles].
+     */
     fun Caller.claim(name: String): String? = claimsOf(this, name).firstOrNull()
 
-    /** The values of the caller's claim [name], a blank one left out: none when the caller does not hold it. */
+    /**
+     * The values of the caller's claim [name], a blank one left out: none when the caller does not hold it. Refuses
+     * `"roles"` — use [Caller.hasRole] or [Caller.roles].
+     */
     fun Caller.claims(name: String): List<String> = claimsOf(this, name)
 
     /**

@@ -32,10 +32,11 @@ import me.ahoo.wow.api.annotation.Poko
  *   it reaches every tenant where a route reads reach (an operator's routes: the parked entries, the subscriptions).
  *   A target the service reserves (the view store's owner `(shared)`, `TenantPolicy.reservedTargets`) is named by any
  *   caller without it, and gives neither: no reach, and no other target (#7333).
- * - [attributes] are further facts about the principal (its [roles], policies, claims) that an authorizer, a read authorizer
- *   (`ReadAuthorizer`) or an access policy ([me.ahoo.wow.api.access.AccessPolicy]) may read. They live only as long
- *   as the request: none of them is written into a fact, but for the standard attribute [APP], the calling
- *   application, which the edge records as the command's request fact [me.ahoo.wow.api.decide.RequestFacts.APP_ID].
+ * - [attributes] are further facts about the principal (its policies and claims; never `"roles"`, which lives on
+ *   [roles] alone) that an authorizer, a read authorizer (`ReadAuthorizer`) or an access policy
+ *   ([me.ahoo.wow.api.access.AccessPolicy]) may read. They live only as long as the request: none of them is written
+ *   into a fact, but for the standard attribute [APP], the calling application, which the edge records as the
+ *   command's request fact [me.ahoo.wow.api.decide.RequestFacts.APP_ID].
  * - [service] says the caller is a service identity: another service of the system, which names itself on the
  *   internal port that only the platform's own services reach, calling for a saga of its own; the public routes refuse
  *   a caller their resolver returns as one. Only such a caller may assert the root command a call
@@ -46,26 +47,56 @@ import me.ahoo.wow.api.annotation.Poko
  *   nor this statement reaches only the aggregates that record no owner and those that belong to their tenant
  *   ([me.ahoo.wow.api.access.ScopeAccess]). An owner rules it out, one that `Wow-Scope` names included. A [service]
  *   acting as itself, and a [crossScope] caller acting without an owner, reach the whole tenant without it.
- * - [rolesKnown] says whether [roles] are what the principal holds, as they are of a caller an edge authenticated. A
- *   caller rebuilt from facts that carry no roles (a service's call for a caller's request, the `Wow-Call` header) says
- *   false and names none: an access policy that asks for a role of it decides neither way
+ * - [roles] are the principal's roles as the edge authenticated them (empty when it authenticated none), or `null`
+ *   when the caller was rebuilt from facts that carry no roles (a service's call for a caller's request via `Wow-Call`,
+ *   a command's [me.ahoo.wow.api.decide.Command.recordedCaller], or a wire record that omits `roles`). When `null`,
+ *   [hasRole] answers `null`, and an access policy that checks a role decides neither way
  *   ([me.ahoo.wow.api.access.AccessPredicate.Unknown]), so neither "has the role" nor "has it not" grants.
  *
  * A caller is the runtime's view of one request; the [Operator] is what a commit records of it ([toOperator]).
  *
- * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ * Fields may be added: construct a fresh caller with [of] and derive one from an existing caller with [toBuilder] so
+ * untouched fields ([roles] — `null` included — [tenantLevel], [crossScope], [attributes], and any field added later)
+ * are preserved; the constructor is internal to Wow.
  */
 @Poko
-class Caller @InternalWowApi constructor(
-    val tenantId: String = DEFAULT_TENANT,
-    val scope: Scope = Scope.NONE,
-    val subject: String? = null,
-    val crossScope: Boolean = false,
-    val attributes: Map<String, List<String>> = emptyMap(),
-    val service: Boolean = false,
-    val tenantLevel: Boolean = false,
-    val rolesKnown: Boolean = true,
+class Caller private constructor(
+    val tenantId: String,
+    val scope: Scope,
+    val subject: String?,
+    val crossScope: Boolean,
+    val attributes: Map<String, List<String>>,
+    val service: Boolean,
+    val tenantLevel: Boolean,
+    /**
+     * The caller's roles, or `null` when its roles are not known. Wow's resolvers set it, the development callers from
+     * the `Wow-Roles` header and CoSec's from the principal's roles in the request's scope, and an application's own
+     * resolver passes the roles it authenticated to [of]. A role is the identity system's name; Wow gives none a
+     * meaning.
+     */
+    val roles: List<String>?,
 ) {
+    @InternalWowApi
+    constructor(
+        tenantId: String = DEFAULT_TENANT,
+        scope: Scope = Scope.NONE,
+        subject: String? = null,
+        crossScope: Boolean = false,
+        attributes: Map<String, List<String>> = emptyMap(),
+        service: Boolean = false,
+        tenantLevel: Boolean = false,
+        roles: Collection<String>? = emptyList(),
+    ) : this(
+        tenantId = tenantId,
+        scope = scope,
+        subject = subject,
+        crossScope = crossScope,
+        attributes = copyAttributes(attributes),
+        service = service,
+        tenantLevel = tenantLevel,
+        roles = roles?.toList(),
+    )
+
     init {
         require(tenantId.isNotBlank()) { "A caller's tenant is not blank." }
         require(subject == null || subject.isNotBlank()) { "A caller's subject, when present, is not blank." }
@@ -73,7 +104,9 @@ class Caller @InternalWowApi constructor(
         require(!tenantLevel || scope.ownerId == null) {
             "A tenant-level caller has no owner; this one is owned by ${scope.ownerId}."
         }
-        require(rolesKnown || roles.isEmpty()) { "A caller whose roles are unknown carries no roles." }
+        require(ROLES_ATTRIBUTE !in attributes) {
+            "A caller's roles are given by roles, not by the attribute $ROLES_ATTRIBUTE."
+        }
     }
 
     /**
@@ -104,15 +137,22 @@ class Caller @InternalWowApi constructor(
     val app: String? get() = attributes[APP]?.firstOrNull()?.takeIf { it.isNotBlank() }
 
     /**
-     * The caller's roles: the values of its [ROLES] attribute, none when it has none. Wow's resolvers set it, the
-     * development callers from the `Wow-Roles` header and CoSec's from the principal's roles in the request's scope,
-     * and an application's own resolver puts the roles it authenticated there. A role is the identity system's name;
-     * Wow gives none a meaning. None too of a caller whose roles are not known ([rolesKnown]).
+     * Whether the caller holds [role] among its [roles], or `null` when its roles are not known ([roles] is `null`).
+     *
+     * | Answer | Meaning |
+     * | --- | --- |
+     * | `true` | The caller's roles are known and include [role] (`caller.hasRole(role) == true`). |
+     * | `false` | The caller's roles are known and do not include [role] (`caller.hasRole(role) == false`). |
+     * | `null` | The caller's roles are unknown; neither a positive nor a negated role check grants access. |
+     *
+     * In an [me.ahoo.wow.api.access.AccessPolicy] closure, pass `caller.hasRole(role)` directly to
+     * `allowIf(caller.hasRole(role))` and negate with `not(allowIf(caller.hasRole(role)))` or
+     * `allowIf(caller.hasRole(role)?.not())` (or use declarative `callerHasRole(role)` / `not(callerHasRole(role))`).
+     * Do not collapse `hasRole(role)` with `== true` or `?: false` before negating or in a negative `if (...) denyAll()
+     * else ...` branch, because `null == true` evaluates to `false` and drops the unknown state; an imperative check
+     * that grants when a role is absent must require `caller.hasRole(role) == false`.
      */
-    val roles: List<String> get() = attributes[ROLES].orEmpty()
-
-    /** Whether the caller holds the role [role], one of its [roles]. */
-    fun hasRole(role: String): Boolean = role in roles
+    fun hasRole(role: String): Boolean? = roles?.contains(role)
 
     /**
      * The kind of credential that authenticated the caller: the single value of its [CREDENTIAL_KIND] attribute, which
@@ -122,6 +162,60 @@ class Caller @InternalWowApi constructor(
      */
     val credentialKind: CredentialKind?
         get() = attributes[CREDENTIAL_KIND]?.singleOrNull()?.let(CredentialKind::of)
+
+    /**
+     * A [Builder] initialized from this caller, to derive a caller changing only the named fields while keeping the
+     * rest ([roles] — including `null` — [tenantLevel], [crossScope], [attributes], and any field added later).
+     */
+    fun toBuilder(): Builder = Builder(this)
+
+    /**
+     * Builds a [Caller] derived from an existing one ([toBuilder]), keeping every field not explicitly changed.
+     * Setting a [scope] that names an owner clears [tenantLevel], which an owner rules out; setting [tenantLevel] to
+     * `true` afterwards on an owned scope still fails in [build].
+     */
+    class Builder internal constructor(private val origin: Caller) {
+        private var tenantId: String = origin.tenantId
+        private var scope: Scope = origin.scope
+        private var subject: String? = origin.subject
+        private var crossScope: Boolean = origin.crossScope
+        private var attributes: Map<String, List<String>> = origin.attributes
+        private var service: Boolean = origin.service
+        private var tenantLevel: Boolean = origin.tenantLevel
+        private var roles: Collection<String>? = origin.roles
+
+        fun tenantId(tenantId: String): Builder = apply { this.tenantId = tenantId }
+
+        fun scope(scope: Scope): Builder = apply {
+            this.scope = scope
+            if (scope.ownerId != null) {
+                this.tenantLevel = false
+            }
+        }
+
+        fun subject(subject: String?): Builder = apply { this.subject = subject }
+
+        fun crossScope(crossScope: Boolean): Builder = apply { this.crossScope = crossScope }
+
+        fun attributes(attributes: Map<String, List<String>>): Builder = apply { this.attributes = attributes }
+
+        fun service(service: Boolean): Builder = apply { this.service = service }
+
+        fun tenantLevel(tenantLevel: Boolean): Builder = apply { this.tenantLevel = tenantLevel }
+
+        fun roles(roles: Collection<String>?): Builder = apply { this.roles = roles }
+
+        fun build(): Caller = origin.copyWith(
+            tenantId = tenantId,
+            scope = scope,
+            subject = subject,
+            crossScope = crossScope,
+            attributes = attributes,
+            service = service,
+            tenantLevel = tenantLevel,
+            roles = roles,
+        )
+    }
 
     /**
      * This Caller with the given fields replaced: Wow's own copy, left out of the ABI. A [scope] that names an owner
@@ -136,13 +230,22 @@ class Caller @InternalWowApi constructor(
         attributes: Map<String, List<String>> = this.attributes,
         service: Boolean = this.service,
         tenantLevel: Boolean = this.tenantLevel && scope.ownerId == null,
-        rolesKnown: Boolean = this.rolesKnown,
-    ): Caller = Caller(tenantId, scope, subject, crossScope, attributes, service, tenantLevel, rolesKnown)
+        roles: Collection<String>? = this.roles,
+    ): Caller = Caller(
+        tenantId = tenantId,
+        scope = scope,
+        subject = subject,
+        crossScope = crossScope,
+        attributes = if (attributes === this.attributes) this.attributes else copyAttributes(attributes),
+        service = service,
+        tenantLevel = tenantLevel,
+        roles = if (roles === this.roles) this.roles else roles?.toList(),
+    )
 
-    // The attributes by their names alone: their values are the principal's roles, policies and claims.
+    // The attributes by their names and roles by their count alone: their values are the principal's roles and claims.
     override fun toString(): String =
         "Caller(tenantId=$tenantId, scope=$scope, subject=$subject, crossScope=$crossScope, " +
-            "attributes=${attributes.keys}, service=$service, tenantLevel=$tenantLevel, rolesKnown=$rolesKnown)"
+            "attributes=${attributes.keys}, service=$service, tenantLevel=$tenantLevel, roles=${roles?.size})"
 
     companion object {
         /** The tenant of a principal that has none. */
@@ -158,11 +261,13 @@ class Caller @InternalWowApi constructor(
         /** The standard attribute naming the caller's [app]. */
         const val APP: String = "app"
 
-        /** The standard attribute listing the caller's [roles]. */
-        const val ROLES: String = "roles"
-
         /** The standard attribute naming the caller's [credentialKind]. */
         const val CREDENTIAL_KIND: String = "credentialKind"
+
+        internal const val ROLES_ATTRIBUTE: String = "roles"
+
+        private fun copyAttributes(attributes: Map<String, List<String>>): Map<String, List<String>> =
+            if (attributes.isEmpty()) emptyMap() else attributes.mapValues { (_, values) -> values.toList() }
 
         /** An unauthenticated caller: the default tenant, no scope, no subject. */
         @JvmField
@@ -236,12 +341,12 @@ class Caller @InternalWowApi constructor(
             Caller(tenantId, Scope(ownerId = id), subject = id)
 
         /**
-         * A Caller of the given fields; parameters added later come last, with a default. [roles] are its [ROLES]
-         * attribute (`Caller.of(subject = "e1", roles = listOf("editor"))`), and [credentialKind] is its
-         * [CREDENTIAL_KIND] attribute: each fails when [attributes] also names the same key, since the two would say
-         * different things. [tenantLevel] states that the caller reaches its whole tenant, and fails for a [scope] that
-         * names an owner. It is an argument of its own and never an attribute, so no claim a resolver copies grants it.
-         * [rolesKnown] is false for a caller rebuilt from facts that carry no roles, and fails beside any role.
+         * A Caller of the given fields; parameters added later come last, with a default. [roles] are the principal's
+         * roles (`Caller.of(subject = "e1", roles = listOf("editor"))`), or `null` for a caller rebuilt from facts that
+         * carry no roles; `"roles"` is never given in [attributes]. [credentialKind] is its [CREDENTIAL_KIND]
+         * attribute, failing when [attributes] also names [CREDENTIAL_KIND]. [tenantLevel] states that the caller
+         * reaches its whole tenant, and fails for a [scope] that names an owner. It is an argument of its own and never
+         * an attribute, so no claim a resolver copies grants it.
          */
         @JvmStatic
         @JvmOverloads
@@ -252,27 +357,22 @@ class Caller @InternalWowApi constructor(
             crossScope: Boolean = false,
             attributes: Map<String, List<String>> = emptyMap(),
             service: Boolean = false,
-            roles: Collection<String> = emptyList(),
+            roles: Collection<String>? = emptyList(),
             credentialKind: CredentialKind? = null,
             tenantLevel: Boolean = false,
-            rolesKnown: Boolean = true,
         ): Caller {
-            require(roles.isEmpty() || ROLES !in attributes) {
-                "A caller's roles are given once: by roles or by the attribute $ROLES, not both."
-            }
             require(credentialKind == null || CREDENTIAL_KIND !in attributes) {
                 "A caller's credential kind is given once: by credentialKind or by the attribute $CREDENTIAL_KIND, not both."
             }
-            val all = if (roles.isEmpty() && credentialKind == null) {
+            val all = if (credentialKind == null) {
                 attributes
             } else {
                 buildMap {
                     putAll(attributes)
-                    if (roles.isNotEmpty()) put(ROLES, roles.toList())
-                    if (credentialKind != null) put(CREDENTIAL_KIND, listOf(credentialKind.value))
+                    put(CREDENTIAL_KIND, listOf(credentialKind.value))
                 }
             }
-            return Caller(tenantId, scope, subject, crossScope, all, service, tenantLevel, rolesKnown)
+            return Caller(tenantId, scope, subject, crossScope, all, service, tenantLevel, roles)
         }
     }
 }

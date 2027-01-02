@@ -52,8 +52,8 @@ class AccessPolicyTest {
         attributes = mapOf(
             "departments" to listOf("sales", "hr"),
             "org" to listOf("/acme/sales"),
-            "roles" to listOf("auditor")
         ),
+        roles = listOf("auditor"),
     )
 
     private val documentAccess = accessPolicy<DocumentState> {
@@ -266,70 +266,76 @@ class AccessPolicyTest {
         }.hasMessageContaining("two write predicates")
     }
 
-    /** A caller a service vouches for: its roles unknown, every other fact as it is. */
+    /** A caller a service vouches for: its roles unknown (`roles = null`), every other fact as it is. */
     private val vouched = Caller.of(
         subject = "alice",
         scope = Scope("alice"),
         attributes = mapOf(Caller.APP to listOf("console"), "departments" to listOf("sales", "hr")),
+        roles = null,
         credentialKind = CredentialKind.PERSON,
-        rolesKnown = false,
     )
 
     @Test
-    fun `a closure that asks for the roles of a caller whose roles are unknown decides neither way`() {
-        val lookups: Map<String, (Caller) -> Boolean> = mapOf(
-            "hasRole" to { caller: Caller -> !caller.hasRole("suspended") },
-            "roles" to { caller: Caller -> caller.roles.isEmpty() },
-            "attributes[]" to { caller: Caller -> caller.attributes[Caller.ROLES] == null },
-            "containsKey" to { caller: Caller -> !caller.attributes.containsKey(Caller.ROLES) },
-            "in" to { caller: Caller -> Caller.ROLES !in caller.attributes },
-            "getOrDefault" to { caller: Caller ->
-                caller.attributes.getOrDefault(Caller.ROLES, emptyList<String>()).isEmpty()
+    fun `a closure evaluates positive and negated role checks to Unknown when roles are null`() {
+        val own = values(AccessAttribute.OWNER to "alice")
+        val others = values(AccessAttribute.OWNER to "bob")
+        val checks: Map<String, AccessPolicy<DocumentState>> = mapOf(
+            "positive allowIf(hasRole)" to accessPolicy { readWrite { caller -> allowIf(caller.hasRole("auditor")) } },
+            "negated allowIf(hasRole?.not())" to accessPolicy {
+                readWrite { caller -> allowIf(caller.hasRole("suspended")?.not()) }
             },
-            "getOrElse" to { caller: Caller ->
-                caller.attributes.getOrElse(Caller.ROLES) { emptyList<String>() }.isEmpty()
+            "negated not(allowIf(hasRole))" to accessPolicy {
+                readWrite { caller -> not(allowIf(caller.hasRole("suspended"))) }
             },
-            "keys" to { caller: Caller -> Caller.ROLES !in caller.attributes.keys },
-            "listed keys" to { caller: Caller -> caller.attributes.keys.none { it == Caller.ROLES } },
-            "listed entries" to { caller: Caller -> caller.attributes.none { it.key == Caller.ROLES } },
-            "size" to { caller: Caller -> caller.attributes.size == 3 },
         )
-        lookups.forEach { (lookup, holds) ->
-            val policy = accessPolicy<DocumentState> { readWrite { caller -> allowIf(holds(caller)) } }
-            policy.read(vouched, Ownership.OWNER).assert().describedAs(lookup).isEqualTo(Unknown)
-            policy.write(vouched, Ownership.OWNER).assert().describedAs(lookup).isEqualTo(Unknown)
-            // The same caller with its roles known holds none, and the closure decides.
-            policy.read(vouched.copyWith(rolesKnown = true), Ownership.OWNER)
-                .assert().describedAs(lookup).isEqualTo(Allowed)
+        checks.forEach { (label, policy) ->
+            policy.read(vouched, Ownership.OWNER).allows(own).assert().describedAs(label).isFalse()
+            policy.write(vouched, Ownership.OWNER).allows(own).assert().describedAs(label).isFalse()
         }
-        // Outside the policy the caller answers as ever.
-        vouched.hasRole("suspended").assert().isFalse()
-        vouched.attributes[Caller.ROLES].assert().isNull()
+        checks.getValue("positive allowIf(hasRole)").read(vouched, Ownership.OWNER).assert().isEqualTo(Unknown)
+        checks.getValue("negated allowIf(hasRole?.not())").read(vouched, Ownership.OWNER).assert().isEqualTo(Unknown)
+        checks.getValue("negated not(allowIf(hasRole))").read(vouched, Ownership.OWNER).assert().isEqualTo(Not(Unknown))
+
+        // The same caller with known empty roles holds none, so positive denies and negated allows.
+        val knownEmpty = vouched.copyWith(roles = emptyList())
+        checks.getValue("positive allowIf(hasRole)").read(knownEmpty, Ownership.OWNER).assert().isEqualTo(Denied)
+        checks.getValue("negated allowIf(hasRole?.not())").read(knownEmpty, Ownership.OWNER).assert().isEqualTo(Allowed)
+        checks.getValue("negated not(allowIf(hasRole))").read(knownEmpty, Ownership.OWNER).allows(own).assert().isTrue()
+
+        // Disjunction with ownerAndSpace still allows the owner when roles are unknown, and denies non-owners.
+        val adminOrOwner = accessPolicy<DocumentState> {
+            readWrite { caller -> anyOf(allowIf(caller.hasRole("admin")), ownerAndSpace(caller)) }
+        }
+        adminOrOwner.read(vouched, Ownership.OWNER).allows(own).assert().isTrue()
+        adminOrOwner.write(vouched, Ownership.OWNER).allows(own).assert().isTrue()
+        adminOrOwner.read(vouched, Ownership.OWNER).allows(others).assert().isFalse()
+        adminOrOwner.write(vouched, Ownership.OWNER).allows(others).assert().isFalse()
+
+        // Imperative negative branch requiring == false also fails closed when roles are unknown.
+        val notSuspended = accessPolicy<DocumentState> {
+            readWrite { caller ->
+                if (caller.hasRole("suspended") == false) ownerAndSpace(caller) else denyAll()
+            }
+        }
+        notSuspended.read(vouched, Ownership.OWNER).allows(own).assert().isFalse()
+        notSuspended.read(knownEmpty, Ownership.OWNER).allows(own).assert().isTrue()
+        notSuspended.read(knownEmpty.toBuilder().roles(listOf("suspended")).build(), Ownership.OWNER)
+            .allows(own).assert().isFalse()
     }
 
     @Test
-    fun `a closure that catches exceptions around unknown role checks still decides neither way`() {
-        val caughtByRunCatching = accessPolicy<DocumentState> {
-            readWrite { caller ->
-                val blocked = runCatching { caller.hasRole("suspended") }.getOrDefault(false)
-                allowIf(!blocked)
-            }
+    fun `reading roles as a claim in a closure is refused with a fix hint`() {
+        val singleClaim = accessPolicy<DocumentState> {
+            readWrite { caller -> DocumentStateAccess.DEPARTMENT eq caller.claim("roles") }
         }
-        val caughtByTryCatch = accessPolicy<DocumentState> {
-            readWrite { caller ->
-                val blocked = try {
-                    "suspended" in caller.roles
-                } catch (_: Exception) {
-                    false
-                }
-                allowIf(!blocked)
-            }
+        val multiClaim = accessPolicy<DocumentState> {
+            readWrite { caller -> DocumentStateAccess.DEPARTMENT isIn caller.claims("roles") }
         }
-        listOf(caughtByRunCatching, caughtByTryCatch).forEach { policy ->
-            policy.read(vouched, Ownership.OWNER).assert().isEqualTo(Unknown)
-            policy.write(vouched, Ownership.OWNER).assert().isEqualTo(Unknown)
-            policy.read(vouched.copyWith(rolesKnown = true), Ownership.OWNER).assert().isEqualTo(Allowed)
-            policy.write(vouched.copyWith(rolesKnown = true), Ownership.OWNER).assert().isEqualTo(Allowed)
+        listOf(bob, vouched).forEach { caller ->
+            assertThrownBy<IllegalArgumentException> { singleClaim.read(caller, Ownership.OWNER) }
+                .hasMessageContaining("hasRole")
+            assertThrownBy<IllegalArgumentException> { multiClaim.read(caller, Ownership.OWNER) }
+                .hasMessageContaining("hasRole")
         }
     }
 
@@ -343,7 +349,7 @@ class AccessPolicyTest {
                     allowIf(caller.claims("departments") == listOf("sales", "hr")),
                     allowIf(caller.claim("missing") == null && "missing" !in caller.attributes),
                     allowIf(caller.credentialKind == CredentialKind.PERSON),
-                    allowIf(caller.subject == "alice" && caller.scope == Scope("alice") && !caller.rolesKnown),
+                    allowIf(caller.subject == "alice" && caller.scope == Scope("alice") && caller.roles == null),
                     allowIf("$caller" == "$vouched"),
                     ownerAndSpace(caller),
                 )
@@ -355,7 +361,9 @@ class AccessPolicyTest {
 
     @Test
     fun `a closure that asks another policy keeps what that one decides of unknown roles`() {
-        val roles = accessPolicy<DocumentState> { readWrite { caller -> allowIf(!caller.hasRole("suspended")) } }
+        val roles = accessPolicy<DocumentState> {
+            readWrite { caller -> allowIf(caller.hasRole("suspended")?.not()) }
+        }
         accessPolicy<DocumentState> {
             readWrite { caller -> anyOf(ownerAndSpace(caller), not(roles.read(caller, Ownership.OWNER))) }
         }.read(vouched, Ownership.OWNER).assert().isEqualTo(
@@ -366,7 +374,6 @@ class AccessPolicyTest {
                 ),
             ),
         )
-        // A closure's own failure is not taken for unknown roles.
         assertThrownBy<IllegalStateException> {
             accessPolicy<DocumentState> { readWrite { error("broken") } }.read(vouched, Ownership.OWNER)
         }.hasMessageContaining("broken")
@@ -381,7 +388,7 @@ class AccessPolicyTest {
                     allowIf(caller.claims("departments") == listOf("sales", "hr")),
                     allowIf(caller.claims("abac.departments").isEmpty()),
                     allowIf(caller.claim("missing") == null),
-                    allowIf(caller.hasRole("auditor") && !caller.hasRole("admin")),
+                    allowIf(caller.hasRole("auditor") == true && caller.hasRole("admin") == false),
                 )
             }
         }.read(bob, Ownership.OWNER).assert().isEqualTo(AllOf(listOf(Allowed, Allowed, Allowed, Allowed, Allowed)))

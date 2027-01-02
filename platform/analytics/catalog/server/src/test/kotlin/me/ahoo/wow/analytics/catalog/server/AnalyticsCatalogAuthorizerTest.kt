@@ -53,7 +53,7 @@ class AnalyticsCatalogAuthorizerTest {
 
     private fun caller(vararg roles: String): Caller = Caller.of(
         subject = "u",
-        attributes = mapOf(Caller.ROLES to roles.toList()),
+        roles = roles.toList(),
     )
 
     @Test
@@ -77,6 +77,8 @@ class AnalyticsCatalogAuthorizerTest {
         authorizer.authorize(caller(AnalyticsCatalogRoles.ADMIN), action(MarkSourceReviewed::class.java))
             .assert().isEqualTo(Authorization.Allowed)
         authorizer.authorize(caller(AnalyticsCatalogRoles.EDITOR), action(SyncSource::class.java))
+            .assert().isInstanceOf(Authorization.Denied::class.java)
+        authorizer.authorize(Caller.of(subject = "u", roles = null), action(DraftSource::class.java))
             .assert().isInstanceOf(Authorization.Denied::class.java)
         (authorizer.authorize(Caller.ANONYMOUS, action(DraftSource::class.java)) as Authorization.Denied)
             .message.assert().startsWith("An anonymous caller")
@@ -110,7 +112,7 @@ class AnalyticsCatalogAuthorizerTest {
         fun read(ref: QueryModelRef) = ReadAction.of(ref, QueryType.LIST, QueryEntry.HTTP)
         val sources = read(QueryModelRef.Snapshot(AggregateType(AnalyticsCatalogContext.NAME, "x")))
         role.authorize(caller(AnalyticsCatalogRoles.VIEWER), sources).assert().isEqualTo(Authorization.Allowed)
-        listOf(caller(), caller("other")).forEach { reader ->
+        listOf(caller(), caller("other"), Caller.of(subject = "u", roles = null)).forEach { reader ->
             val refused = role.authorize(reader, sources) as Authorization.Denied
             // The read is right, the caller may not make it (UI-35).
             refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)

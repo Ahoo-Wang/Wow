@@ -66,13 +66,7 @@ class ForwardCodecTest {
 
     @Test
     fun `zero-tree forward round-trips rich UTF-8, escaped braces, exact decimals, write-only fields, and metadata`() {
-        val caller = Caller.of(
-            "t-1",
-            Scope("owner-1", "space-1"),
-            "alice",
-            crossScope = true,
-            attributes = mapOf("roles" to listOf("admin")),
-        )
+        val caller = Caller.of("t-1", Scope("owner-1", "space-1"), "alice", crossScope = true, roles = listOf("admin"))
         val command = Command(
             id = "c-rich",
             requestId = "r-rich",

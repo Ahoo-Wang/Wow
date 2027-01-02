@@ -53,24 +53,15 @@ object ViewFixtures {
      * (`ReservedScopeCallers`): acting as that owner, not across scopes, the target being one the service reserves
      * (#7333), which the specification reserves too. A specification names [scope] beside it, as the request names it.
      */
-    fun reserved(caller: Caller, scope: Scope): Caller = Caller.of(
-        tenantId = caller.tenantId,
-        scope = scope,
-        subject = caller.subject,
-        attributes = caller.attributes,
-        service = caller.service,
-    )
+    fun reserved(caller: Caller, scope: Scope): Caller =
+        caller.toBuilder().scope(scope).crossScope(false).build()
 
     /**
      * [caller], of the platform's tenant, acting as the owner `(system)` there ([reserved]): the stored system views
      * take commands only from a caller of that tenant (#7346).
      */
     fun system(caller: Caller): Caller = reserved(
-        Caller.of(
-            tenantId = ViewStoreContext.SYSTEM_TENANT_ID,
-            subject = caller.subject,
-            attributes = caller.attributes,
-        ),
+        caller.toBuilder().tenantId(ViewStoreContext.SYSTEM_TENANT_ID).scope(Scope.NONE).service(false).build(),
         SYSTEM,
     )
 

@@ -58,6 +58,12 @@ class PaymentAuthorizationTest {
             roles = listOf(PaymentAuthorization.PAYMENT_GATEWAY),
             tenantLevel = true,
         ),
+        "vouched-gateway" to Caller.of(
+            "acme",
+            subject = "acme-pay",
+            roles = null,
+            tenantLevel = true,
+        ),
         "service" to Caller.ofService("eshop-ordering", "acme"),
         "anonymous" to Caller.of("acme"),
     )
