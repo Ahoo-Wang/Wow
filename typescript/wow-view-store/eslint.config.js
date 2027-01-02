@@ -45,4 +45,14 @@ export default tseslint.config(
       'no-console': 'error',
     },
   },
+  {
+    files: ['src/**/*.{ts,tsx,js,mjs,cjs}'],
+    ignores: ['**/*.{test,spec,stories}.{ts,tsx,js,mjs,cjs}'],
+    rules: {
+      'max-lines': [
+        'error',
+        { max: 600, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
 );

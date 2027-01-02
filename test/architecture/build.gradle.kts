@@ -202,29 +202,49 @@ val signatureTest: SourceSet by sourceSets.creating {
 }
 
 dependencies {
+    "signatureTestImplementation"(libs.archunit.junit5)
     // Reads a class file's Kotlin metadata without loading the class.
     "signatureTestImplementation"(libs.asm)
     "signatureTestImplementation"(libs.kotlin.metadata.jvm)
 }
 
 val signatureTestTask = tasks.register<Test>("signatureTest") {
-    description = "Checks the closure of the public API in Kotlin's signatures, over every project with an ABI dump."
+    description = "Checks the compiled classes of every project with an ABI dump: the public API's closure in Kotlin's " +
+        "signatures, and the structure of core/runtime."
     group = LifecycleBasePlugin.VERIFICATION_GROUP
     testClassesDirs = signatureTest.output.classesDirs
     classpath = signatureTest.runtimeClasspath
     systemProperty("wow-test.repository.root", projectDir.toPath().relativize(rootDir.toPath()).toString())
     val dumped = rootProject.subprojects.filter { File(it.projectDir, "api/${it.name}.api").isFile }
-    // The compiled Kotlin classes alone, not `classes`: a project's resources (a generated chart, say) are no input.
-    dependsOn(dumped.map { "${it.path}:compileKotlin" })
+    // The compiled classes alone, not `classes`: a project's resources (a generated chart, say) are no input.
+    dependsOn(dumped.flatMap { listOf("${it.path}:compileKotlin", "${it.path}:compileJava") })
     inputs.files(dumped.map { it.layout.buildDirectory.dir("classes/kotlin/main") })
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("dumpedClasses")
+    inputs.files(dumped.map { it.layout.buildDirectory.dir("classes/java/main") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("dumpedJavaClasses")
     inputs.files(dumped.map { File(it.projectDir, "api") })
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("abiDumps")
+    inputs.files(fileTree("src/signatureTest/resources"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .ignoreEmptyDirectories()
+        .withPropertyName("archunitStore")
 }
 
 tasks.named("check") { dependsOn(signatureTestTask) }
+
+// RuntimeStructureRulesTest only reads the frozen store: this task takes the resolved violations out of it. With a new
+// violation anywhere it fails and writes nothing.
+tasks.register<JavaExec>("freezeRuntimeStructure") {
+    description = "Takes the structural violations core/runtime has resolved out of the frozen ArchUnit store."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    dependsOn(":runtime:compileKotlin", ":runtime:compileJava")
+    classpath = signatureTest.runtimeClasspath
+    mainClass.set("me.ahoo.wow.architecture.RuntimeStructureRulesKt")
+    args(rootDir.path)
+}
 
 // detekt, which `check` runs, reads the signature rule's sources beside the unit tests'.
 configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> { source.from("src/signatureTest/kotlin") }

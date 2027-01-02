@@ -47,4 +47,23 @@ export default tseslint.config([
       "no-restricted-imports": ["error", engineEntries],
     },
   },
+  {
+    files: ["**/*.jsx"],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+  },
+  {
+    files: ["**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+    ignores: [
+      "*.config.*",
+      "src/**/*.{test,spec,stories}.{ts,tsx,js,jsx,mjs,cjs}",
+      "src/**/testing.{ts,tsx,js,jsx,mjs,cjs}",
+      "src/components/ui/**",
+    ],
+    rules: {
+      "max-lines": [
+        "error",
+        { max: 600, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
 ]);

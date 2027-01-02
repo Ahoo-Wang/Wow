@@ -38,6 +38,28 @@ export default tseslint.config([
     rules: { "no-restricted-imports": ["error", engineEntries("|testing")] },
   },
   {
+    files: ["**/*.jsx"],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+  },
+  {
+    // Every source but tests, configs, and what is generated or vendored.
+    files: ["**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+    ignores: [
+      "e2e/**",
+      "*.config.*",
+      "src/generated/**",
+      "src/components/ui/**",
+      "src/**/*.{test,spec,stories}.{ts,tsx,js,jsx,mjs,cjs}",
+      "src/**/testing.{ts,tsx,js,jsx,mjs,cjs}",
+    ],
+    rules: {
+      "max-lines": [
+        "error",
+        { max: 600, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
+  {
     files: ["*.config.ts"],
     languageOptions: { globals: globals.node },
   },

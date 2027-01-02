@@ -61,4 +61,18 @@ export default tseslint.config(
       'no-console': 'error',
     },
   },
+  {
+    files: ['**/*.jsx'],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+  },
+  {
+    files: ['src/**/*.{ts,tsx,js,jsx,mjs,cjs}'],
+    ignores: ['**/*.{test,spec,stories}.{ts,tsx,js,jsx,mjs,cjs}'],
+    rules: {
+      'max-lines': [
+        'error',
+        { max: 600, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
 );

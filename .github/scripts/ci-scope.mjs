@@ -110,7 +110,6 @@ export const EXEMPT_CI_SCRIPTS = new Set([
   '.github/scripts/docs-reference-kotlin.mjs',
   '.github/scripts/docs-reference-typescript.mjs',
   '.github/scripts/dokka-reuse.mjs',
-  '.github/scripts/file-size-ratchet.mjs',
   '.github/scripts/repo-hygiene.mjs',
   // PR-labeler, PR-safety, and nightly-triage scripts (not run by ci.yml).
   '.github/scripts/breaking-label.mjs',
@@ -286,10 +285,11 @@ const APP_CONFIG_KEYS_PATH =
 // OPS_CONSOLE_PATH: the console, the ops service (its Manifest the console's
 // client is generated from, its routes the suite runs against), the workspace
 // packages and files the console builds with, the same-origin path table its
-// tests read, and the workflow itself.
+// tests read, the rule its lint holds its `max-lines` ceilings with, and the
+// workflow itself.
 const OPS_CONSOLE = 'opsConsole';
 const OPS_CONSOLE_PATH =
-  /^(?:platform\/(?:ops|console-kit|console-relay)\/|edge\/client\/src\/test\/resources\/same-origin-paths\.json$|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:ops|console-kit|console-relay)\/|edge\/client\/src\/test\/resources\/same-origin-paths\.json$|typescript\/wow-(?:client|generator|view-engine|view-store)\/|scripts\/eslint-max-lines\.mjs$|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's catalog-console jobs: the analytics catalog console's lint, types,
 // tests and build, and its end-to-end suite against the catalog server it is
 // served by, as the ops-console jobs do the ops console's. Decided
@@ -610,9 +610,13 @@ const RULES = [
     /^(?:api|bom|compiler|core|query|backends|edge|host|extensions|migration|platform|examples|gradle)\//,
     [],
   ],
+  // The rule the eslint.config.js of a workspace holds its `max-lines` ceilings
+  // with: wow-generator's lint is a static check, the eShop web app's runs with
+  // sdk, and the ops console's through OPS_CONSOLE_PATH.
+  [/^scripts\/eslint-max-lines\.mjs$/, [TYPESCRIPT, SDK]],
   // The repository's own Node scripts: the static checks. Their tests run with
   // the CI scripts' on every pull request, whatever its scope (ci-scripts).
-  [/^scripts\/[^/]+\.mjs$/, [TYPESCRIPT]],
+  [/^scripts\/.+\.(?:js|mjs|cjs)$/, [TYPESCRIPT]],
   // Other Gradle modules and prose.
   [
     /^(?:test|config|deploy|docs|skills|scripts|\.(?:agents|claude)\/skills)\//,

@@ -164,7 +164,7 @@ export default tseslint.config(
     // test/、dev/、examples/、theme-check/ 不在 tsconfig 项目内，保持非类型检查规则。
     files: [
       'test/**/*.{ts,tsx}',
-      'theme-check/**/*.ts',
+      'theme-check/**/*.{ts,tsx}',
       'dev/**/*.{ts,tsx}',
       'examples/**/*.{ts,tsx}',
     ],
@@ -211,8 +211,24 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/**/*.jsx', 'theme-check/**/*.jsx'],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+  },
+  {
+    // The repository's ceiling, for what the 500 below leaves out: the message
+    // catalogues, the three public entries, JavaScript and the theme check.
+    files: [
+      'src/**/*.{ts,tsx,js,jsx,mjs,cjs}',
+      'theme-check/**/*.{ts,tsx,js,jsx,mjs,cjs}',
+    ],
+    ignores: ['**/*.{test,spec,stories}.{ts,tsx,js,jsx,mjs,cjs}'],
+    rules: {
+      'max-lines': ['error', { max: 600, ...countCode }],
+    },
+  },
+  {
     // 绊线：拆开的文件不许长回去。vendored 的 src/ui/components、src/ui/lib 已由顶部
-    // ignores 排除；src/ui/messages/ 是纯文案目录，一份译文天然就长，不该被行数管。
+    // ignores 排除；src/ui/messages/ 是纯文案目录，一份译文天然就长，不受这条 500 管。
     // 三个入口是逐名写出的公开名单（D64），长度就是公开面，由 test/surface/ 逐名守着。
     files: ['src/**/*.{ts,tsx}'],
     ignores: [

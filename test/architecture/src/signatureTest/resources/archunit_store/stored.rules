@@ -1,0 +1,4 @@
+#
+#Fri Jan 01 20:22:15 PST 2027
+NODE_IS_COMPOSITION_ROOT\:\ runtime\ packages\ outside\ node\ must\ not\ depend\ on\ me.ahoo.wow.runtime.node..=a88105ad-d787-472d-adf2-80ec94b86b89
+PACKAGE_CYCLES\:\ runtime\ top-level\ feature\ packages\ must\ be\ free\ of\ dependency\ cycles=fbff9418-4870-4c71-87d3-a9bcd418a936
