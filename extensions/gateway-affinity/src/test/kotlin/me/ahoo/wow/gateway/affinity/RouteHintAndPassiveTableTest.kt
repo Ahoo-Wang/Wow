@@ -124,60 +124,69 @@ class RouteHintAndPassiveTableTest {
     }
 
     @Test
-    fun `PassiveRouteTableRegistry enforces monotonic TTL expiry, eviction and bounded entry caps`() {
+    fun `PassiveRouteTableRegistry enforces monotonic TTL expiry, refresh and bounded entry caps`() {
         val clock = AtomicLong(1_000_000_000L)
-        val registry = PassiveRouteTableRegistry(
+        val ttlRegistry = PassiveRouteTableRegistry(
             mismatchSkipTtl = Duration.ofSeconds(10),
             cooldownTtl = Duration.ofSeconds(5),
+            maxTables = 2,
+            maxSkipEntries = 4,
+            maxCooldownEntries = 4,
+            nanoTime = clock::get,
+        )
+
+        // TTL expiry and write-refresh tested strictly below capacity so eviction cannot mask expiry.
+        ttlRegistry.markSkipped("svc", "ctx", "agg-1")
+        ttlRegistry.markSkipped("svc", "ctx", "agg-2")
+        clock.addAndGet(Duration.ofSeconds(5).toNanos())
+        ttlRegistry.markSkipped("svc", "ctx", "agg-2") // refresh agg-2 to t+15s; agg-1 still expires at t+10s
+
+        // At t+11s: agg-1 has expired, while agg-2 survives past its original t+10s deadline because of refresh.
+        clock.addAndGet(Duration.ofSeconds(6).toNanos())
+        ttlRegistry.isSkipped("svc", "ctx", "agg-1").assert().isFalse()
+        ttlRegistry.isSkipped("svc", "ctx", "agg-2").assert().isTrue()
+
+        // At t+16s: agg-2 expires after its refreshed deadline.
+        clock.addAndGet(Duration.ofSeconds(5).toNanos())
+        ttlRegistry.isSkipped("svc", "ctx", "agg-2").assert().isFalse()
+
+        // Cooldown TTL expiry + hasCooldowns fast path.
+        ttlRegistry.hasCooldowns().assert().isFalse()
+        ttlRegistry.markCooledDown("svc", "node-1")
+        ttlRegistry.hasCooldowns().assert().isTrue()
+        ttlRegistry.isCooledDown("svc", "node-1").assert().isTrue()
+        clock.addAndGet(Duration.ofSeconds(6).toNanos())
+        ttlRegistry.isCooledDown("svc", "node-1").assert().isFalse()
+        ttlRegistry.hasCooldowns().assert().isFalse()
+
+        // Bounded capacity eviction for skip set and cooldowns tested independently without clock advance.
+        val bounded = PassiveRouteTableRegistry(
+            mismatchSkipTtl = Duration.ofSeconds(60),
+            cooldownTtl = Duration.ofSeconds(60),
             maxTables = 2,
             maxSkipEntries = 2,
             maxCooldownEntries = 2,
             nanoTime = clock::get,
         )
+        bounded.markSkipped("svc", "ctx", "agg-1")
+        bounded.markSkipped("svc", "ctx", "agg-2")
+        bounded.markSkipped("svc", "ctx", "agg-3")
+        listOf("agg-1", "agg-2", "agg-3").count { bounded.isSkipped("svc", "ctx", it) }
+            .assert().isEqualTo(2)
 
-        // Bounded skip set: updating an existing entry refreshes TTL; exceeding capacity evicts to stay bounded.
-        registry.markSkipped("svc", "ctx", "agg-1")
-        clock.addAndGet(Duration.ofSeconds(5).toNanos())
-        registry.markSkipped("svc", "ctx", "agg-2")
-        registry.isSkipped("svc", "ctx", "agg-1").assert().isTrue()
-        registry.isSkipped("svc", "ctx", "agg-2").assert().isTrue()
-
-        // Inserting a third key beyond maxSkipEntries=2 keeps active entries bounded to at most 2.
-        registry.markSkipped("svc", "ctx", "agg-3")
-        listOf("agg-1", "agg-2", "agg-3").count { registry.isSkipped("svc", "ctx", it) }
-            .assert().isLessThanOrEqualTo(2)
-
-        // Refresh agg-2, advance past agg-1's 10s TTL (agg-2 stays live), then admit agg-3 cleanly.
-        registry.markSkipped("svc", "ctx", "agg-2")
-        clock.addAndGet(Duration.ofSeconds(6).toNanos())
-        registry.isSkipped("svc", "ctx", "agg-1").assert().isFalse()
-        registry.isSkipped("svc", "ctx", "agg-2").assert().isTrue()
-        registry.markSkipped("svc", "ctx", "agg-3")
-        registry.isSkipped("svc", "ctx", "agg-2").assert().isTrue()
-        registry.isSkipped("svc", "ctx", "agg-3").assert().isTrue()
-
-        // Bounded 503 cooldown + hasCooldowns fast path + TTL expiry + bounded capacity.
-        registry.hasCooldowns().assert().isFalse()
-        registry.markCooledDown("svc", "node-1")
-        registry.hasCooldowns().assert().isTrue()
-        registry.isCooledDown("svc", "node-1").assert().isTrue()
-        clock.addAndGet(Duration.ofSeconds(6).toNanos())
-        registry.isCooledDown("svc", "node-1").assert().isFalse()
-        registry.hasCooldowns().assert().isFalse()
-
-        registry.markCooledDown("svc", "node-a")
-        registry.markCooledDown("svc", "node-b")
-        registry.markCooledDown("svc", "node-c")
-        listOf("node-a", "node-b", "node-c").count { registry.isCooledDown("svc", it) }
-            .assert().isLessThanOrEqualTo(2)
+        bounded.markCooledDown("svc", "node-a")
+        bounded.markCooledDown("svc", "node-b")
+        bounded.markCooledDown("svc", "node-c")
+        listOf("node-a", "node-b", "node-c").count { bounded.isCooledDown("svc", it) }
+            .assert().isEqualTo(2)
 
         // Bounded tables cap across two-level map + tableOf lookups.
-        registry.tableOf("missing-svc", "ctx-1").assert().isNull()
-        registry.record("svc", "ctx-1", 1, 64, "node-1")
-        registry.tableOf("svc", "missing-ctx").assert().isNull()
-        registry.record("svc", "ctx-2", 1, 64, "node-2")
-        registry.record("svc", "ctx-3", 1, 64, "node-3")
-        registry.lookup("svc", "ctx-1", 1).assert().isEqualTo("node-1")
-        registry.lookup("svc", "ctx-3", 1).assert().isNull()
+        ttlRegistry.tableOf("missing-svc", "ctx-1").assert().isNull()
+        ttlRegistry.record("svc", "ctx-1", 1, 64, "node-1")
+        ttlRegistry.tableOf("svc", "missing-ctx").assert().isNull()
+        ttlRegistry.record("svc", "ctx-2", 1, 64, "node-2")
+        ttlRegistry.record("svc", "ctx-3", 1, 64, "node-3")
+        ttlRegistry.lookup("svc", "ctx-1", 1).assert().isEqualTo("node-1")
+        ttlRegistry.lookup("svc", "ctx-3", 1).assert().isNull()
     }
 }

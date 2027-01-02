@@ -29,7 +29,23 @@ import java.io.StringWriter
  * compacting insignificant whitespace inserted by PostgreSQL `jsonb::text`.
  */
 internal object PostgresLogJson {
-    private val factory = WowJson.mapper.tokenStreamFactory()
+    private const val ENVELOPE_NESTING_DEPTH = 2
+    private const val INITIAL_BODY_CAPACITY = 64
+
+    private val factory = WowJson.mapper.tokenStreamFactory().let { base ->
+        val constraints = base.streamReadConstraints()
+        base.rebuild()
+            .streamReadConstraints(
+                constraints.rebuild()
+                    // Stored `events` wraps each body in `[{"body":...}]` (+2 nesting levels), and committed
+                    // PostgreSQL `headers`/`events` columns carry no 50k-name or string-length cap.
+                    .maxNestingDepth(constraints.maxNestingDepth + ENVELOPE_NESTING_DEPTH)
+                    .maxNameLength(Int.MAX_VALUE)
+                    .maxStringLength(Int.MAX_VALUE)
+                    .build(),
+            )
+            .build()
+    }
 
     fun readEvents(text: String): List<EventRecord> = parse(text) { parser ->
         require(parser.nextToken() == JsonToken.START_ARRAY) { "Expected JSON array for stored events." }
@@ -164,6 +180,4 @@ internal object PostgresLogJson {
     } catch (failure: JacksonException) {
         throw IllegalArgumentException(failure.originalMessage ?: "Invalid stored JSON.", failure)
     }
-
-    private const val INITIAL_BODY_CAPACITY = 64
 }

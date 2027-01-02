@@ -126,6 +126,22 @@ class PostgresLogRowsJsonTest {
         PostgresLogRows.decodeStrings(encoded).assert().isEqualTo(headers)
         PostgresLogRows.decodeStrings(""" { "a" : "1" , "b" : "2" } """).entries.map { it.key to it.value }
             .assert().containsExactly("a" to "1", "b" to "2")
+
+        // Stored header names are unconstrained in PostgreSQL `text` and must round-trip past Jackson's 50k name cap.
+        val longHeaderKey = "k".repeat(50_001)
+        val longHeaders = mapOf(longHeaderKey to "v")
+        PostgresLogRows.decodeStrings(PostgresLogRows.encodeHeaders(longHeaders)).assert().isEqualTo(longHeaders)
+    }
+
+    @Test
+    fun `decodeEvents round-trips event bodies nested at Jackson's maximum 500-level depth`() {
+        val depth = 500
+        val deepBody = "{\"a\":".repeat(depth - 1) + "[1]" + "}".repeat(depth - 1)
+        // Confirm WowJson itself accepts this depth as a standalone body.
+        WowJson.mapper.readTree(deepBody).assert().isNotNull()
+        val expected = listOf(EventRecord("shop.order.Deep", 1, deepBody))
+        val encoded = PostgresLogRows.encodeEvents(expected)
+        PostgresLogRows.decodeEvents(encoded).assert().containsExactlyElementsOf(expected)
     }
 
     @Test
