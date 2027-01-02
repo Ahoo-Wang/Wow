@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.admission
 
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.access.ScopeAccess
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -26,138 +25,15 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.KernelOptions
-import me.ahoo.wow.kernel.SourceCommits
 import me.ahoo.wow.kernel.reachesWholeTenant
 import me.ahoo.wow.kernel.voidedMessage
-import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.CreationClaim
-import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.log.RequestLookup
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-
-/**
- * The streams already committed for a request, and the claims of creations not committed yet: what admission reads
- * before it gives a creation command without an id one, before it refuses a command its validators find invalid
- * ([RefusedRetries]), and before it follows what a transformer makes of a request sent again ([TransformedRetries]).
- * None of its members has a default and it is no `fun interface`, so that a lambda cannot stand for it: one that looked
- * requests up and kept its claims to itself left the node's own gateway drawing a new id for every attempt (#6518).
- * Build one with [of].
- */
-@InternalWowApi
-interface CommittedRequests {
-    /**
-     * What holds [requestId]'s key for the aggregate [ref] (within [ref]'s partition on a log whose request key is
-     * narrower than the aggregate type), if anything: the stream committed for it, or [RequestLookup.Voided]
-     * ([EventLog.findByRequestId]).
-     */
-    suspend fun find(ref: AggregateRef, requestId: String): RequestLookup?
-
-    /**
-     * What holds [requestId]'s key within [tenantId] in aggregate type [type], if anything: the stream committed for it,
-     * or [RequestLookup.Voided] ([EventLog.findByRequestId]).
-     */
-    suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup?
-
-    /**
-     * The claim of the aggregate the creation of [requestId] targets: [claim] when the request has none, else its
-     * first ([EventLog.claimCreation]).
-     */
-    suspend fun claim(type: AggregateType, tenantId: String, requestId: String, claim: CreationClaim): CreationClaim
-
-    /**
-     * Whether the log of [type] holds any creation claims ([EventLog.hasCreationClaims]).
-     */
-    suspend fun hasCreationClaims(type: AggregateType): Boolean
-
-    /** The partitions of the log of [type]: 1 for a type without one. */
-    fun partitions(type: AggregateType): Int
-
-    @InternalWowApi
-    companion object {
-        /** Nothing is ever committed or claimed: every creation without an id takes a new one, of one partition. */
-        @JvmField
-        val NONE: CommittedRequests = object : CommittedRequests {
-            override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? = null
-
-            override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? = null
-
-            override suspend fun claim(
-                type: AggregateType,
-                tenantId: String,
-                requestId: String,
-                claim: CreationClaim,
-            ): CreationClaim = claim
-
-            override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
-
-            override fun partitions(type: AggregateType): Int = 1
-        }
-
-        /** The streams [log] holds ([EventLog.findByRequestId]) and the claims it keeps ([EventLog.claimCreation]). */
-        @JvmStatic
-        fun of(log: EventLog, readTimeout: Duration = KernelOptions.DEFAULT_LOG_READ_TIMEOUT): CommittedRequests =
-            of(readTimeout) { log }
-
-        /**
-         * The streams and claims of each aggregate type's log, [logOf] it; a type with none (of a context the node
-         * does not serve) has nothing committed or claimed, as [NONE]. Lookups are bounded by [readTimeout] (#8923).
-         */
-        @JvmStatic
-        fun of(
-            readTimeout: Duration = KernelOptions.DEFAULT_LOG_READ_TIMEOUT,
-            logOf: (AggregateType) -> EventLog?,
-        ): CommittedRequests = object : CommittedRequests {
-            override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? {
-                val log = logOf(ref.type) ?: return null
-                val found = withTimeoutOrNull(readTimeout) { Lookup(log.findByRequestId(ref, requestId)) }
-                    ?: throw StorageUnavailableException(
-                        "Timed out after $readTimeout while looking up request $requestId on ${ref.type}.",
-                    )
-                return found.value
-            }
-
-            override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
-                val log = logOf(type) ?: return null
-                val found = withTimeoutOrNull(readTimeout) { Lookup(log.findByRequestId(type, tenantId, requestId)) }
-                    ?: throw StorageUnavailableException(
-                        "Timed out after $readTimeout while looking up request $requestId on $type.",
-                    )
-                return found.value
-            }
-
-            override suspend fun claim(
-                type: AggregateType,
-                tenantId: String,
-                requestId: String,
-                claim: CreationClaim,
-            ): CreationClaim {
-                val log = logOf(type) ?: return claim
-                return withTimeoutOrNull(readTimeout) { log.claimCreation(type, tenantId, requestId, claim) }
-                    ?: throw StorageUnavailableException(
-                        "Timed out after $readTimeout while claiming creation for request $requestId on $type.",
-                    )
-            }
-
-            override suspend fun hasCreationClaims(type: AggregateType): Boolean {
-                val log = logOf(type) ?: return false
-                return withTimeoutOrNull(readTimeout) { log.hasCreationClaims(type) }
-                    ?: throw StorageUnavailableException(
-                        "Timed out after $readTimeout while checking creation claims on $type.",
-                    )
-            }
-
-            override fun partitions(type: AggregateType): Int = logOf(type)?.partitions ?: 1
-        }
-
-        private class Lookup(val value: RequestLookup?)
-    }
-}
 
 /**
  * The ids admission gives the creation commands that name none: a command, a client's or one a saga derived, whose
@@ -190,7 +66,7 @@ interface CommittedRequests {
 @InternalWowApi
 class CreationIds(
     private val ids: IdGenerators = IdGenerators.DEFAULT,
-    private val committed: CommittedRequests,
+    internal val committed: CommittedRequests,
     private val noClaimsTtl: Duration = DEFAULT_NO_CLAIMS_TTL,
     private val clock: () -> Long = System::nanoTime,
 ) {
@@ -209,7 +85,7 @@ class CreationIds(
      * Whether the command reaches that stream or claim is the default rule's to say ([ScopeAccess]), on [scope], the
      * type's [ownership] and [wholeTenant], whether it reaches every owner's aggregates where [scope] names none.
      *
-     * Null when the request was voided ([RequestLookup.Voided]): it never commits, so nothing is drawn or claimed for
+     * Null when the request was voided ([RequestAnswer.Voided]): it never commits, so nothing is drawn or claimed for
      * it, and its caller refuses it with [voided], as the kernel answers every other attempt of it. A void says nothing
      * of the aggregate its request was for, so no id could be given that meets it.
      */
@@ -220,24 +96,23 @@ class CreationIds(
         scope: Scope = Scope.NONE,
         ownership: Ownership = Ownership.OWNER,
         wholeTenant: Boolean = false,
-    ): String? = idOf(locate(type, tenantId, requestId, scope, ownership, wholeTenant))
+    ): String? = idOf(locate(type, tenantId, requestId, scope, ownership, wholeTenant) as Located.Assignable)
 
     /**
      * The id of the aggregate a creation [located] goes to, null when its request was voided. Where a stream of another
      * scope holds the request, the id is drawn only here ([besides]), and that fails when the generator gives none in
-     * the stream's partition: whoever knows the command compares its source with [Located.held] first, or the failure
-     * would hide a known conflict.
+     * the stream's partition: [Located.OtherSource] is not [Located.Assignable], so callers must handle a conflict
+     * before drawing an id.
      */
-    internal fun idOf(located: Located): String? = when (located) {
+    internal fun idOf(located: Located.Assignable): String? = when (located) {
         is Located.New -> located.id
         is Located.Committed -> if (located.admitted) located.held.ref.id else besides(located.held.ref)
-        is Located.Voided -> null
+        Located.Voided -> null
     }
 
     /**
-     * Where the creation of [requestId] goes, by the one lookup of what holds its key ([Located.held]): whoever answers
-     * a command by it, or sends one to the aggregate [idOf] makes of it, compares the two sources first
-     * ([me.ahoo.wow.kernel.SourceCommits]). It compares nothing itself, as it knows no command.
+     * Where the creation of [requestId] goes, by the one lookup of what holds its key, checked against [sourceAppendId]
+     * when given.
      */
     internal suspend fun locate(
         type: AggregateType,
@@ -246,57 +121,70 @@ class CreationIds(
         scope: Scope,
         ownership: Ownership,
         wholeTenant: Boolean,
+        sourceAppendId: String? = null,
     ): Located {
         // A claim keeps the scope it was made in, a tenant type's owner included, which the rule then does not compare.
         val admits = { held: Scope -> ScopeAccess.allows(ScopeAccess.of(scope, ownership, wholeTenant), held) }
         val candidate = aimForRequest(type, tenantId, requestId)
         val aimed = if (candidate != null && !hasCreationClaims(type)) candidate else null
-        return when (val held = held(type, tenantId, requestId, aimed)) {
-            is EventStreamRecord -> Located.Committed(held, admits(held.scope))
-            is RequestLookup.Voided -> Located.Voided(held)
-            null -> Located.New(aimed ?: claimed(type, tenantId, requestId, scope, admits, candidate))
+        return when (val answer = held(type, tenantId, requestId, aimed, sourceAppendId)) {
+            is RequestAnswer.Committed -> Located.Committed(answer.stream, admits(answer.stream.scope))
+            is RequestAnswer.Voided -> Located.Voided
+            is RequestAnswer.OtherSource -> Located.OtherSource(answer)
+            RequestAnswer.Free -> Located.New(aimed ?: claimed(type, tenantId, requestId, scope, admits, candidate))
         }
     }
 
     /** Where the creation of a request goes ([locate]), its id given by [idOf]. */
     internal sealed interface Located {
-        /** What the lookup found holding the request's key; null when nothing did. */
-        val held: RequestLookup?
+        /** A located creation with no source conflict, ready for [idOf]. */
+        sealed interface Assignable : Located
 
         /** To the aggregate [id] of its type: nothing holds its request. */
-        class New(val id: String) : Located {
-            override val held: RequestLookup? get() = null
-        }
+        class New(val id: String) : Assignable
 
         /**
          * To the aggregate of the stream [held] its request committed, when its scope is [admitted] to it, else to one
          * of its own in that aggregate's partition.
          */
-        class Committed(override val held: EventStreamRecord, val admitted: Boolean) : Located
+        class Committed(val held: EventStreamRecord, val admitted: Boolean) : Assignable
 
-        /** Nowhere: its request was voided, as [held] says. */
-        class Voided(override val held: RequestLookup.Voided) : Located
+        /** Nowhere: its request was voided. */
+        data object Voided : Assignable
+
+        /** Nowhere: another source holds its request, as [answer] says. */
+        class OtherSource(val answer: RequestAnswer.OtherSource) : Located
     }
 
     /**
-     * What holds [requestId]'s key where a command to [ref] meets it, if anything: in [ref]'s partition, or, when it names
-     * no aggregate, where [idOf] looks before it gives a creation its id. Nothing is claimed ([RefusedRetries]).
+     * What holds [requestId]'s key where a command to [ref] meets it, checked against [sourceAppendId] when given: in
+     * [ref]'s partition, or, when it names no aggregate, where [idOf] looks before it gives a creation its id. Nothing
+     * is claimed ([RefusedRetries]).
      */
-    internal suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? = if (ref.isAssigned) {
-        committed.find(ref, requestId)
+    internal suspend fun find(
+        ref: AggregateRef,
+        requestId: String,
+        sourceAppendId: String? = null,
+    ): RequestAnswer = if (ref.isAssigned) {
+        committed.find(ref, requestId, sourceAppendId)
     } else {
         val candidate = aimForRequest(ref.type, ref.tenantId, requestId)
         val aimed = if (candidate != null && !hasCreationClaims(ref.type)) candidate else null
-        held(ref.type, ref.tenantId, requestId, aimed)
+        held(ref.type, ref.tenantId, requestId, aimed, sourceAppendId)
     }
 
     /** What holds [requestId]'s key: in the partition of [aimed], the id aimed at it, or across [type] without one. */
-    private suspend fun held(type: AggregateType, tenantId: String, requestId: String, aimed: String?): RequestLookup? =
-        if (aimed != null) {
-            committed.find(type.ref(tenantId, aimed), requestId)
-        } else {
-            committed.find(type, tenantId, requestId)
-        }
+    private suspend fun held(
+        type: AggregateType,
+        tenantId: String,
+        requestId: String,
+        aimed: String?,
+        sourceAppendId: String?,
+    ): RequestAnswer = if (aimed != null) {
+        committed.find(type.ref(tenantId, aimed), requestId, sourceAppendId)
+    } else {
+        committed.find(type, tenantId, requestId, sourceAppendId)
+    }
 
     /**
      * A new id for [requestId]'s aggregate of [type] in [scope], drawn and claimed: uses [candidate] when the
@@ -387,7 +275,8 @@ class CreationIds(
      * its request was voided ([idOf]): its caller refuses it with [voided]. An id chosen here marks the command
      * [Command.assigned]: another attempt of its request may have been given another id. An owner's id does not: every
      * attempt of the request takes the same one. A commit or a void of another source than [command]'s is no answer to
-     * it, and is thrown as soon as it is found ([SourceCommits]), so that no failure of a later step hides it.
+     * it, and is thrown as soon as it is found ([RequestAnswer.OtherSource]), so that no failure of a later step hides
+     * it.
      */
     suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>): Command<C>? {
         val ref = command.ref
@@ -404,16 +293,22 @@ class CreationIds(
             "The command ${command.id} names no ${ref.type} to act on: only a command that creates its aggregate may " +
                 "leave its id to admission."
         }
-        val located = locate(
-            ref.type,
-            ref.tenantId,
-            command.requestId,
-            command.scope,
-            model.ownership,
-            wholeTenant = command.reachesWholeTenant,
-        )
-        located.held?.let { SourceCommits.check(command, it) }
-        return idOf(located)?.let { command.copyWith(ref = ref.type.ref(ref.tenantId, it), assigned = true) }
+        return when (
+            val located = locate(
+                ref.type,
+                ref.tenantId,
+                command.requestId,
+                command.scope,
+                model.ownership,
+                wholeTenant = command.reachesWholeTenant,
+                sourceAppendId = command.sourceAppendId,
+            )
+        ) {
+            is Located.OtherSource -> throw located.answer.conflictFor(ref, command.requestId)
+            is Located.Assignable -> idOf(located)?.let {
+                command.copyWith(ref = ref.type.ref(ref.tenantId, it), assigned = true)
+            }
+        }
     }
 
     /** [id], which the generator of [type] gave, unless admission refuses it as an aggregate id: then it fails. */

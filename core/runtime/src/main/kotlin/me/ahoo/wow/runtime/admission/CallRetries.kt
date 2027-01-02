@@ -24,12 +24,9 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.RefusedCommand
-import me.ahoo.wow.kernel.SourceCommits
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.WaitCoordinator
-import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
 /** The command [name] names on this model, by its full name or without the aggregate type's: decided or mounted. */
@@ -63,7 +60,7 @@ internal class CallRetries(
     private val tenants: TenantPolicy,
     private val authorizer: CommandAuthorizer,
     private val policies: WritePolicies,
-    private val committed: CommittedRequests,
+    private val resolver: RefusalResolver,
     private val coordinators: Map<String, WaitCoordinator>,
     private val transformedRetries: TransformedRetries,
     private val refusalProofs: RefusalProofs,
@@ -142,36 +139,24 @@ internal class CallRetries(
     private suspend fun ofUnread(asked: Asked, error: ErrorInfo): Admission? {
         val (ref, facts) = asked.ref to asked.facts
         if (!findable(ref, facts.requestId)) return null
-        val held = findOrUnknown {
-            if (ref.isAssigned) {
-                committed.find(ref, facts.requestId)
-            } else {
-                committed.find(ref.type, ref.tenantId, facts.requestId)
-            }
+        val answer = resolver.lookupUnassignedAcrossType(ref, facts.requestId, facts.sourceAppendId)
+        val allowVoid = authorizer === CommandAuthorizer.ALLOW_ALL
+        val resolved = resolver.resolve(ref, facts.requestId, answer, allowVoid = allowVoid) { stream ->
+            asked.type == null || allows(asked, asked.type, stream.ref)
         }
-        return when (held) {
-            null -> null
-            is RequestLookup.Voided -> if (authorizer === CommandAuthorizer.ALLOW_ALL) {
-                // Only here: with an authorizer, what holds the request is not told, and neither is its source.
-                SourceCommits.check(asked.draftCommand(coordinators.getValue(ref.type.context)), held)
+        return when (resolved) {
+            RefusalResolver.Resolution.Unresolved -> null
+            RefusalResolver.Resolution.Voided ->
                 CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
-            } else {
-                null
+
+            is RefusalResolver.Resolution.Committed -> {
+                val coordinator = coordinators.getValue(resolved.stream.ref.type.context)
+                val body = RefusedCommand(asked.sentName(), error)
+                val command = asked.draftCommand(coordinator).asRefused(resolved.stream.ref, body)
+                asked.facts.ref = resolved.stream.ref
+                Admission.Admitted(asked.model, command, null, asked.call)
             }
-
-            is EventStreamRecord -> answerCommitted(asked, held, error)
         }
-    }
-
-    /** Routes [asked] to [held]'s lane once authorized on [held]'s aggregate; null if denied. */
-    private suspend fun answerCommitted(asked: Asked, held: EventStreamRecord, error: ErrorInfo): Admission? {
-        val type = asked.type
-        if (type != null && !allows(asked, type, held.ref)) return null
-        val coordinator = coordinators.getValue(held.ref.type.context)
-        val body = RefusedCommand(asked.sentName(), error)
-        val command = asked.draftCommand(coordinator).asRefused(held.ref, body)
-        asked.facts.ref = held.ref
-        return Admission.Admitted(asked.model, command, null, asked.call)
     }
 
     /** Whether [authorizer] allows [asked]'s command, of [type], on [ref], unless it was asked just that (step 3). */

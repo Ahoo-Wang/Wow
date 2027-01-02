@@ -171,14 +171,24 @@ class CreationIdsTest {
         val partitionLookups = mutableListOf<Pair<AggregateRef, String>>()
         val typeLookups = mutableListOf<String>()
 
-        override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? {
+        override suspend fun find(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestAnswer {
             partitionLookups += ref to requestId
-            return log.findByRequestId(ref, requestId)
+            return RequestAnswer.of(ref, requestId, log.findByRequestId(ref, requestId), sourceAppendId)
         }
 
-        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
+        override suspend fun find(
+            type: AggregateType,
+            tenantId: String,
+            requestId: String,
+            sourceAppendId: String?,
+        ): RequestAnswer {
             typeLookups += requestId
-            return log.findByRequestId(type, tenantId, requestId)
+            return RequestAnswer.of(
+                type.unassigned(tenantId),
+                requestId,
+                log.findByRequestId(type, tenantId, requestId),
+                sourceAppendId,
+            )
         }
 
         override suspend fun claim(
@@ -363,11 +373,18 @@ class CreationIdsTest {
                 val typeLookups = mutableListOf<String>()
                 val partitionLookups = mutableListOf<String>()
 
-                override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? =
-                    null.also { partitionLookups += requestId }
+                override suspend fun find(
+                    ref: AggregateRef,
+                    requestId: String,
+                    sourceAppendId: String?,
+                ): RequestAnswer = RequestAnswer.Free.also { partitionLookups += requestId }
 
-                override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
-                    null.also { typeLookups += requestId }
+                override suspend fun find(
+                    type: AggregateType,
+                    tenantId: String,
+                    requestId: String,
+                    sourceAppendId: String?,
+                ): RequestAnswer = RequestAnswer.Free.also { typeLookups += requestId }
 
                 override suspend fun claim(
                     type: AggregateType,
@@ -422,13 +439,13 @@ class CreationIdsTest {
         val claim = CreationClaim.of("o-1", Scope("alice"))
         val unserved = AggregateType("elsewhere", "order")
         val committed = CommittedRequests.of { if (it == type) log else null }
-        committed.find(type, "t", "r-1").assert().isNull()
-        committed.find(type.ref("t", "o-1"), "r-1").assert().isNull()
+        committed.find(type, "t", "r-1").assert().isEqualTo(RequestAnswer.Free)
+        committed.find(type.ref("t", "o-1"), "r-1").assert().isEqualTo(RequestAnswer.Free)
         committed.claim(type, "t", "r-1", claim).assert().isSameAs(claim)
         committed.hasCreationClaims(type).assert().isFalse()
         committed.partitions(type).assert().isEqualTo(PARTITIONS)
-        committed.find(unserved, "t", "r-1").assert().isNull()
-        committed.find(unserved.ref("t", "o-1"), "r-1").assert().isNull()
+        committed.find(unserved, "t", "r-1").assert().isEqualTo(RequestAnswer.Free)
+        committed.find(unserved.ref("t", "o-1"), "r-1").assert().isEqualTo(RequestAnswer.Free)
         committed.claim(unserved, "t", "r-1", claim).assert().isSameAs(claim)
         committed.hasCreationClaims(unserved).assert().isFalse()
         committed.partitions(unserved).assert().isEqualTo(1)
@@ -436,8 +453,8 @@ class CreationIdsTest {
 
     @Test
     fun `without committed requests every creation draws a new id`(): Unit = runBlocking {
-        CommittedRequests.NONE.find(type, "t", "r-1").assert().isNull()
-        CommittedRequests.NONE.find(type.ref("t", "o-1"), "r-1").assert().isNull()
+        CommittedRequests.NONE.find(type, "t", "r-1").assert().isEqualTo(RequestAnswer.Free)
+        CommittedRequests.NONE.find(type.ref("t", "o-1"), "r-1").assert().isEqualTo(RequestAnswer.Free)
         val claim = CreationClaim.of("fresh", Scope.NONE)
         CommittedRequests.NONE.claim(type, "t", "r-1", claim).assert().isSameAs(claim)
         CommittedRequests.NONE.hasCreationClaims(type).assert().isFalse()

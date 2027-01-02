@@ -223,8 +223,9 @@ class CommandGateway @InternalWowApi constructor(
     fun jobScopeOf(context: String, job: String): JobScope? = shardedJobs.scopeOf(context, job)
 
     private val creations = CreationIds(ids, committed)
-    private val refusedRetries = RefusedRetries(creations)
-    private val refusalProofs = RefusalProofs(creations)
+    private val refusalResolver = RefusalResolver(creations)
+    private val refusedRetries = RefusedRetries(refusalResolver)
+    private val refusalProofs = RefusalProofs(creations, refusalResolver)
 
     /** How a body is read as its command type. */
     private val bodies = CommandBodies(mapper)
@@ -238,12 +239,12 @@ class CommandGateway @InternalWowApi constructor(
 
     /** Step 5: the transformers, and the command each makes of the one a request names. */
     private val transformedRetries =
-        TransformedRetries(registry, tenants, this.authorizer, policies, committed, this.coordinators)
+        TransformedRetries(registry, tenants, this.authorizer, policies, refusalResolver, this.coordinators)
     private val transformations =
         Transformations(registry, transformers, tenants, this.authorizer, policies, transformedRetries)
 
     private val callRetries = CallRetries(
-        registry, transformations.transformers.keys, tenants, this.authorizer, policies, committed,
+        registry, transformations.transformers.keys, tenants, this.authorizer, policies, refusalResolver,
         this.coordinators, transformedRetries, refusalProofs, shardedJobs,
     )
 
