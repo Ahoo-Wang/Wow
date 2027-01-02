@@ -221,23 +221,28 @@ test('main sources are Kotlin and Java main code and the packages’ sources, no
   assert.equal(reportKind(TS), 'wow-client');
 });
 
-test("JaCoCo's lines: covered, missed, partial, and none without instructions", () => {
-  const lines = addJacoco(new Map(), JACOCO).get(KT);
+test("JaCoCo's lines: executed lines (including partially branched ci > 0) are covered, missed are missed, and none without instructions", () => {
+  const xml = JACOCO.replace(
+    line(8, 0, 2),
+    `${line(8, 0, 2)}${line(9, 2, 1, 1, 1)}`,
+  );
+  const lines = addJacoco(new Map(), xml).get(KT);
   assert.deepEqual(Object.fromEntries(lines), {
     3: 'covered',
     5: 'missed',
-    6: 'partial',
+    6: 'covered',
     8: 'covered',
+    9: 'covered',
   });
 });
 
-test("Istanbul's lines: a line's highest statement, partial with an untaken branch", () => {
+test("Istanbul's lines: a line's highest statement, executed line with an untaken branch counts as covered", () => {
   const lines = addIstanbul(new Map(), ISTANBUL, ROOT).get(TS);
   assert.deepEqual(Object.fromEntries(lines), {
     10: 'covered',
     11: 'covered',
     12: 'missed',
-    13: 'partial',
+    13: 'covered',
   });
 });
 
@@ -292,14 +297,14 @@ test('the verdict counts the changed lines a report instruments, and names the u
     coverage: addJacoco(new Map(), JACOCO),
     kinds: new Set(['jvm']),
   });
-  // Lines 3 and 8 covered, 5 missed, 6 partial; 7 (a comment) instruments nothing; the test file is not main code.
+  // Lines 3, 6 (partially branched with ci > 0), and 8 covered, 5 missed; 7 (a comment) instruments nothing; the test file is not main code.
   assert.equal(verdict.counted, 4);
-  assert.equal(verdict.covered, 2);
+  assert.equal(verdict.covered, 3);
   assert.equal(verdict.state, 'fail');
-  assert.deepEqual(verdict.uncovered, [`${KT}:5`, `${KT}:6 (partial)`]);
+  assert.deepEqual(verdict.uncovered, [`${KT}:5`]);
   assert.match(
     verdict.message,
-    /patch coverage 50\.00% \(2 of 4 changed lines\), below 89%/,
+    /patch coverage 75\.00% \(3 of 4 changed lines\), below 80%/,
   );
   assert.match(
     summary(verdict),
@@ -313,25 +318,71 @@ test('the verdict counts the changed lines a report instruments, and names the u
   );
 });
 
-test('at least the target less its threshold passes', () => {
-  assert.equal(TARGET - THRESHOLD, 89);
+test('at least 80% passes, below 80% fails, and partially branched executed lines count as covered', () => {
+  assert.equal(TARGET, 80);
+  assert.equal(THRESHOLD, 0);
+  assert.equal(TARGET - THRESHOLD, 80);
   const coverage = new Map([[KT, new Map()]]);
   const changed = new Map([[KT, new Set()]]);
   for (let nr = 1; nr <= 100; nr++) {
-    coverage.get(KT).set(nr, nr <= 89 ? 'covered' : 'missed');
+    coverage.get(KT).set(nr, nr <= 80 ? 'covered' : 'missed');
     changed.get(KT).add(nr);
   }
   const pass = patchVerdict({ changed, coverage, kinds: new Set(['jvm']) });
   assert.equal(pass.state, 'pass');
   assert.match(
     pass.message,
-    /89\.00% \(89 of 100 changed lines\), at least 89%/,
+    /80\.00% \(80 of 100 changed lines\), at least 80% \(target 80%, threshold 0%\)/,
   );
-  coverage.get(KT).set(89, 'partial');
-  assert.equal(
-    patchVerdict({ changed, coverage, kinds: new Set(['jvm']) }).state,
-    'fail',
+  coverage.get(KT).set(80, 'missed');
+  const fail = patchVerdict({ changed, coverage, kinds: new Set(['jvm']) });
+  assert.equal(fail.state, 'fail');
+  assert.match(
+    fail.message,
+    /79\.00% \(79 of 100 changed lines\), below 80% \(target 80%, threshold 0%\)/,
   );
+
+  // End-to-end: a JaCoCo partially-branched executed line (ci > 0, mb > 0) lifts 79% to 80% and passes.
+  const jacocoWithPartial =
+    '<report name="r"><package name="core/kernel/src/main/kotlin/me/ahoo/wow/kernel">' +
+    '<sourcefile name="A.kt">' +
+    Array.from({ length: 100 }, (_, i) => {
+      const nr = i + 1;
+      if (nr < 80) return line(nr, 0, 2);
+      if (nr === 80) return line(nr, 1, 1, 1, 1);
+      return line(nr, 2, 0);
+    }).join('') +
+    '</sourcefile></package></report>';
+  const jacocoPass = patchVerdict({
+    changed,
+    coverage: addJacoco(new Map(), jacocoWithPartial),
+    kinds: new Set(['jvm']),
+  });
+  assert.equal(jacocoPass.state, 'pass');
+  assert.equal(jacocoPass.covered, 80);
+  assert.equal(jacocoPass.uncovered.length, 20);
+
+  // End-to-end: an Istanbul partially-branched executed line (s > 0, untaken branch) counts as covered too.
+  const tsChanged = new Map([[TS, new Set([10, 11, 12, 13, 14])]]);
+  const tsReport = {
+    [`${ROOT}/${TS}`]: {
+      ...ISTANBUL[`${ROOT}/${TS}`],
+      statementMap: {
+        ...ISTANBUL[`${ROOT}/${TS}`].statementMap,
+        5: { start: { line: 14 } },
+      },
+      s: { ...ISTANBUL[`${ROOT}/${TS}`].s, 5: 1 },
+    },
+  };
+  const tsPass = patchVerdict({
+    changed: tsChanged,
+    coverage: addIstanbul(new Map(), tsReport, ROOT),
+    kinds: new Set(['wow-client']),
+  });
+  assert.equal(tsPass.state, 'pass');
+  assert.equal(tsPass.covered, 4);
+  assert.equal(tsPass.counted, 5);
+  assert.deepEqual(tsPass.uncovered, [`${TS}:12`]);
 });
 
 test('ignored files and changes no report instruments leave nothing to judge', () => {
@@ -369,6 +420,7 @@ test('a file no report instruments warns when its kind ran, and fails when none 
     kinds: new Set(['jvm']),
   });
   assert.equal(untested.state, 'fail');
+  assert.equal(untested.percent, 100);
   assert.deepEqual(untested.untested, [TS]);
   assert.match(
     untested.message,

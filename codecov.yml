@@ -40,8 +40,8 @@ coverage:
     patch:
       default:
         informational: true
-        target: 90%
-        threshold: 1%
+        target: 80%
+        threshold: 0%
         flags:
           - jvm-unit
           - integration

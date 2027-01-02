@@ -104,7 +104,7 @@ Run Gradle on JDK 21 (detekt fails on 25); `-Pwow.test.java=25` tests on 25 like
 ./gradlew :kernel:detekt -Pwow.detekt.autoCorrect # format in place; inspect diff
 ./gradlew :kernel:updateKotlinAbi # on public signature change; commit dump
 ./gradlew :check # all modules; :integrationTest runs container suites
-node scripts/patch-coverage-local.mjs kernel # committed-line patch coverage gate (89%)
+node scripts/patch-coverage-local.mjs kernel # committed-line patch coverage gate (80%)
 
 pnpm install # root only: one workspace, one lockfile
 pnpm build:typescript # packages read peer dist; build before tests
