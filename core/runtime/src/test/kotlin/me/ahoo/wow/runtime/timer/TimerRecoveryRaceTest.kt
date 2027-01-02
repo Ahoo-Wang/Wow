@@ -271,4 +271,58 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
             entry().assert().isNull()
             fired.assert().isEmpty()
         }
+
+    @Test
+    fun `a parkingId-fenced skip whose settle races with PARKING to PARKED still settles and resolves`(): Unit =
+        runTimerTest {
+            answers["new"] = IllegalStateException("down")
+            store.put(timer("new"))
+            val worker = TimerRunner(SHOP, heldParkedWrite, ledger, firer, loop(maxAttempts = 1)).also { runners += it }
+            worker.startPartition(0)
+            withTimeout(10.seconds) { atParkedWrite.await() }
+            val standing = checkNotNull(entry())
+            status("new").status.assert().isEqualTo(TimerStatus.PARKING)
+
+            // Operator reads the PARKING row, then worker finishes PARKING -> PARKED right before operator settles.
+            val operatorStore = object : TimerStore by store {
+                var released = false
+                override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+                    if (!released && changes.any { it.loaded.status == TimerStatus.PARKING }) {
+                        released = true
+                        parkedWrite.complete(Unit)
+                        awaitUntil { status("new").status == TimerStatus.PARKED }
+                    }
+                    return store.settle(changes)
+                }
+            }
+            val operator = runner(timers = operatorStore, loop = loop(maxAttempts = 1))
+            operator.skip(order("o-1"), standing.parkingId).assert().isEqualTo(1)
+            status("new").status.assert().isEqualTo(TimerStatus.CANCELLED)
+            entry().assert().isNull()
+        }
+
+    @Test
+    fun `a parkingId-fenced action that settles nothing and hands over to a newly parked timer returns null`(): Unit =
+        runTimerTest {
+            // Entry stands with no timer initially loaded, while a new timer parks before release runs:
+            // release hands over (reparks) rather than resolving, so a parkingId-fenced call must return null (stale).
+            val standing = ParkedAggregate.of(parkedId, order("o-1"), 0, 1, "old: down", clock.millis())
+            ParkedAggregates(ledger).park(standing).changed.assert().isTrue()
+            val t = timer("fresh")
+            store.put(t)
+            val racingStore = object : TimerStore by store {
+                var reads = 0
+                override suspend fun parked(target: AggregateRef): List<me.ahoo.wow.spi.timer.Timer> {
+                    if (++reads == 2) {
+                        val parked = t.copyWith(status = TimerStatus.PARKED, attempts = 1, outcome = "down")
+                        store.settle(listOf(TimerChange(t, parked))).single().assert().isTrue()
+                    }
+                    return store.parked(target)
+                }
+            }
+            val operator = runner(timers = racingStore, loop = loop(maxAttempts = 1))
+            operator.skip(order("o-1"), standing.parkingId).assert().isNull()
+            status("fresh").status.assert().isEqualTo(TimerStatus.PARKED)
+            checkNotNull(entry()).parkingId.assert().isNotEqualTo(standing.parkingId)
+        }
 }

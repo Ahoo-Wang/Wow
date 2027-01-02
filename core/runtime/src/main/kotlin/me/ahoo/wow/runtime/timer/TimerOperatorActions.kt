@@ -392,23 +392,52 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         if (parkingId != null && entry?.parkingId != parkingId) {
             return null
         }
-        val settled = runner.store.settle(parked.map { TimerChange(it, transition(it)) }).count { it }
-        val released = entry != null && release(entry, now)
-        return if (released || settled > 0 || parkingId == null) settled else null
+        val settled = settleParked(target, parked, transition)
+        val outcome = entry?.let { release(it, now) } ?: ReleaseOutcome.ABSENT
+        return when {
+            settled > 0 || outcome == ReleaseOutcome.RESOLVED -> settled
+            parkingId == null -> 0
+            else -> null
+        }
+    }
+
+    /**
+     * Settles [parked] with [transition]; if any loaded `PARKING` row lost its conditional write (for instance because
+     * the parking worker finished `PARKING -> PARKED` or reclaimed `PARKING -> PARKING` between read and settle),
+     * re-reads and settles only matching rows of the exact same `(id, slot, attempts)` so a newly parked slot is never
+     * affected.
+     */
+    private suspend fun settleParked(
+        target: AggregateRef,
+        parked: List<Timer>,
+        transition: (Timer) -> Timer,
+    ): Int {
+        if (parked.isEmpty()) return 0
+        val first = runner.store.settle(parked.map { TimerChange(it, transition(it)) })
+        var settled = first.count { it }
+        val missedParking = parked.filterIndexed { i, timer -> !first[i] && timer.status == TimerStatus.PARKING }
+        if (missedParking.isNotEmpty()) {
+            val identities = missedParking.mapTo(HashSet()) { Triple(it.id, it.slot, it.attempts) }
+            val moved = parkedTimersOf(target).filter { Triple(it.id, it.slot, it.attempts) in identities }
+            if (moved.isNotEmpty()) {
+                settled += runner.store.settle(moved.map { TimerChange(it, transition(it)) }).count { it }
+            }
+        }
+        return settled
     }
 
     /**
      * Ends the parking [entry] of a target once an operator's retry or skip settled the PARKING/PARKED timers it read:
-     * takes it off the ledger, or, while a timer of the target is still PARKING or PARKED (one that started parking
-     * meanwhile, on any node, that the operator's call never read), hands the entry over to that one. False when the
-     * ledger holds that parking no more.
+     * takes it off the ledger ([ReleaseOutcome.RESOLVED]), or, while a timer of the target is still PARKING or PARKED
+     * (one that started parking meanwhile, on any node, that the operator's call never read), hands the entry over to
+     * that one ([ReleaseOutcome.REPARKED]). [ReleaseOutcome.ABSENT] when the ledger holds that parking no more.
      *
      * Because parking transitions `FIRING -> PARKING` before writing the ledger (inserting a fresh entry or bumping an
      * existing entry's revision via `hold`) and [parkedTimersOf] sees both `PARKING` and `PARKED`, whichever of the
      * two comes last observes the other's write: an operator release never resolves an entry out from under a timer
      * that has entered `PARKING` or `PARKED`.
      */
-    private suspend fun release(entry: ParkedAggregate, now: Long): Boolean {
+    private suspend fun release(entry: ParkedAggregate, now: Long): ReleaseOutcome {
         val entries = ParkedAggregates(runner.ledger)
         val target = entry.ref
         var standing = entry
@@ -422,12 +451,12 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 entries.repark(standing.tokenInPartition, anew)
             }
             when (outcome) {
-                is Parking.Changed -> return true
-                Parking.Absent -> return false
+                is Parking.Changed -> return if (left == null) ReleaseOutcome.RESOLVED else ReleaseOutcome.REPARKED
+                Parking.Absent -> return ReleaseOutcome.ABSENT
                 is Parking.Refused -> standing = outcome.held
             }
         }
-        return false
+        return ReleaseOutcome.ABSENT
     }
 
     /**
@@ -573,6 +602,9 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             parkingId = parkingId,
         )
     }
+
+    /** Outcome of [release] on a standing ledger entry after an operator action. */
+    private enum class ReleaseOutcome { RESOLVED, REPARKED, ABSENT }
 
     private companion object {
         val logger = KotlinLogging.logger(TimerRunner::class.java.name)

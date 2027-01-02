@@ -97,9 +97,10 @@ import kotlin.time.TimeSource
  * are spent, with a reason naming its schedule's key and the part that fails. With the defaults that is 511 s of
  * backoff from the first attempt to the park (1 + 2 + ... + 256 s; the tenth attempt parks with no wait), less when the
  * timer already failed attempts: failed sends count toward the same attempts. It is more when the ledger write at the
- * park fails, each failure waiting the last attempt's backoff (5 min with the defaults) before that attempt is made
- * again, or when a node that reads the rule is refused by a busy target, whose refusals wait without spending an
- * attempt. Nor is it a bound on the time taken: a claim that lapses after a node stops mid-attempt adds to that. A node
+ * park fails, leaving the timer in `PARKING` to be reclaimed each time [TimerOptions.claimTtl] lapses without making
+ * another attempt or send, or when a node that reads the rule is refused by a busy target, whose refusals wait without
+ * spending an attempt. Nor is it a bound on the time taken: a claim that lapses after a node stops mid-attempt adds to
+ * that. A node
  * that reads the rule, owning the partition by then (a rolling upgrade), fires it within those attempts with no
  * operator; after the park an operator's [retry] runs them again. Either way the slot as loaded is then sent,
  * coalesced into a later slot as its rule's misfire says, or expired: unreadable-rule retries and parks preserve the
@@ -251,24 +252,26 @@ class TimerRunner(
     }
 
     /**
-     * Makes the PARKED timers of [target] due again now, their attempts reset, and resolves its ledger entry: an
-     * operator's retry, fenced to [parkingId] when given (#8996). Any node may call it; the owner of the timers'
-     * partition attempts them: a timer whose rule it cannot read is retried and parked again, one it reads is sent, or
-     * coalesced as its rule's misfire says.
+     * Makes the PARKING and PARKED timers of [target] due again now, their attempts reset, and resolves its ledger
+     * entry: an operator's retry, fenced to [parkingId] when given (#8996). Any node may call it; the owner of the
+     * timers' partition attempts them: a timer whose rule it cannot read is retried and parked again, one it reads is
+     * sent, or coalesced as its rule's misfire says.
      *
-     * @return how many timers were retried; null when the target's entry is not [parkingId] (resolved since, or
-     *   resolved and parked again).
+     * @return how many timers were retried; null when the target's entry is not [parkingId] (resolved since, resolved
+     *   and parked again, or handed over without settling any timer).
      */
     internal suspend fun retry(target: AggregateRef, parkingId: String?): Int? =
         operatorActions.retryFor(target, parkingId)
 
     /**
-     * Cancels the PARKED timers of [target] with the outcome `SKIPPED` and resolves its ledger entry: an operator's
-     * skip. One that names [parkingId] reads the PARKED timers before checking the ledger entry, settles only those
-     * loaded rows (whose `dueAt` records their parking time, #8949), and resolves the ledger entry conditionally on
-     * [parkingId], so a concurrent retry and re-park never has its new parking cancelled or resolved (#7422, #8949).
+     * Cancels the PARKING and PARKED timers of [target] with the outcome `SKIPPED` and resolves its ledger entry: an
+     * operator's skip. One that names [parkingId] reads the PARKING and PARKED timers before checking the ledger entry,
+     * settles only those loaded rows (whose `dueAt` records their parking claim or parking time, #8949), and resolves
+     * the ledger entry conditionally on [parkingId], so a concurrent retry and re-park never has its new parking
+     * cancelled or resolved (#7422, #8949).
      *
-     * @return how many timers were skipped; null when the entry is not [parkingId].
+     * @return how many timers were skipped; null when the entry is not [parkingId] or was handed over without settling
+     *   any timer.
      */
     suspend fun skip(target: AggregateRef, parkingId: String? = null): Int? = operatorActions.skip(target, parkingId)
 
