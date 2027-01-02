@@ -111,11 +111,12 @@ class MongoQuerySchemaAdapterTest {
     }
 
     @Test
-    fun `the storage runs every aggregation natively but PREVIOUS and dense fill`() {
+    fun `the storage runs every window and dense fill residually while HAVING stays native`() {
         val schema = MongoQueryTestSchemas.SCHEMA
         schema.storage.parallelArraySort.assert().isEqualTo(SupportMode.NONE)
-        schema.storage.aggregation.window(WindowFunction.PREVIOUS).assert().isEqualTo(SupportMode.RESIDUAL)
-        schema.storage.aggregation.window(WindowFunction.RANK).assert().isEqualTo(SupportMode.NATIVE)
+        WindowFunction.entries.forEach { window ->
+            schema.storage.aggregation.window(window).assert().isEqualTo(SupportMode.RESIDUAL)
+        }
         schema.storage.aggregation.denseFill.assert().isEqualTo(SupportMode.RESIDUAL)
         schema.storage.aggregation.having.assert().isEqualTo(SupportMode.NATIVE)
         schema.provisional.assert().isFalse()

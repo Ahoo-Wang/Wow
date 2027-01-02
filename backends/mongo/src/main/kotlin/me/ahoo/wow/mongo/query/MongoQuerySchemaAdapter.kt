@@ -20,7 +20,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryValueKind
-import me.ahoo.wow.api.query.WindowFunction
 import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.mongoRead
@@ -93,21 +92,14 @@ internal class MongoQuerySchemaAdapter internal constructor(
     companion object {
         /**
          * MongoDB cannot sort by two arrays on independent paths ("cannot sort with keys that are parallel arrays").
-         * TOTAL, RUNNING and RANK run natively with `$setWindowFields`; PREVIOUS needs the core's shifted second read.
-         * HAVING, top-N, percentiles, distinct counts, FIRST / LAST and root groups run in the pipeline. The core
-         * fills a dense date histogram, walking the histogram's own buckets: `$densify` has no time zone, so it could
-         * only count local indexes, which merge the hour a fall-back repeats.
+         * Every window (`TOTAL`, `RUNNING`, `RANK`, `PREVIOUS`) runs residually in core `GroupWindows` so window
+         * accumulation, ranking, and overflow handling stay identical across all query plans and backends. HAVING,
+         * top-N, percentiles, distinct counts, FIRST / LAST and root groups run in the pipeline. The core fills a
+         * dense date histogram, walking the histogram's own buckets: `$densify` has no time zone, so it could only
+         * count local indexes, which merge the hour a fall-back repeats.
          */
         val SUPPORT: StorageSupport = StorageSupport.of(
-            aggregation = AggregationSupport.of(
-                denseFill = SupportMode.RESIDUAL,
-                windows = mapOf(
-                    WindowFunction.TOTAL to SupportMode.NATIVE,
-                    WindowFunction.RUNNING to SupportMode.NATIVE,
-                    WindowFunction.RANK to SupportMode.NATIVE,
-                    WindowFunction.PREVIOUS to SupportMode.RESIDUAL,
-                ),
-            ),
+            aggregation = AggregationSupport.of(denseFill = SupportMode.RESIDUAL),
             parallelArraySort = SupportMode.NONE,
             omitsComputedOverflow = true,
         )

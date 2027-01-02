@@ -88,16 +88,22 @@ private fun numericHavingMatch(
     )
 
 /**
- * An operand compared with an exact metric: the number its text spells ([exactHavingOperand], #9037), or, where no
- * Decimal128 holds it exactly (past 34 digits), its double's shortest decimal text, as it was compared before.
+ * An operand compared with an exact metric: the number its text spells ([exactHavingOperand], #9037), stripping
+ * trailing zeros when needed so exact values with extra trailing fractional zeros (e.g. `9007199254740993` with 19
+ * trailing zeros) still fit in `Decimal128` without downgrading to `Double`; only values genuinely past 34 significant
+ * digits or `Decimal128`'s exponent range fall back to their double's shortest decimal text.
  */
 private fun exactOperand(value: BigDecimal): Any {
     val exact = value.exactHavingOperand()
-    return try {
-        ExactBson.decimal128(exact)
-    } catch (_: IllegalArgumentException) {
-        Decimal128(BigDecimal.valueOf(exact.toDouble()))
-    }
+    return decimal128OrNull(exact)
+        ?: decimal128OrNull(exact.stripTrailingZeros())
+        ?: Decimal128(BigDecimal.valueOf(exact.toDouble()))
+}
+
+private fun decimal128OrNull(value: BigDecimal): Decimal128? = try {
+    ExactBson.decimal128(value)
+} catch (_: IllegalArgumentException) {
+    null
 }
 
 /** Null or a legacy NaN (BSON matches both double and Decimal128 NaN against [Decimal128.NaN]). */

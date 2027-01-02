@@ -600,13 +600,16 @@ class PostgresSnapshotSqlCompilerTest {
             .contains("avg((($amount)::float8 * ?::float8)) AS m1")
             .contains("stddev_pop(($quantity)::float8) AS m2")
             .contains("var_pop(($quantity)::float8) AS m3")
-            .contains("percentile_disc(?::float8) WITHIN GROUP (ORDER BY ($quantity)::float8) AS m4")
+            .contains(
+                "(array_agg(($quantity)::float8 ORDER BY ($quantity)::float8 ASC NULLS LAST))" +
+                    "[GREATEST(1, ceil(?::numeric * count(($quantity)::float8) * 0.01)::integer)] AS m4",
+            )
         statement.sql.placeholders().assert().isEqualTo(statement.parameters.size)
         statement.parameters.assert().containsExactly(
             SqlParameter.Text("A"),
             SqlParameter.Text("A"),
             SqlParameter.Float8(2.0),
-            SqlParameter.Numeric(BigDecimal.valueOf(0.5)),
+            SqlParameter.Numeric(BigDecimal.valueOf(50.0)),
         )
     }
 

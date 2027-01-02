@@ -95,8 +95,6 @@ internal interface PostgresAggregationTarget {
  *   derived metrics, outer HAVING, LIMIT.
  */
 internal object PostgresAggregationSql {
-    private const val PERCENT = 100.0
-
     fun compile(
         query: AggregationQuery,
         window: GroupWindow,
@@ -121,6 +119,11 @@ internal object PostgresAggregationSql {
             if (metric !is AggregationMetric.Derived) {
                 select += compileMetric(parameters, target, metric) + " AS " + metric(index)
             }
+        }
+        // An ungrouped query with only derived metrics (e.g. Derived(Constant(7))) must still execute an aggregate
+        // inner query so PostgreSQL always returns exactly one summary row rather than one row per input record.
+        if (select.isEmpty()) {
+            select += "count(*) AS _c"
         }
 
         val (fromClause, whereClause) = target.fromAndWhere(present)
@@ -279,9 +282,11 @@ internal object PostgresAggregationSql {
             "count(DISTINCT $value)" + filterClause(target, metric.filter)
         }
         is AggregationMetric.Percentile -> {
-            val fraction = parameters.bind(SqlParameter.Numeric(BigDecimal.valueOf(metric.percentile / PERCENT)))
-            "percentile_disc($fraction::float8) WITHIN GROUP (ORDER BY ${target.computed(metric.expression)})" +
-                filterClause(target, metric.filter)
+            val expr = { target.computed(metric.expression) }
+            val sorted = "array_agg(${expr()} ORDER BY ${expr()} ASC NULLS LAST)${filterClause(target, metric.filter)}"
+            val pct = parameters.bind(SqlParameter.Numeric(BigDecimal.valueOf(metric.percentile)))
+            val total = "count(${expr()})${filterClause(target, metric.filter)}"
+            "($sorted)[GREATEST(1, ceil($pct::numeric * $total * 0.01)::integer)]"
         }
         is AggregationMetric.Any -> target.anyMetric(metric, andClause(target, metric.filter))
         is AggregationMetric.Edge -> target.edgeMetric(metric, andClause(target, metric.filter))

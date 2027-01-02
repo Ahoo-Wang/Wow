@@ -257,7 +257,7 @@ internal object MongoMatchCompiler {
     /** The comparison of a computed value that exists; `null` would order before every number. */
     private fun expressionComparison(filter: ExpressionFilter, admitted: AdmittedQuery<*>): Document = Document(
         "\$let",
-        Document("vars", Document("value", filter.expression.toMongoExpression(admitted))).append(
+        Document("vars", Document("value", filter.expression.toMongoExpression(admitted, refuse = false))).append(
             "in",
             Document(
                 "\$and",

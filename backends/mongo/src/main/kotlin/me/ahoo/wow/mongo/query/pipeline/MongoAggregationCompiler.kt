@@ -86,14 +86,11 @@ internal object MongoAggregationCompiler {
         edgeCandidates(query, admitted)?.let(::add)
         add(group(query, groupId, admitted, tieBreakers))
         add(project(query))
-        val windows = MongoWindows(query)
-        addAll(windows.stages())
         query.metrics.forEach { metric ->
             if (metric is AggregationMetric.Derived) {
-                add(derivedProject(query, metric, windows))
+                add(derivedProject(query, metric))
             }
         }
-        if (windows.windows.isNotEmpty()) add(windows.unset())
         addAll(postGroupStages(query, limit))
     }
 
@@ -329,11 +326,11 @@ internal object MongoAggregationCompiler {
         Document("\$cond", listOf(this, input, null))
     }
 
-    /** Extends a contribution predicate with the filter so rejected records add zero to the value count. */
+    /** Extends a contribution predicate with the filter so rejected records add zero without evaluating [contributes]. */
     private fun Any?.wrapContribution(contributes: Any): Any = if (this == null) {
         contributes
     } else {
-        Document("\$and", listOf(this, contributes))
+        Document("\$cond", listOf(this, contributes, false))
     }
 
     private fun AggregationFunction.accumulate(field: String, input: Any): BsonField = when (this) {

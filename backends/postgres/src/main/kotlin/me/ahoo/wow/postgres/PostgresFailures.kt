@@ -85,8 +85,8 @@ internal object PostgresFailures {
     /** [failure], a refusal ([isRefused]), as the [StorageRefusedException] every backend refuses a value with. */
     fun refusal(failure: SQLException): StorageRefusedException =
         StorageRefusedException(
-            "PostgreSQL refuses the value (SQLSTATE ${failure.sqlState}): ${failure.message}",
-            failure
+            "PostgreSQL refuses the value (SQLSTATE ${failure.sqlState}).",
+            failure,
         )
 
     /** [failure] as a refusal ([refusal]) when PostgreSQL refused a value ([isRefused]); else [failure] is thrown. */

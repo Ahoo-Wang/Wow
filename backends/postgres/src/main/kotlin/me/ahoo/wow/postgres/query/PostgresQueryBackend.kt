@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres.query
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
@@ -161,6 +162,20 @@ class PostgresQueryBackend internal constructor(
         val statement = aggregations.compile(query, window)
         val groups = query.query.groupBy.map { it.alias }
         val metrics = query.query.metrics.map { it.alias }
+        if (window is GroupWindow.All) {
+            emitAll(
+                streamReadQuery(
+                    dataSource = dataSource,
+                    dispatcher = dispatcher,
+                    timeout = query.timeout,
+                    fetchSize = options.fetchSize,
+                    statement = statement,
+                    onMissingTable = missed,
+                    onSqlException = { error -> queryFailure(error, query.timeout) },
+                ) { group(it, groups, metrics) },
+            )
+            return@flow
+        }
         // Read in full before any is emitted, as stream reads: the groups are bounded by the window.
         val read = transaction(query.timeout, { emptyList() }) { connection ->
             statement.list(connection) { group(it, groups, metrics) }
@@ -216,6 +231,9 @@ class PostgresQueryBackend internal constructor(
         /** PostgreSQL's SQLSTATE of a value out of its type's range: a `float8` that overflows or underflows. */
         const val NUMERIC_VALUE_OUT_OF_RANGE = "22003"
 
+        /** PostgreSQL's SQLSTATE of a date/time field value out of range (e.g. `to_timestamp` of an extreme epoch). */
+        const val DATETIME_FIELD_OVERFLOW = "22008"
+
         /** PostgreSQL's SQLSTATE of invalid input syntax for a type (raised by our guarded non-finite check). */
         const val INVALID_TEXT_REPRESENTATION = "22P02"
 
@@ -261,7 +279,8 @@ class PostgresQueryBackend internal constructor(
         fun queryFailure(error: SQLException, timeout: Duration?): Exception = when {
             timeout != null && error.sqlState == PostgresFailures.QUERY_CANCELED ->
                 StorageTimeoutException(timeout, error)
-            error.sqlState == NUMERIC_VALUE_OUT_OF_RANGE -> QueryOutOfRangeException(error)
+            error.sqlState == NUMERIC_VALUE_OUT_OF_RANGE || error.sqlState == DATETIME_FIELD_OVERFLOW ->
+                QueryOutOfRangeException(error)
             else -> nonFiniteMessageOf(error)?.let { QueryExecutionException(it, error) }
                 ?: PostgresFailures.translate(error)
         }

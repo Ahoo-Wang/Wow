@@ -26,13 +26,16 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.AggregateManifest
@@ -270,6 +273,7 @@ class PostgresQueryCancelTest {
             datasets = datasets,
         )
 
+    @Suppress("LongMethod")
     private suspend fun assertAllShapes(
         postgres: PostgreSQLContainer,
         backend: QueryBackend,
@@ -302,6 +306,22 @@ class PostgresQueryCancelTest {
                 backend.aggregate(
                     QueryAdmission.Trusted.aggregate(
                         AggregationQuery(MatchAllFilter, metrics = listOf(AggregationMetric.Count("count"))),
+                        schema,
+                    ).withTimeout(timeout),
+                ).toList()
+            },
+            "residual-aggregate" to { timeout ->
+                val groupField = if (label == "dataset") QueryField("id") else QueryField("tenantId")
+                backend.aggregate(
+                    QueryAdmission.Trusted.aggregate(
+                        AggregationQuery(
+                            MatchAllFilter,
+                            groupBy = listOf(AggregationGroup.Terms(groupField, "g")),
+                            metrics = listOf(
+                                AggregationMetric.Count("count"),
+                                AggregationMetric.Derived("total", DerivedExpression.Total("count")),
+                            ),
+                        ),
                         schema,
                     ).withTimeout(timeout),
                 ).toList()

@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres.query
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.WowSpi
@@ -261,17 +262,37 @@ internal class PostgresDatasetQueryBackend(
         val statement = PostgresDatasetAggregationCompiler(dataset, table).compile(query, window)
         val groups = query.query.groupBy.map { it.alias }
         val metrics = query.query.metrics.map { it.alias }
-        val rows = readTransaction(query.timeout) { connection ->
-            statement.list(connection, options.fetchSize) { row ->
-                nodes.objectNode().apply {
-                    groups.forEachIndexed { index, alias ->
-                        set(alias, row.getObject(PostgresAggregationCompiler.group(index)).toJsonNode())
-                    }
-                    metrics.forEachIndexed { index, alias ->
-                        set(alias, row.getObject(PostgresAggregationCompiler.metric(index)).toJsonNode())
-                    }
-                }
+        fun mapRow(row: ResultSet): ObjectNode = nodes.objectNode().apply {
+            groups.forEachIndexed { index, alias ->
+                set(alias, row.getObject(PostgresAggregationCompiler.group(index)).toJsonNode())
             }
+            metrics.forEachIndexed { index, alias ->
+                set(alias, row.getObject(PostgresAggregationCompiler.metric(index)).toJsonNode())
+            }
+        }
+        if (window is GroupWindow.All) {
+            emitAll(
+                streamReadQuery(
+                    dataSource = dataSource,
+                    dispatcher = dispatcher,
+                    timeout = query.timeout,
+                    fetchSize = options.fetchSize,
+                    statement = statement,
+                    onSqlException = { error ->
+                        if (error.sqlState in SCHEMA_DRIFT_SQL_STATES) metadata.invalidate()
+                        if (error.sqlState == PostgresQueryBackend.UNDEFINED_TABLE) {
+                            PostgresTableMissingException(storage.schema, storage.table).unavailable()
+                        } else {
+                            PostgresQueryBackend.queryFailure(error, query.timeout)
+                        }
+                    },
+                    map = ::mapRow,
+                ),
+            )
+            return@flow
+        }
+        val rows = readTransaction(query.timeout) { connection ->
+            statement.list(connection, options.fetchSize, ::mapRow)
         }
         rows.forEach { emit(it) }
     }

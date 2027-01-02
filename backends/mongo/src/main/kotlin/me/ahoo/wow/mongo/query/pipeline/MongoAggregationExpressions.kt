@@ -45,34 +45,81 @@ internal fun distinctCountInput(expression: AggregationExpression, admitted: Adm
         expression.toMongoExpression(admitted)
     }
 
-/** This expression as a MongoDB aggregation expression: a finite double, or `null` when it has no value. */
-internal fun AggregationExpression.toMongoExpression(admitted: AdmittedQuery<*>): Any = when (this) {
-    is AggregationExpression.Field -> {
-        val fieldReference = "\$${admitted.path(field)}"
-        val value = numericInput(fieldReference)
-        finiteDouble(
-            Document(
-                "\$cond",
-                listOf(
-                    Document("\$isNumber", value),
-                    Document(
-                        "\$convert",
-                        Document("input", value)
-                            .append("to", "double")
-                            .append("onError", null)
-                            .append("onNull", null),
-                    ),
-                    null,
-                ),
-            ),
+/**
+ * This expression as a MongoDB aggregation expression: a finite double, or `null` when it has no value.
+ *
+ * When [refuse] is `true` (metrics and groups, which run after `$match`), stored numbers beyond Double's range or
+ * already non-finite raise conversion failure (code 241) rather than silently dropping the record. When [refuse] is
+ * `false` (`$match` filters, where MongoDB gives no evaluation-order guarantee), out-of-range operands yield `null`
+ * without throwing.
+ */
+internal fun AggregationExpression.toMongoExpression(admitted: AdmittedQuery<*>, refuse: Boolean = true): Any =
+    when (this) {
+        is AggregationExpression.Field -> {
+            val fieldReference = "\$${admitted.path(field)}"
+            convertDouble(
+                numericInput(fieldReference),
+                onOutOfRange = if (refuse) STORED_OUT_OF_RANGE else null,
+            )
+        }
+
+        is AggregationExpression.Constant -> value
+        is AggregationExpression.DateDiff -> toMongoDateDiff(admitted)
+        is AggregationExpression.Binary -> nullSafeBinary(
+            operator,
+            left.toMongoExpression(admitted, refuse),
+            right.toMongoExpression(admitted, refuse),
         )
     }
 
-    is AggregationExpression.Constant -> value
-    is AggregationExpression.DateDiff -> toMongoDateDiff(admitted)
-    is AggregationExpression.Binary ->
-        nullSafeBinary(operator, left.toMongoExpression(admitted), right.toMongoExpression(admitted))
+private val STORED_OUT_OF_RANGE: Document = Document(
+    "\$toDouble",
+    Document("\$concat", listOf("non-finite:", Document("\$type", "\$\$value"))),
+)
+
+/**
+ * Converts [input] to a double using MongoDB's IEEE-754 `$convert` rounding, matching core's `nearestDouble()` /
+ * `computedOrNull()`: underflows (`|value| < 1`) become `0.0`, while overflows (`|value| >= 1`) or already-non-finite
+ * doubles evaluate [onOutOfRange] (which may reference `$$value`).
+ */
+internal fun convertDouble(input: Any, onOutOfRange: Any?): Document {
+    val gtNegOne = Document("\$gt", listOf("\$\$value", -1))
+    val ltPosOne = Document("\$lt", listOf("\$\$value", 1))
+    val underflow = Document("\$and", listOf(gtNegOne, ltPosOne))
+    val converted = Document(
+        "\$convert",
+        Document("input", "\$\$value")
+            .append("to", "double")
+            .append("onError", Document("\$cond", listOf(underflow, 0.0, OUT_OF_RANGE_SENTINEL)))
+            .append("onNull", null),
+    )
+    val isFiniteConverted = Document(
+        "\$and",
+        listOf(Document("\$ne", listOf("\$\$converted", OUT_OF_RANGE_SENTINEL)), inDoubleRange("\$\$converted")),
+    )
+    val checked = Document(
+        "\$let",
+        Document("vars", Document("converted", converted))
+            .append("in", Document("\$cond", listOf(isFiniteConverted, "\$\$converted", onOutOfRange))),
+    )
+    return Document(
+        "\$let",
+        Document("vars", Document("value", input))
+            .append("in", Document("\$cond", listOf(Document("\$isNumber", "\$\$value"), checked, null))),
+    )
 }
+
+/** Non-numeric sentinel distinguishing `$convert` overflow from valid double or `null` results. */
+internal const val OUT_OF_RANGE_SENTINEL = "__wow_out_of_range__"
+
+/** Whether [expression] is a finite number within IEEE-754 double bounds. */
+internal fun inDoubleRange(expression: Any): Document = Document(
+    "\$and",
+    listOf(
+        Document("\$gte", listOf(expression, -Double.MAX_VALUE)),
+        Document("\$lte", listOf(expression, Double.MAX_VALUE)),
+    ),
+)
 
 /**
  * `to − from` in [AggregationExpression.DateDiff.unit]: the difference of the two dates is in milliseconds, so the

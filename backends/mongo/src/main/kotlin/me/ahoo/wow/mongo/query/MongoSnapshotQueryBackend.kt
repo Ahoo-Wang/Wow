@@ -19,6 +19,7 @@ import com.mongodb.client.AggregateIterable
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoCursor
+import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.CountOptions
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.CancellationException
@@ -53,6 +54,7 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.tieBreakerDirection
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.StorageTimeoutException
 import org.bson.Document
@@ -217,10 +219,26 @@ class MongoSnapshotQueryBackend internal constructor(
         else -> null
     }
 
-    /** The documents matching [filter]; with a [limit], at most `limit` of them. */
+    /**
+     * The documents matching [filter]; with a [limit], at most `limit` of them.
+     *
+     * [CountOptions.limit] only accepts a 32-bit [Int], so when [limit] exceeds [Int.MAX_VALUE] (e.g. a bounded count
+     * or total with limit [Int.MAX_VALUE], whose probe limit is `Int.MAX_VALUE + 1L`), run the equivalent count
+     * aggregation pipeline with a 64-bit `$limit` rather than clamping to [Int.MAX_VALUE], which would hide matches
+     * above the limit and misreport `exact = true`.
+     */
     private fun count(filter: Bson, limit: Long?, timeout: Duration?): Long {
+        if (limit != null && limit > Int.MAX_VALUE.toLong()) {
+            val pipeline = listOf(
+                Aggregates.match(filter),
+                Document("\$limit", limit),
+                Document("\$group", Document("_id", 1).append("n", Document("\$sum", 1))),
+            )
+            val result = collection.aggregate(pipeline).maxTime(timeout).first()
+            return (result?.get("n") as? Number)?.toLong() ?: 0L
+        }
         val options = CountOptions()
-        limit?.let { options.limit(it.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
+        limit?.let { options.limit(it.toInt()) }
         timeout?.let { options.maxTime(maxTimeMillis(it), TimeUnit.MILLISECONDS) }
         return collection.countDocuments(filter, options)
     }
@@ -406,6 +424,9 @@ class MongoSnapshotQueryBackend internal constructor(
         /** MongoDB's error code of an operation that exceeded its `maxTimeMS`. */
         const val MAX_TIME_MS_EXPIRED = 50
 
+        /** MongoDB's error code of a `$toDouble` / `$convert` failure (raised by our stored out-of-range guard). */
+        const val CONVERSION_FAILURE = 241
+
         /** How long a closing cursor waits for `killCursors` before interrupting it on an unresponsive server. */
         private val CURSOR_CLOSE_TIMEOUT = 500.milliseconds
 
@@ -433,7 +454,11 @@ class MongoSnapshotQueryBackend internal constructor(
         } catch (error: MongoExecutionTimeoutException) {
             throw expired(timeout, error)
         } catch (error: MongoException) {
-            throw if (error.code == MAX_TIME_MS_EXPIRED) expired(timeout, error) else MongoFailures.translate(error)
+            throw when (error.code) {
+                MAX_TIME_MS_EXPIRED -> expired(timeout, error)
+                CONVERSION_FAILURE -> QueryExecutionException("Query expression value must be finite.", error)
+                else -> MongoFailures.translate(error)
+            }
         } catch (error: IllegalStateException) {
             // This node's client closed, as the node shuts down: unavailable, as for every store.
             throw MongoFailures.translate(error)
