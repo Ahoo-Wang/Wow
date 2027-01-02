@@ -14,6 +14,7 @@ dependencies {
     // The conditions of the auto-configuration, as the gateway that loads it runs Spring Boot (06-modules.md §3).
     compileOnly("org.springframework.boot:spring-boot-autoconfigure")
     compileOnly(libs.cosec.webflux)
+    implementation("com.github.ben-manes.caffeine:caffeine")
     implementation("io.github.oshai:kotlin-logging-jvm")
 
     testImplementation(project(":runtime"))

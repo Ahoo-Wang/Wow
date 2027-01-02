@@ -124,7 +124,7 @@ class RouteHintAndPassiveTableTest {
     }
 
     @Test
-    fun `PassiveRouteTableRegistry enforces monotonic TTL expiry, throttled eviction and bounded entry caps`() {
+    fun `PassiveRouteTableRegistry enforces monotonic TTL expiry, eviction and bounded entry caps`() {
         val clock = AtomicLong(1_000_000_000L)
         val registry = PassiveRouteTableRegistry(
             mismatchSkipTtl = Duration.ofSeconds(10),
@@ -132,31 +132,31 @@ class RouteHintAndPassiveTableTest {
             maxTables = 2,
             maxSkipEntries = 2,
             maxCooldownEntries = 2,
-            evictThrottleNanos = Duration.ofSeconds(1).toNanos(),
             nanoTime = clock::get,
         )
 
-        // Bounded skip set: updating an existing entry refreshes TTL; new entry throttled within evict window.
+        // Bounded skip set: updating an existing entry refreshes TTL; exceeding capacity evicts to stay bounded.
         registry.markSkipped("svc", "ctx", "agg-1")
         clock.addAndGet(Duration.ofSeconds(5).toNanos())
         registry.markSkipped("svc", "ctx", "agg-2")
-        registry.markSkipped("svc", "ctx", "agg-3") // triggers first eviction scan (none expired yet)
-        registry.isSkipped("svc", "ctx", "agg-3").assert().isFalse()
-        registry.markSkipped("svc", "ctx", "agg-2") // refreshing existing key succeeds even when full
+        registry.isSkipped("svc", "ctx", "agg-1").assert().isTrue()
+        registry.isSkipped("svc", "ctx", "agg-2").assert().isTrue()
 
-        // Advance past agg-1 expiry (agg-2 still live): within 1s throttle window, eviction is skipped.
-        clock.addAndGet(Duration.ofMillis(500).toNanos())
+        // Inserting a third key beyond maxSkipEntries=2 keeps active entries bounded to at most 2.
         registry.markSkipped("svc", "ctx", "agg-3")
-        registry.isSkipped("svc", "ctx", "agg-3").assert().isFalse()
+        listOf("agg-1", "agg-2", "agg-3").count { registry.isSkipped("svc", "ctx", it) }
+            .assert().isLessThanOrEqualTo(2)
 
-        // Advance past agg-1 expiry AND past 1s evict throttle: evicts agg-1, preserves agg-2, admits agg-3.
+        // Refresh agg-2, advance past agg-1's 10s TTL (agg-2 stays live), then admit agg-3 cleanly.
+        registry.markSkipped("svc", "ctx", "agg-2")
         clock.addAndGet(Duration.ofSeconds(6).toNanos())
-        registry.markSkipped("svc", "ctx", "agg-3")
         registry.isSkipped("svc", "ctx", "agg-1").assert().isFalse()
+        registry.isSkipped("svc", "ctx", "agg-2").assert().isTrue()
+        registry.markSkipped("svc", "ctx", "agg-3")
         registry.isSkipped("svc", "ctx", "agg-2").assert().isTrue()
         registry.isSkipped("svc", "ctx", "agg-3").assert().isTrue()
 
-        // Bounded 503 cooldown + hasCooldowns fast path + TTL expiry.
+        // Bounded 503 cooldown + hasCooldowns fast path + TTL expiry + bounded capacity.
         registry.hasCooldowns().assert().isFalse()
         registry.markCooledDown("svc", "node-1")
         registry.hasCooldowns().assert().isTrue()
@@ -164,6 +164,12 @@ class RouteHintAndPassiveTableTest {
         clock.addAndGet(Duration.ofSeconds(6).toNanos())
         registry.isCooledDown("svc", "node-1").assert().isFalse()
         registry.hasCooldowns().assert().isFalse()
+
+        registry.markCooledDown("svc", "node-a")
+        registry.markCooledDown("svc", "node-b")
+        registry.markCooledDown("svc", "node-c")
+        listOf("node-a", "node-b", "node-c").count { registry.isCooledDown("svc", it) }
+            .assert().isLessThanOrEqualTo(2)
 
         // Bounded tables cap across two-level map + tableOf lookups.
         registry.tableOf("missing-svc", "ctx-1").assert().isNull()

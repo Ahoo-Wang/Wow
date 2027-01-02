@@ -13,12 +13,14 @@
 
 package me.ahoo.wow.gateway.affinity
 
+import com.github.benmanes.caffeine.cache.Cache
+import com.github.benmanes.caffeine.cache.Caffeine
+import com.github.benmanes.caffeine.cache.Ticker
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.spi.log.Partitioner
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicReferenceArray
 
@@ -80,24 +82,32 @@ class PassiveRouteTable {
  * 2. A bounded short-TTL mismatch skip set per `(serviceId, context, aggregate)` (anti-poisoning for pure-path
  *    mismatches such as fixed-tenant or custom default-tenant aggregates);
  * 3. A bounded short-TTL 503 unavailability cooldown blacklist per `(serviceId, nodeId)` (standby/starting/closing
- *    write avoidance), with throttled eviction to prevent EventLoop CPU spikes under saturation.
+ *    write avoidance), backed by Caffeine for bounded capacity and deterministic TTL expiry.
  */
 @ExperimentalWowApi
 class PassiveRouteTableRegistry(
-    private val mismatchSkipTtl: Duration = DEFAULT_MISMATCH_SKIP_TTL,
-    private val cooldownTtl: Duration = DEFAULT_COOLDOWN_TTL,
+    mismatchSkipTtl: Duration = DEFAULT_MISMATCH_SKIP_TTL,
+    cooldownTtl: Duration = DEFAULT_COOLDOWN_TTL,
     private val maxTables: Int = DEFAULT_MAX_TABLES,
-    private val maxSkipEntries: Int = DEFAULT_MAX_SKIP_ENTRIES,
-    private val maxCooldownEntries: Int = DEFAULT_MAX_COOLDOWN_ENTRIES,
-    private val evictThrottleNanos: Long = DEFAULT_EVICT_THROTTLE_NANOS,
-    private val nanoTime: () -> Long = System::nanoTime,
+    maxSkipEntries: Int = DEFAULT_MAX_SKIP_ENTRIES,
+    maxCooldownEntries: Int = DEFAULT_MAX_COOLDOWN_ENTRIES,
+    nanoTime: () -> Long = System::nanoTime,
 ) {
     private val tables = ConcurrentHashMap<String, ConcurrentHashMap<String, PassiveRouteTable>>()
     private val tableCount = AtomicInteger(0)
-    private val skipped = ConcurrentHashMap<SkipKey, Long>()
-    private val cooldowns = ConcurrentHashMap<NodeKey, Long>()
-    private val lastSkipEvictNanos = AtomicLong(Long.MIN_VALUE)
-    private val lastCooldownEvictNanos = AtomicLong(Long.MIN_VALUE)
+    private val ticker = Ticker(nanoTime)
+    private val skipped: Cache<SkipKey, Boolean> = Caffeine.newBuilder()
+        .maximumSize(maxSkipEntries.toLong())
+        .expireAfterWrite(mismatchSkipTtl)
+        .ticker(ticker)
+        .executor(Runnable::run)
+        .build()
+    private val cooldowns: Cache<NodeKey, Boolean> = Caffeine.newBuilder()
+        .maximumSize(maxCooldownEntries.toLong())
+        .expireAfterWrite(cooldownTtl)
+        .ticker(ticker)
+        .executor(Runnable::run)
+        .build()
 
     /** Looks up the cached owner node id for ([serviceId], [context], [slot]), or `null`. */
     fun lookup(serviceId: String, context: String, slot: Int): String? =
@@ -127,84 +137,27 @@ class PassiveRouteTableRegistry(
 
     /** Returns `true` when ([serviceId], [context], [aggregate]) is currently skipped due to a prior path mismatch. */
     fun isSkipped(serviceId: String, context: String, aggregate: String): Boolean {
-        if (skipped.isEmpty()) return false
-        return isActive(skipped, SkipKey(serviceId, context, aggregate))
+        if (skipped.asMap().isEmpty()) return false
+        return skipped.getIfPresent(SkipKey(serviceId, context, aggregate)) != null
     }
 
-    /** Marks ([serviceId], [context], [aggregate]) as skipped for [mismatchSkipTtl]. */
+    /** Marks ([serviceId], [context], [aggregate]) as skipped for the configured mismatch-skip TTL. */
     fun markSkipped(serviceId: String, context: String, aggregate: String) {
-        putBounded(
-            skipped,
-            SkipKey(serviceId, context, aggregate),
-            mismatchSkipTtl.toNanos(),
-            maxSkipEntries,
-            lastSkipEvictNanos,
-        )
+        skipped.put(SkipKey(serviceId, context, aggregate), true)
     }
 
     /** Fast O(1) zero-allocation check indicating whether any node is currently tracked in cooldown. */
-    fun hasCooldowns(): Boolean = cooldowns.isNotEmpty()
+    fun hasCooldowns(): Boolean = cooldowns.asMap().isNotEmpty()
 
     /** Returns `true` when [nodeId] of [serviceId] is in short 503 unavailability write cooldown. */
     fun isCooledDown(serviceId: String, nodeId: String): Boolean {
-        if (cooldowns.isEmpty()) return false
-        return isActive(cooldowns, NodeKey(serviceId, nodeId))
+        if (cooldowns.asMap().isEmpty()) return false
+        return cooldowns.getIfPresent(NodeKey(serviceId, nodeId)) != null
     }
 
-    /** Marks [nodeId] of [serviceId] in write cooldown for [cooldownTtl]. */
+    /** Marks [nodeId] of [serviceId] in write cooldown for the configured cooldown TTL. */
     fun markCooledDown(serviceId: String, nodeId: String) {
-        putBounded(
-            cooldowns,
-            NodeKey(serviceId, nodeId),
-            cooldownTtl.toNanos(),
-            maxCooldownEntries,
-            lastCooldownEvictNanos,
-        )
-    }
-
-    private fun <K : Any> isActive(map: ConcurrentHashMap<K, Long>, key: K): Boolean {
-        val expiry = map[key] ?: return false
-        if (nanoTime() - expiry >= 0L) {
-            map.remove(key, expiry)
-            return false
-        }
-        return true
-    }
-
-    private fun <K : Any> putBounded(
-        map: ConcurrentHashMap<K, Long>,
-        key: K,
-        ttlNanos: Long,
-        maxSize: Int,
-        lastEvictNanos: AtomicLong,
-    ) {
-        val now = nanoTime()
-        if (!map.containsKey(key) && map.size >= maxSize) {
-            tryEvictExpired(map, now, lastEvictNanos)
-            if (map.size >= maxSize) {
-                return
-            }
-        }
-        map[key] = now + ttlNanos
-    }
-
-    private fun <K : Any> tryEvictExpired(
-        map: ConcurrentHashMap<K, Long>,
-        now: Long,
-        lastEvictNanos: AtomicLong,
-    ) {
-        val previous = lastEvictNanos.get()
-        if (previous != Long.MIN_VALUE && now - previous < evictThrottleNanos) {
-            return
-        }
-        if (!lastEvictNanos.compareAndSet(previous, now)) {
-            return
-        }
-        for ((k, expiry) in map) {
-            if (now - expiry >= 0L) {
-                map.remove(k, expiry)
-            }
-        }
+        cooldowns.put(NodeKey(serviceId, nodeId), true)
     }
 
     private data class SkipKey(val serviceId: String, val context: String, val aggregate: String)
@@ -216,6 +169,5 @@ class PassiveRouteTableRegistry(
         const val DEFAULT_MAX_TABLES: Int = 1024
         const val DEFAULT_MAX_SKIP_ENTRIES: Int = 4096
         const val DEFAULT_MAX_COOLDOWN_ENTRIES: Int = 4096
-        const val DEFAULT_EVICT_THROTTLE_NANOS: Long = 1_000_000_000L
     }
 }
