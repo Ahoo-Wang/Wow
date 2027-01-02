@@ -32,14 +32,20 @@ object SchemaWalk {
     private const val REF = "\$ref"
 
     /**
+     * Subschema children directly below keyword [key] of a schema object, each paired with its path suffix (`".name"`
+     * for named schema maps like `properties`, `""` otherwise); empty for value-holding keywords.
+     */
+    fun namedChildren(key: String, value: Any?): List<Pair<String, Any?>> = when {
+        SensitiveSchemas.holdsValues(key) -> emptyList()
+        key in SensitiveSchemas.NAMED && value is Map<*, *> -> value.entries.map { (name, schema) -> ".$name" to schema }
+        else -> listOf("" to value)
+    }
+
+    /**
      * Subschema children directly below keyword [key] of a schema object: empty for value-holding keywords, the map's
      * values for named schema maps, and [value] itself otherwise.
      */
-    fun children(key: String, value: Any?): List<Any?> = when {
-        SensitiveSchemas.holdsValues(key) -> emptyList()
-        key in SensitiveSchemas.NAMED && value is Map<*, *> -> value.values.toList()
-        else -> listOf(value)
-    }
+    fun children(key: String, value: Any?): List<Any?> = namedChildren(key, value).map { it.second }
 
     /**
      * Every `#/$defs/...` reference string held by a reference keyword anywhere in [node]'s subschemas, skipping

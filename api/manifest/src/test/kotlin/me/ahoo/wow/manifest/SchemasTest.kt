@@ -320,4 +320,39 @@ class SchemasTest {
             .assert().isEqualTo(WowMoney(null, "ccy", null))
         schemas.of(mapOf("type" to 42)).types.assert().isEmpty()
     }
+
+    @Test
+    fun `children enumerates every walked subschema child and guards against ref cycles`() {
+        val schemas = Schemas(
+            mapOf(
+                "Target" to mapOf("type" to "string"),
+                "Composite" to mapOf(
+                    "\$ref" to Manifest.schemaRef("Target"),
+                    "allOf" to listOf(mapOf("type" to "object")),
+                    "anyOf" to listOf(mapOf("type" to "null")),
+                    "oneOf" to listOf(mapOf("type" to "integer")),
+                    "properties" to mapOf("code" to mapOf("type" to "string")),
+                    "items" to mapOf("type" to "boolean"),
+                    "prefixItems" to listOf(mapOf("type" to "number")),
+                    "additionalProperties" to mapOf("type" to "string"),
+                ),
+            ),
+        )
+        val composite = checkNotNull(schemas["Composite"])
+        val children = composite.children()
+        children.map { it::class.simpleName to it.pathFrom("root") }.assert().containsExactly(
+            "Ref" to "root",
+            "Part" to "root",
+            "Alternative" to "root",
+            "Alternative" to "root",
+            "Property" to "root.code",
+            "Item" to "root[]",
+            "Item" to "root[]",
+            "MapValue" to "root{}",
+        )
+        children.first().resolvingFrom(emptySet()).assert().containsExactly("Target")
+        children.last().resolvingFrom(setOf("A")).assert().containsExactly("A")
+        children.first { it is SchemaChild.Property }.pathFrom("").assert().isEqualTo("code")
+        composite.children(resolving = setOf("Target")).none { it is SchemaChild.Ref }.assert().isTrue()
+    }
 }

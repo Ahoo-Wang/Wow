@@ -25,8 +25,11 @@ class SchemaWalkTest {
 
         val propSchema = Manifest.refSchema("sample.Prop")
         SchemaWalk.children("properties", mapOf("default" to propSchema)).assert().isEqualTo(listOf(propSchema))
+        SchemaWalk.namedChildren("properties", mapOf("default" to propSchema))
+            .assert().isEqualTo(listOf(".default" to propSchema))
         SchemaWalk.children("properties", "not-a-map").assert().isEqualTo(listOf("not-a-map"))
         SchemaWalk.children("items", propSchema).assert().isEqualTo(listOf(propSchema))
+        SchemaWalk.namedChildren("items", propSchema).assert().isEqualTo(listOf("" to propSchema))
     }
 
     @Test

@@ -33,23 +33,19 @@ internal object UnionWalk {
         }
         // A value of several kinds, by its `type` or, without one, by its keywords, is read as a union of them.
         if (kindsOf(schema) > 1) removalIn(schema, resolving)?.let { return SensitiveSchemas.belowUnion(path, it) }
-        return firstBelow(schema, branches, path, resolving)
+        return firstBelow(schema, path, resolving)
     }
 
-    private fun firstBelow(schema: Schema, branches: List<Schema>, path: String, resolving: Set<String>): String? {
-        val ref = schema.refKey?.takeIf { it !in resolving }?.let { key ->
-            schema.owner[key]?.let { first(it, path, resolving + key) }
+    private fun firstBelow(schema: Schema, path: String, resolving: Set<String>): String? =
+        schema.children(resolving).firstNotNullOfOrNull { child ->
+            when (child) {
+                is SchemaChild.Alternative ->
+                    if (child.schema.isNullAlternative) null else first(child.schema, path, resolving)
+                is SchemaChild.Property ->
+                    if (writeOnly(child.schema)) null else first(child.schema, child.pathFrom(path), resolving)
+                else -> first(child.schema, child.pathFrom(path), child.resolvingFrom(resolving))
+            }
         }
-        if (ref != null) return ref
-        return (schema.parts + branches).firstNotNullOfOrNull { first(it, path, resolving) }
-            ?: schema.properties.entries.firstNotNullOfOrNull { (name, child) ->
-                if (writeOnly(child)) null else first(child, if (path.isEmpty()) name else "$path.$name", resolving)
-            }
-            ?: (listOfNotNull(schema.items) + schema.prefixItems).firstNotNullOfOrNull {
-                first(it, "$path[]", resolving)
-            }
-            ?: (schema.additional as? Additional.Of)?.let { first(it.schema, "$path{}", resolving) }
-    }
 
     /**
      * A tuple's positions, its `prefixItems` and what follows them: `items` a schema, none where it is `false`, and
@@ -81,15 +77,17 @@ internal object UnionWalk {
     /** The first write-only property [schema] holds, by its path within it (`card.number`); null for none. */
     private fun removalIn(schema: Schema, resolving: Set<String>): String? {
         if (schema.words.writeOnly) return "value"
-        schema.properties.forEach { (name, child) ->
-            if (writeOnly(child)) return name
-            removalIn(child, resolving)?.let { return "$name.$it" }
+        return schema.children(resolving).firstNotNullOfOrNull { child ->
+            when (child) {
+                is SchemaChild.Property ->
+                    if (writeOnly(child.schema)) {
+                        child.name
+                    } else {
+                        removalIn(child.schema, resolving)?.let { "${child.name}.$it" }
+                    }
+                else -> removalIn(child.schema, child.resolvingFrom(resolving))
+            }
         }
-        val below = schema.parts + schema.alternatives + schema.prefixItems +
-            listOfNotNull(schema.items, (schema.additional as? Additional.Of)?.schema)
-        return schema.refKey?.takeIf { it !in resolving }?.let { key ->
-            schema.owner[key]?.let { removalIn(it, resolving + key) }
-        } ?: below.firstNotNullOfOrNull { removalIn(it, resolving) }
     }
 }
 
@@ -124,30 +122,33 @@ internal class Removals(private val isSegment: (String) -> Boolean) {
         removed: Set<String>,
     ) {
         marks(schema, path, atProperty)
-        schema.refKey?.takeIf { it !in resolving }?.let { key ->
-            schema.owner[key]?.let { part(it, path, resolving + key, atProperty, removed) }
-        }
-        schema.parts.forEach { part(it, path, resolving, atProperty, removed) }
-        // An alternative's own mark is the property's only when every alternative agrees, and the property is then removed
-        // by its name and not walked: here, a mark on one alternative marks no property.
-        schema.alternatives.forEach { collect(it, path, resolving, atProperty = false) }
-        schema.properties.forEach { (name, child) ->
-            val at = if (path.isEmpty()) name else "$path.$name"
-            when {
-                name in removed -> Unit
-                // A reader reads nothing below a name no query path takes, so it would answer what is there.
-                !isSegment(name) -> writeOnlyIn(child.tree, schema.owner.defs, resolving)?.let { found ->
-                    problems += "$at: the write-only $found below a name no query path takes, which no read " +
-                        "reaches: give the property a name a query path takes (@JsonProperty, or @JsonTypeName for " +
-                        "a type id of include = WRAPPER_OBJECT). A type id names a subtype of a polymorphic value, " +
-                        "and a write-only value below one is below a union: a state's or an event's is refused for " +
-                        "that next, and a command's schedules answer the command null"
+        schema.children(resolving).forEach { child ->
+            when (child) {
+                is SchemaChild.Ref, is SchemaChild.Part ->
+                    part(child.schema, path, child.resolvingFrom(resolving), atProperty, removed)
+                is SchemaChild.Property -> {
+                    val at = child.pathFrom(path)
+                    when {
+                        child.name in removed -> Unit
+                        // A reader reads nothing below a name no query path takes, so it would answer what is there.
+                        !isSegment(child.name) ->
+                            writeOnlyIn(child.schema.tree, schema.owner.defs, resolving)?.let { found ->
+                                problems += "$at: the write-only $found below a name no query path takes, which no " +
+                                    "read reaches: give the property a name a query path takes (@JsonProperty, or " +
+                                    "@JsonTypeName for a type id of include = WRAPPER_OBJECT). A type id names a " +
+                                    "subtype of a polymorphic value, and a write-only value below one is below a " +
+                                    "union: a state's or an event's is refused for that next, and a command's " +
+                                    "schedules answer the command null"
+                            }
+                        else -> collect(child.schema, at, resolving, atProperty = true)
+                    }
                 }
-                else -> collect(child, at, resolving, atProperty = true)
+                // An alternative's own mark is the property's only when every alternative agrees, and the property is
+                // then removed by its name and not walked: here, a mark on one alternative marks no property.
+                is SchemaChild.Alternative, is SchemaChild.Item, is SchemaChild.MapValue ->
+                    collect(child.schema, child.pathFrom(path), resolving, atProperty = false)
             }
         }
-        (listOfNotNull(schema.items) + schema.prefixItems).forEach { collect(it, "$path[]", resolving, false) }
-        (schema.additional as? Additional.Of)?.let { collect(it.schema, "$path{}", resolving, false) }
     }
 
     /** What [schema] itself marks at [path] that no node removes by a name; [atProperty] when it is a property's. */
