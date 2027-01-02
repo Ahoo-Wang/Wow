@@ -46,6 +46,7 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
+import me.ahoo.wow.runtime.admission.RequestAnswer
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.binding.AddItems
 import me.ahoo.wow.runtime.binding.CART
@@ -67,7 +68,6 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.CreationClaim
-import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.wait.Origin
@@ -165,16 +165,25 @@ class IntakeRelayedAuthorizationTest {
 
     /** The store a creation that names no aggregate looks its request up in: each lookup is a step. */
     private val committed = object : CommittedRequests {
-        override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? {
+        override suspend fun find(
+            ref: AggregateRef,
+            requestId: String,
+            sourceAppendId: String?,
+        ): RequestAnswer {
             steps += "store"
             lookup()
-            return CommittedRequests.NONE.find(ref, requestId)
+            return CommittedRequests.NONE.find(ref, requestId, sourceAppendId)
         }
 
-        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
+        override suspend fun find(
+            type: AggregateType,
+            tenantId: String,
+            requestId: String,
+            sourceAppendId: String?,
+        ): RequestAnswer {
             steps += "store"
             lookup()
-            return CommittedRequests.NONE.find(type, tenantId, requestId)
+            return CommittedRequests.NONE.find(type, tenantId, requestId, sourceAppendId)
         }
 
         override suspend fun claim(

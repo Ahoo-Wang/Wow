@@ -121,8 +121,9 @@ internal class ServiceCommandAdmission(
      */
     private val callPermits: CommandPermits = CommandPermits.ALLOW_ALL,
 ) {
-    private val refusedRetries = RefusedRetries(creations)
-    private val refusalProofs = RefusalProofs(creations)
+    private val refusalResolver = RefusalResolver(creations)
+    private val refusedRetries = RefusedRetries(refusalResolver)
+    private val refusalProofs = RefusalProofs(creations, refusalResolver)
 
     /** Returns a copy for a context's command intake, checking service callers against [callPermits] for [service]. */
     fun withCallPermits(service: String, callPermits: CommandPermits): ServiceCommandAdmission =

@@ -14,8 +14,8 @@
 package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
@@ -23,7 +23,6 @@ import me.ahoo.wow.kernel.CallerAnswer
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.kernel.Sameness
-import me.ahoo.wow.kernel.SourceCommits
 import me.ahoo.wow.kernel.UndecidedRetryException
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.sameCommand
@@ -31,7 +30,6 @@ import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.KnownAnswer
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
 /**
@@ -60,16 +58,18 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  *   which is what an unused one is answered by a command that needs the aggregate, while one that may create it is
  *   answered as forbidden under an unused one.
  *
- * A request that was voided is refused for good, as every attempt of it is ([CreationIds.voided]), unless the void is of
- * another source than the call's, which is no answer to it and is thrown ([SourceCommits]). A lookup or a check that
- * fails is thrown, never answered as a refusal: whether the request committed is not known ([findOrUnknown]).
+ * A request that was voided under a matching or unnamed source is refused for good ([CreationIds.voided]), as every
+ * attempt of it is. A void or commit of another source is thrown only when the caller is authorized to learn of it
+ * ([RefusalResolver]); when withheld, [Facts.withheld] is set so the request never commits on another partition. A
+ * lookup or a check that fails is thrown, never answered as a refusal: whether the request committed is not known
+ * ([findOrUnknown]).
  */
 internal class TransformedRetries(
     private val registry: ModelRegistry,
     private val tenants: TenantPolicy,
     private val authorizer: CommandAuthorizer,
     private val policies: WritePolicies,
-    private val committed: CommittedRequests,
+    private val resolver: RefusalResolver,
     private val coordinators: Map<String, WaitCoordinator>,
 ) {
     /**
@@ -80,17 +80,17 @@ internal class TransformedRetries(
         if (!asked.facts.sentBefore) {
             return null
         }
-        return when (val held = find(asked, model, target.tenantId)) {
-            null -> null
-            is RequestLookup.Voided -> {
-                SourceCommits.check(asked.asSent(), held)
-                voided(asked.facts)
+        val answer = resolver.lookupType(model.type, target.tenantId, asked.facts.requestId, asked.facts.sourceAppendId)
+        val (resolved, sameness) = resolveAnswer(asked, model, answer)
+        return when (resolved) {
+            RefusalResolver.Resolution.Free -> null
+            RefusalResolver.Resolution.Withheld -> {
+                if (sameness != Sameness.OTHER || isVoid(answer)) asked.facts.withheld = true
+                null
             }
 
-            is EventStreamRecord -> when (val same = asked.madeOf(held, ::knownCommandType)) {
-                Sameness.OTHER -> null
-                Sameness.SAME, Sameness.UNDECIDED -> answer(asked, model, held, target, same)
-            }
+            RefusalResolver.Resolution.Voided -> voided(asked.facts)
+            is RefusalResolver.Resolution.Committed -> answer(asked, model, resolved.stream, target, sameness)
         }
     }
 
@@ -100,38 +100,180 @@ internal class TransformedRetries(
             return null
         }
         var voided = false
-        val undecided = ArrayList<Pair<AggregateModel<*>, EventStreamRecord>>()
+        val undecided = ArrayList<Pair<AggregateModel<*>, RequestAnswer>>()
         for (model in registry.models.sortedByDescending { it.type == asked.facts.type }) {
             val admitted = asked.admittedTo(model, policies, tenants) as? CallerAdmission ?: continue
-            when (val held = find(asked, model, admitted.tenantId)) {
-                null -> Unit
-                is RequestLookup.Voided -> {
-                    // As soon as it is found: a later type's lookup that fails would hide a known conflict.
-                    SourceCommits.check(asked.asSent(), held)
-                    voided = true
+            val answer = resolver.lookupType(
+                model.type,
+                admitted.tenantId,
+                asked.facts.requestId,
+                asked.facts.sourceAppendId,
+            )
+            when (val match = classifyRejected(asked, model, answer, undecided)) {
+                is RejectedMatch.Final -> return match.admitted
+                RejectedMatch.Voided -> voided = true
+                RejectedMatch.Continue -> Unit
+            }
+        }
+        return resolveUndecided(asked, undecided) ?: if (voided) voided(asked.facts) else null
+    }
+
+    private sealed interface RejectedMatch {
+        class Final(val admitted: Admission.Admitted?) : RejectedMatch
+        data object Voided : RejectedMatch
+        data object Continue : RejectedMatch
+    }
+
+    private suspend fun classifyRejected(
+        asked: TransformerRequest,
+        model: AggregateModel<*>,
+        answer: RequestAnswer,
+        undecided: MutableList<Pair<AggregateModel<*>, RequestAnswer>>,
+    ): RejectedMatch {
+        val stream = streamOf(answer)
+        if (stream != null) {
+            return when (asked.madeOf(stream, ::knownCommandType)) {
+                Sameness.OTHER -> RejectedMatch.Continue
+                Sameness.UNDECIDED -> {
+                    // Defer undecided streams (including foreign-source ones) until every model is checked for SAME.
+                    undecided += model to answer
+                    RejectedMatch.Continue
                 }
 
-                is EventStreamRecord -> when (asked.madeOf(held, ::knownCommandType)) {
-                    Sameness.OTHER -> Unit
-                    Sameness.SAME -> return answer(asked, model, held, target = null, Sameness.SAME)
-                    Sameness.UNDECIDED -> undecided += model to held
+                Sameness.SAME -> {
+                    val resolved = resolveExact(asked, model, answer)
+                    val admitted = if (resolved is RefusalResolver.Resolution.Committed) {
+                        answer(asked, model, resolved.stream, target = null, Sameness.SAME)
+                    } else {
+                        null
+                    }
+                    RejectedMatch.Final(admitted)
                 }
             }
         }
-        for ((model, held) in undecided) {
-            answer(asked, model, held, target = null, Sameness.UNDECIDED)?.let { return it }
+        return if (resolveNonStream(asked, answer) == RefusalResolver.Resolution.Voided) {
+            RejectedMatch.Voided
+        } else {
+            RejectedMatch.Continue
         }
-        return if (voided) voided(asked.facts) else null
     }
+
+    private suspend fun resolveUndecided(
+        asked: TransformerRequest,
+        undecided: List<Pair<AggregateModel<*>, RequestAnswer>>,
+    ): Admission.Admitted? {
+        for ((model, answer) in undecided) {
+            val resolved = resolveExact(asked, model, answer)
+            if (resolved is RefusalResolver.Resolution.Committed) {
+                answer(asked, model, resolved.stream, target = null, Sameness.UNDECIDED)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private suspend fun resolveAnswer(
+        asked: TransformerRequest,
+        model: AggregateModel<*>,
+        answer: RequestAnswer,
+    ): Pair<RefusalResolver.Resolution, Sameness> {
+        var sameness = Sameness.OTHER
+        val resolved = resolver.resolve(
+            ref = asked.facts.ref,
+            requestId = asked.facts.requestId,
+            answer = answer,
+            allowVoid = true,
+            allowVoidConflict = authorizer === CommandAuthorizer.ALLOW_ALL,
+        ) { stream ->
+            sameness = asked.madeOf(stream, ::knownCommandType)
+            sameness != Sameness.OTHER &&
+                canDisclose(asked, model, stream, isConflict = answer is RequestAnswer.OtherSource)
+        }
+        return resolved to sameness
+    }
+
+    private suspend fun resolveExact(
+        asked: TransformerRequest,
+        model: AggregateModel<*>,
+        answer: RequestAnswer,
+    ): RefusalResolver.Resolution = resolver.resolve(
+        ref = asked.facts.ref,
+        requestId = asked.facts.requestId,
+        answer = answer,
+        allowVoid = true,
+        allowVoidConflict = authorizer === CommandAuthorizer.ALLOW_ALL,
+    ) { stream ->
+        canDisclose(asked, model, stream, isConflict = answer is RequestAnswer.OtherSource)
+    }
+
+    private suspend fun resolveNonStream(
+        asked: TransformerRequest,
+        answer: RequestAnswer,
+    ): RefusalResolver.Resolution = resolver.resolve(
+        ref = asked.facts.ref,
+        requestId = asked.facts.requestId,
+        answer = answer,
+        allowVoid = true,
+        allowVoidConflict = authorizer === CommandAuthorizer.ALLOW_ALL,
+    )
+
+    private fun streamOf(answer: RequestAnswer): EventStreamRecord? = when (answer) {
+        is RequestAnswer.Committed -> answer.stream
+        is RequestAnswer.OtherSource -> answer.held as? EventStreamRecord
+        else -> null
+    }
+
+    private fun isVoid(answer: RequestAnswer): Boolean =
+        answer is RequestAnswer.Voided || (answer is RequestAnswer.OtherSource && answer.held !is EventStreamRecord)
 
     private fun knownCommandType(name: String): CommandType? =
         registry.models.firstNotNullOfOrNull { it.knownCommandType(name) }
 
-    private suspend fun find(asked: TransformerRequest, model: AggregateModel<*>, tenantId: String): RequestLookup? =
-        findOrUnknown { committed.find(model.type, tenantId, asked.facts.requestId) }
-
     private fun voided(facts: Facts): Admission.Refused =
         CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
+
+    /**
+     * Whether [authorizer] allows [sender] to learn of [stream] on [model], checking `stream.commandType` and
+     * [EventStreamRecord.TRANSFORMED_ASSIGNED] and reusing a prior grant when [alreadyAllowed] matches `(type, ref)`.
+     */
+    internal suspend fun allowsCommitted(
+        model: AggregateModel<*>,
+        stream: EventStreamRecord,
+        sender: Caller,
+        scope: Scope,
+        vouched: Boolean,
+        alreadyAllowed: (CommandType, AggregateRef) -> Boolean,
+        denyUnknown: Boolean,
+    ): Boolean {
+        val type = model.findCommandType(stream.commandType)
+        if (type == null) {
+            return !(denyUnknown && authorizer !== CommandAuthorizer.ALLOW_ALL)
+        }
+        val decider = model.decider(type.type)!!
+        val assigned = EventStreamRecord.TRANSFORMED_ASSIGNED in stream.headers && decider.takesItsId(model)
+        val ref = if (assigned) model.type.ref(stream.ref.tenantId, UNADDRESSED) else stream.ref
+        if (alreadyAllowed(type, ref)) return true
+        val action = CommandAction(type, ref, scope, decider.creation, vouched)
+        return authorizer.refusalOf(sender, action) == null
+    }
+
+    private suspend fun canDisclose(
+        asked: TransformerRequest,
+        model: AggregateModel<*>,
+        stream: EventStreamRecord,
+        isConflict: Boolean,
+    ): Boolean {
+        val allowed = allowsCommitted(
+            model = model,
+            stream = stream,
+            sender = asked.sender,
+            scope = asked.origin.scope,
+            vouched = asked.request.vouched,
+            alreadyAllowed = { type, ref -> type == asked.input && ref == asked.facts.ref },
+            denyUnknown = isConflict,
+        )
+        if (!allowed) asked.facts.withheld = true
+        return allowed
+    }
 
     /**
      * [asked] answered by [stream], the commit of its request on an aggregate of [model]; null when its caller may not
@@ -139,8 +281,8 @@ internal class TransformedRetries(
      * rejection), unless [stream] is on [target] and it is the kernel that would not tell: it refuses the request there
      * itself.
      *
-     * The authorizer is asked what it was asked of the attempt that committed: about the aggregate that committed, or
-     * about [UNADDRESSED] when [stream] records that admission gave a creation its id
+     * The authorizer is asked what it was asked of the attempt that committed ([canDisclose]): about the aggregate that
+     * committed, or about [UNADDRESSED] when [stream] records that admission gave a creation its id
      * ([EventStreamRecord.TRANSFORMED_ASSIGNED]), whatever its transformer makes of it now: a rule on who names the ids
      * of new aggregates refuses no retry. An id the transformer named is asked about as named, though it names none by
      * now. The authorizer is not asked again what it allowed when the request came, whose ref [Facts.ref] still is here.
@@ -158,17 +300,6 @@ internal class TransformedRetries(
         val request = asked.request
         val scope = asked.origin.scope
         val type = model.findCommandType(stream.commandType)
-        if (type != null) {
-            val decider = model.decider(type.type)!!
-            val assigned = EventStreamRecord.TRANSFORMED_ASSIGNED in stream.headers && decider.takesItsId(model)
-            val ref = if (assigned) model.type.ref(stream.ref.tenantId, UNADDRESSED) else stream.ref
-            val action = CommandAction(type, ref, scope, decider.creation, request.vouched)
-            val allowed = type == asked.input && ref == asked.facts.ref
-            if (!allowed && authorizer.refusalOf(asked.sender, action) != null) {
-                asked.facts.withheld = true
-                return null
-            }
-        }
         val coordinator = coordinators.getValue(stream.ref.type.context)
         val command = commandOf(
             request,
@@ -214,17 +345,6 @@ internal class TransformerRequest(
 ) {
     /** What the results of the command it becomes say of it. */
     val transformedFrom get() = TransformedFrom(input.name, request.aggregateId)
-
-    /** The command as it was sent, before its transformer: what a void of its request is compared with. */
-    fun asSent(): Command<*> = Command(
-        id = facts.commandId,
-        requestId = facts.requestId,
-        ref = facts.ref,
-        body = body,
-        scope = origin.scope,
-        causation = request.call?.causation,
-        sourceAppendId = facts.sourceAppendId,
-    )
 
     /**
      * [headers], a transformer's, as the command it made records them: with the input's, [CommandTransformer]'s

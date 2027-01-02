@@ -21,21 +21,16 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
-import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.RefusedCommand
-import me.ahoo.wow.kernel.SourceCommits
 import me.ahoo.wow.kernel.isDerived
 import me.ahoo.wow.kernel.reachesWholeTenant
 import me.ahoo.wow.runtime.wait.KnownAnswer
-import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.RequestLookup
 
 /**
  * Whether the server itself made this command and no caller is in it: one a saga or a timer derived, or a service's own
@@ -93,10 +88,13 @@ internal sealed interface RefusalProof {
  *   type naming no aggregate) checks whether a prior commit or void already exists; if found, routes to that
  *   aggregate's lane (or answers voided), otherwise throws [UnprovenRefusalException] so the caller retries and parks.
  *
- * A commit or a void is an answer only to a command of its own source: another's is thrown ([SourceCommits]) as soon as
- * it is found, before any lane is entered, and outside the lookup whose failures are read as unknown ([findOrUnknown]).
+ * A commit or a void is an answer only to a command of its own source: another's is thrown through [RefusalResolver]
+ * as soon as it is found, before any lane is entered.
  */
-internal class RefusalProofs(private val creations: CreationIds) {
+internal class RefusalProofs(
+    private val creations: CreationIds,
+    private val resolver: RefusalResolver = RefusalResolver(creations),
+) {
     suspend fun prove(
         model: AggregateModel<*>,
         typeName: String,
@@ -118,10 +116,12 @@ internal class RefusalProofs(private val creations: CreationIds) {
             return proveCreation(model, command, ref, body, function)
         }
         // Unlocatable without a prior commit: check if an earlier attempt already committed or voided.
-        return when (val held = heldOf(command, ref)) {
-            is EventStreamRecord -> RefusalProof.Routed(command.asRefused(held.ref, body))
-            is RequestLookup.Voided -> knownRefusal(command, ref, body, function)
-            null -> throw UnprovenRefusalException(refusal.code)
+        val answer = resolver.lookup(ref, command.requestId, command.sourceAppendId)
+        return when (val resolved = resolver.resolve(command.ref, command.requestId, answer)) {
+            is RefusalResolver.Resolution.Committed -> RefusalProof.Routed(command.asRefused(resolved.stream.ref, body))
+            RefusalResolver.Resolution.Voided -> knownRefusal(command, ref, body, function)
+            RefusalResolver.Resolution.Free, RefusalResolver.Resolution.Withheld ->
+                throw UnprovenRefusalException(refusal.code)
         }
     }
 
@@ -133,9 +133,15 @@ internal class RefusalProofs(private val creations: CreationIds) {
         function: FunctionInfo,
     ): RefusalProof {
         if (AggregateIds.oversized(command.requestId, null, ref.tenantId, Scope.NONE) != null) {
-            return when (val held = heldOf(command, ref)) {
-                is EventStreamRecord -> RefusalProof.Routed(command.asRefused(held.ref, body))
-                is RequestLookup.Voided, null -> knownRefusal(command, ref, body, function)
+            val answer = resolver.lookup(ref, command.requestId, command.sourceAppendId)
+            return when (val resolved = resolver.resolve(command.ref, command.requestId, answer)) {
+                is RefusalResolver.Resolution.Committed ->
+                    RefusalProof.Routed(command.asRefused(resolved.stream.ref, body))
+
+                RefusalResolver.Resolution.Voided,
+                RefusalResolver.Resolution.Free,
+                RefusalResolver.Resolution.Withheld,
+                -> knownRefusal(command, ref, body, function)
             }
         }
         val located = findOrUnknown {
@@ -146,11 +152,15 @@ internal class RefusalProofs(private val creations: CreationIds) {
                 command.scope,
                 model.ownership,
                 command.reachesWholeTenant,
+                command.sourceAppendId,
             )
         }
         // Before the id, which a generator may fail to draw: that leaves the refusal unknown, and a conflict is known.
-        located.held?.let { SourceCommits.check(command, it) }
-        val id = findOrUnknown { creations.idOf(located) } ?: return knownRefusal(command, ref, body, function)
+        val assignable = when (located) {
+            is CreationIds.Located.OtherSource -> throw located.answer.conflictFor(command.ref, command.requestId)
+            is CreationIds.Located.Assignable -> located
+        }
+        val id = findOrUnknown { creations.idOf(assignable) } ?: return knownRefusal(command, ref, body, function)
         return RefusalProof.Routed(command.asRefused(ref.type.ref(ref.tenantId, id), body, assigned = true))
     }
 
@@ -193,39 +203,6 @@ internal class RefusalProofs(private val creations: CreationIds) {
             ref.isAssigned ||
             (creation != Creation.NONE && !model.idFromBody(type.type) && model.idSource != AggregateIdSource.OWNER)
         return if (locatable) admit(model, type, drafted, error, facts, call) else refused
-    }
-
-    /** Refuses or proves an invalid job name / sharded job problem at step 7 of [CommandGateway]. */
-    suspend fun jobRefusal(
-        job: Boolean,
-        sharded: ShardedJobs.Entry?,
-        request: ServerCommandRequest,
-        command: Resolved,
-        drafted: Command<*>,
-        facts: Facts,
-        call: CallContext?,
-    ): Admission? {
-        if (job && !ScheduleJobs.isJobName(facts.ref.id)) {
-            val refused = facts.refuse(
-                FrameworkCodes.SCHEDULE_JOB_INVALID,
-                "A job command addresses a job by its name, not ${facts.ref.id}.",
-            )
-            return if (request.derived && facts.transformedFrom == null) {
-                admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
-            } else {
-                refused
-            }
-        }
-        // Sharded jobs commit under per-shard refs/requestIds, so parent-ref lane proof cannot settle them.
-        return sharded?.let { ShardedJobs.problemOf(facts.ref, command.body, request.expectedVersion, it) }
-            ?.let { (code, message) -> facts.refuse(code, message) }
-    }
-
-    /** What holds the request key of [command] where [ref] meets it, once the two are known to be of one source. */
-    private suspend fun heldOf(command: Command<*>, ref: AggregateRef): RequestLookup? {
-        val held = findOrUnknown { creations.find(ref, command.requestId) }
-        held?.let { SourceCommits.check(command, it) }
-        return held
     }
 
     private fun knownRefusal(

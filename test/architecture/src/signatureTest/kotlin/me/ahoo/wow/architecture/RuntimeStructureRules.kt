@@ -22,6 +22,7 @@ import com.tngtech.archunit.lang.ArchRule
 import com.tngtech.archunit.lang.ConditionEvents
 import com.tngtech.archunit.lang.SimpleConditionEvent
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
+import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import com.tngtech.archunit.library.dependencies.Slice
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition
 import com.tngtech.archunit.library.freeze.FreezingArchRule
@@ -53,6 +54,12 @@ object RuntimeStructureRules {
             .and().resideOutsideOfPackage("$RUNTIME.node..")
             .should(noDependencyOnNode())
             .`as`("NODE_IS_COMPOSITION_ROOT: runtime packages outside node must not depend on $RUNTIME.node..")
+
+    fun admissionDoesNotReferenceScheduleJobsRule(): ArchRule =
+        noClasses()
+            .that().resideInAPackage("$RUNTIME.admission..")
+            .should().dependOnClassesThat().haveNameMatching(".*\\.(ScheduleJobs|ShardedJobs|ScheduleJobModel)(\\$.*)?")
+            .`as`("ADMISSION_NO_SCHEDULE_JOBS: $RUNTIME.admission.. must not reference ScheduleJobs or ShardedJobs")
 
     fun frozenRules(): List<ArchRule> = listOf(packageCyclesRule(), nodeIsCompositionRootRule())
 

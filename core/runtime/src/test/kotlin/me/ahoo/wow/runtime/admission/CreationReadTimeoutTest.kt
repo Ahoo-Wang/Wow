@@ -53,10 +53,10 @@ class CreationReadTimeoutTest {
             ): RequestLookup? = if (hang) awaitCancellation() else backing.findByRequestId(type, tenantId, requestId)
         }
         val committed = CommittedRequests.of(1.seconds) { if (it == type) hung else null }
-        committed.find(AggregateType("other", "item"), "t", "r-1").assert().isNull()
-        committed.find(AggregateType("other", "item").ref("t", "i-1"), "r-1").assert().isNull()
-        committed.find(type, "t", "r-1").assert().isNull()
-        committed.find(type.ref("t", "o-1"), "r-1").assert().isNull()
+        committed.find(AggregateType("other", "item"), "t", "r-1").assert().isEqualTo(RequestAnswer.Free)
+        committed.find(AggregateType("other", "item").ref("t", "i-1"), "r-1").assert().isEqualTo(RequestAnswer.Free)
+        committed.find(type, "t", "r-1").assert().isEqualTo(RequestAnswer.Free)
+        committed.find(type.ref("t", "o-1"), "r-1").assert().isEqualTo(RequestAnswer.Free)
 
         hung.hang = true
         val failure = assertThrows<StorageUnavailableException> { committed.find(type, "t", "r-1") }

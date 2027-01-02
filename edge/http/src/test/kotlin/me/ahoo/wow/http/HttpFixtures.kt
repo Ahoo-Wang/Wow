@@ -80,11 +80,11 @@ import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
-import me.ahoo.wow.runtime.admission.ShardedJobs
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.manifest.checkManifest
 import me.ahoo.wow.runtime.node.NodeRouteCommandNames
+import me.ahoo.wow.runtime.schedule.ShardedJobs
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.ReplayGate
@@ -547,7 +547,7 @@ class HttpNode(
         // As a node's: a creation without an id looks its request up first, so its retry keeps the id it took.
         committed = CommittedRequests.of(store),
         policies = writePolicies,
-        shardedJobs = ShardedJobs.of(mapOf(CONTEXT to jobs), mapOf(CONTEXT to log.partitions)),
+        fanOut = ShardedJobs.of(mapOf(CONTEXT to jobs), mapOf(CONTEXT to log.partitions)),
     )
     val reads = KernelStateReads(
         models,

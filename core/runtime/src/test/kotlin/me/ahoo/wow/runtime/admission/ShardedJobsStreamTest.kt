@@ -53,6 +53,7 @@ import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.runtime.overflown
+import me.ahoo.wow.runtime.schedule.ShardedJobs
 import me.ahoo.wow.runtime.wait.LocalSignalSender
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.StreamedWait
@@ -103,7 +104,7 @@ class ShardedJobsStreamTest {
             mapOf("shop" to coordinator),
             committed = CommittedRequests.of(log),
             policies = WritePolicies.NONE,
-            shardedJobs = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to partitions)),
+            fanOut = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to partitions)),
         )
     }
 
@@ -684,7 +685,7 @@ class ShardedJobsStreamTest {
             committed = CommittedRequests.NONE,
             policies = WritePolicies.NONE,
             observer = observer,
-            shardedJobs = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to 2)),
+            fanOut = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to 2)),
         )
         val dispatched = gw.execute(
             ServerCommandRequest(

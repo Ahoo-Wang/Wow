@@ -19,17 +19,14 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
-import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.RefusedCommand
-import me.ahoo.wow.kernel.SourceCommits
 import me.ahoo.wow.kernel.WritePolicies
+import me.ahoo.wow.runtime.CommandFanOut
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.WaitCoordinator
-import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
 /** The command [name] names on this model, by its full name or without the aggregate type's: decided or mounted. */
@@ -51,8 +48,8 @@ internal fun AggregateModel<*>.commandNamed(name: String): CommandType? =
  *   none, owner-id without owner, or dropped type without an id), an existing commit is checked and authorized on
  *   `held.ref` before routing to its lane; if nothing is found, the refusal stays at `ACCEPTED`, which the calling saga
  *   reads as unknown rather than final.
- * - Any authorizer denial, a dropped command type when an authorizer is configured, or a sharded schedule job command
- *   (whose commits land under per-shard refs/request ids, never the parent job ref) stays at `ACCEPTED` with zero log
+ * - Any authorizer denial, a dropped command type when an authorizer is configured, or a fanning-out command
+ *   (whose commits land under per-child refs/request ids, never the parent ref) stays at `ACCEPTED` with zero log
  *   lookups, so nothing leaks and the calling saga retries instead of running `@OnRejected`.
  * - Adding or removing a [CommandTransformer] across a rolling upgrade, or dropping a transformer's input type, is
  *   outside form-refusal proof.
@@ -63,28 +60,24 @@ internal class CallRetries(
     private val tenants: TenantPolicy,
     private val authorizer: CommandAuthorizer,
     private val policies: WritePolicies,
-    private val committed: CommittedRequests,
+    private val resolver: RefusalResolver,
     private val coordinators: Map<String, WaitCoordinator>,
     private val transformedRetries: TransformedRetries,
     private val refusalProofs: RefusalProofs,
-    private val shardedJobs: ShardedJobs,
+    private val fanOut: CommandFanOut,
 ) {
     /** How [request] ends when [refusal] refuses its form; null when the refusal stays at `ACCEPTED`. */
     suspend fun of(request: ServerCommandRequest, facts: Facts, refusal: Admission): Admission? {
         if (refusal !is Admission.Refused || !refusal.form) return null
         val error = refusal.result.error ?: return null
         val asked = askedOf(request, facts) ?: return null
-        if (isShardedJob(asked)) return null
+        if (fanOut.fansOut(asked.model.type, asked.ref.id)) return null
         val type = asked.type
         if (type == null && authorizer !== CommandAuthorizer.ALLOW_ALL) return null
         if (type != null && !asked.unread && !allows(asked, type, asked.ref)) return null
         if (type != null && type.name in transformed) return ofTransformed(asked, type)
         return if (asked.unread) ofUnread(asked, error) else proveInLane(asked, error)
     }
-
-    private fun isShardedJob(asked: Asked): Boolean =
-        asked.model.type.name == ScheduleJobs.AGGREGATE &&
-            shardedJobs.find(asked.model.type.context, asked.ref.id) != null
 
     /** Routes a locatable own-call refusal through [RefusalProofs] into its aggregate's lane. */
     private suspend fun proveInLane(asked: Asked, error: ErrorInfo): Admission {
@@ -142,36 +135,24 @@ internal class CallRetries(
     private suspend fun ofUnread(asked: Asked, error: ErrorInfo): Admission? {
         val (ref, facts) = asked.ref to asked.facts
         if (!findable(ref, facts.requestId)) return null
-        val held = findOrUnknown {
-            if (ref.isAssigned) {
-                committed.find(ref, facts.requestId)
-            } else {
-                committed.find(ref.type, ref.tenantId, facts.requestId)
-            }
+        val answer = resolver.lookupUnassignedAcrossType(ref, facts.requestId, facts.sourceAppendId)
+        val allowVoid = authorizer === CommandAuthorizer.ALLOW_ALL
+        val resolved = resolver.resolve(ref, facts.requestId, answer, allowVoid = allowVoid) { stream ->
+            asked.type == null || allows(asked, asked.type, stream.ref)
         }
-        return when (held) {
-            null -> null
-            is RequestLookup.Voided -> if (authorizer === CommandAuthorizer.ALLOW_ALL) {
-                // Only here: with an authorizer, what holds the request is not told, and neither is its source.
-                SourceCommits.check(asked.draftCommand(coordinators.getValue(ref.type.context)), held)
+        return when (resolved) {
+            RefusalResolver.Resolution.Free, RefusalResolver.Resolution.Withheld -> null
+            RefusalResolver.Resolution.Voided ->
                 CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
-            } else {
-                null
+
+            is RefusalResolver.Resolution.Committed -> {
+                val coordinator = coordinators.getValue(resolved.stream.ref.type.context)
+                val body = RefusedCommand(asked.sentName(), error)
+                val command = asked.draftCommand(coordinator).asRefused(resolved.stream.ref, body)
+                asked.facts.ref = resolved.stream.ref
+                Admission.Admitted(asked.model, command, null, asked.call)
             }
-
-            is EventStreamRecord -> answerCommitted(asked, held, error)
         }
-    }
-
-    /** Routes [asked] to [held]'s lane once authorized on [held]'s aggregate; null if denied. */
-    private suspend fun answerCommitted(asked: Asked, held: EventStreamRecord, error: ErrorInfo): Admission? {
-        val type = asked.type
-        if (type != null && !allows(asked, type, held.ref)) return null
-        val coordinator = coordinators.getValue(held.ref.type.context)
-        val body = RefusedCommand(asked.sentName(), error)
-        val command = asked.draftCommand(coordinator).asRefused(held.ref, body)
-        asked.facts.ref = held.ref
-        return Admission.Admitted(asked.model, command, null, asked.call)
     }
 
     /** Whether [authorizer] allows [asked]'s command, of [type], on [ref], unless it was asked just that (step 3). */

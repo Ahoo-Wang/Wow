@@ -33,6 +33,7 @@ import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.schedule.ShardedJobs
 import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 
@@ -236,7 +237,7 @@ class RefusedRetriesSecurityTest : CommandGatewayFixtures() {
             validators = listOf(refusing),
             committed = CommittedRequests.of(reads),
             policies = WritePolicies.NONE,
-            shardedJobs = ShardedJobs.of(mapOf(CONTEXT to listOf(sweep)), mapOf(CONTEXT to log.partitions)),
+            fanOut = ShardedJobs.of(mapOf(CONTEXT to listOf(sweep)), mapOf(CONTEXT to log.partitions)),
         )
         gateway.execute(
             ServerCommandRequest(

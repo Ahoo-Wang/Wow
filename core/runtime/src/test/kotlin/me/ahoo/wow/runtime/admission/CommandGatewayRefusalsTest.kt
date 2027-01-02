@@ -56,11 +56,18 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
     private val claims = CopyOnWriteArrayList<String>()
 
     private val recording = object : CommittedRequests {
-        override suspend fun find(ref: AggregateRef, requestId: String): EventStreamRecord? =
-            null.also { lookups += requestId }
+        override suspend fun find(
+            ref: AggregateRef,
+            requestId: String,
+            sourceAppendId: String?,
+        ): RequestAnswer = RequestAnswer.Free.also { lookups += requestId }
 
-        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
-            null.also { lookups += requestId }
+        override suspend fun find(
+            type: AggregateType,
+            tenantId: String,
+            requestId: String,
+            sourceAppendId: String?,
+        ): RequestAnswer = RequestAnswer.Free.also { lookups += requestId }
 
         override suspend fun claim(
             type: AggregateType,
