@@ -116,7 +116,7 @@ abstract class EventAnalyticsCases internal constructor() : EventQueryFixtures()
                 AggregationGroup.DateHistogram(commitTime, "group", AggregationDateUnit.DAY, dense = true),
             ).forEach { group ->
                 listOf(
-                    AggregationMetric.Any(field, "value"),
+                    AggregationMetric.AnyValue(field, "value"),
                     AggregationMetric.First(field, "value", orderBy = commitTime),
                     AggregationMetric.Last(field, "value", orderBy = commitTime),
                 ).forEach { metric ->

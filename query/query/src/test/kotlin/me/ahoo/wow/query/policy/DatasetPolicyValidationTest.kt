@@ -156,7 +156,7 @@ class DatasetPolicyValidationTest {
             AggregationQuery(
                 metrics = listOf(AggregationMetric.Percentile(AggregationExpression.Field(deniedField), 0.95, "p95")),
             ),
-            AggregationQuery(metrics = listOf(AggregationMetric.Any(deniedField, "any_v"))),
+            AggregationQuery(metrics = listOf(AggregationMetric.AnyValue(deniedField, "any_v"))),
             AggregationQuery(
                 metrics = listOf(AggregationMetric.First(okField, alias = "first_v", orderBy = deniedField)),
             ),

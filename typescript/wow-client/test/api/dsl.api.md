@@ -1241,8 +1241,6 @@ export const QueryErrorCodes: Readonly<{
     readonly UNKNOWN_VALUE: "unknown-value";
     readonly INVALID_VALUE: "invalid-value";
     readonly INVALID_REQUEST: "invalid-request";
-    readonly CURSOR_SORT_DUPLICATE: "cursor-sort-duplicate";
-    readonly CURSOR_SORT_TOO_MANY: "cursor-sort-too-many";
     readonly INVALID_CURSOR: "invalid-cursor";
     readonly STREAM_NOT_RESUMABLE: "stream-not-resumable";
     readonly SIZE_OUT_OF_RANGE: "size-out-of-range";

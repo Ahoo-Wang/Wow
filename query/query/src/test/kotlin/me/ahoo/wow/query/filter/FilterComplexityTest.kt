@@ -272,7 +272,7 @@ class FilterComplexityTest {
         )
 
         AggregationMetric.Count("count").hasArithmeticExpression().assert().isFalse()
-        AggregationMetric.Any(field, "any").hasArithmeticExpression().assert().isFalse()
+        AggregationMetric.AnyValue(field, "any").hasArithmeticExpression().assert().isFalse()
         AggregationMetric.Numeric(AggregationFunction.SUM, fieldExpression, "sum")
             .hasArithmeticExpression().assert().isFalse()
         AggregationMetric.Numeric(AggregationFunction.SUM, binary, "sum")

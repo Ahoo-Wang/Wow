@@ -159,7 +159,7 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
                 ),
             ).forEach { group ->
                 listOf(
-                    AggregationMetric.Any(LABEL, "value"),
+                    AggregationMetric.AnyValue(LABEL, "value"),
                     AggregationMetric.First(LABEL, "value", orderBy = CREATED_AT),
                     AggregationMetric.Last(LABEL, "value", orderBy = CREATED_AT),
                 ).forEach { metric ->
@@ -1044,7 +1044,7 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             NonFiniteCase("any", METRIC_FINITE_ERROR) { table, filter ->
                 val any = target(table).schema.field(SCORE)?.binding(QueryCapability.AGGREGATE_TERMS)
                 assumeBound(any, SCORE.path, QueryCapability.AGGREGATE_TERMS, "any over a float")
-                grouped(table, filter, AggregationMetric.Any(SCORE, "value"))
+                grouped(table, filter, AggregationMetric.AnyValue(SCORE, "value"))
             },
             NonFiniteCase("first", METRIC_FINITE_ERROR) { table, filter ->
                 grouped(table, filter, AggregationMetric.First(SCORE, "value", orderBy = CREATED_AT))

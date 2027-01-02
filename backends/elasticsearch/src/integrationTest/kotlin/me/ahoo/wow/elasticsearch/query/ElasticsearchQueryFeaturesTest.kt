@@ -160,7 +160,7 @@ class ElasticsearchQueryFeaturesTest {
                     AggregationMetric.Numeric(AggregationFunction.STDDEV, QUANTITY, "stddev"),
                     AggregationMetric.Numeric(AggregationFunction.VARIANCE, QUANTITY, "variance"),
                     AggregationMetric.Percentile(QUANTITY, 50.0, "median"),
-                    AggregationMetric.Any(
+                    AggregationMetric.AnyValue(
                         QueryField("state.status"),
                         "anyStatus",
                         EqualFilter(QueryField("state.status"), "SHIPPED")
@@ -506,13 +506,13 @@ class ElasticsearchQueryFeaturesTest {
         val row = aggregate(
             AggregationQuery(
                 metrics = listOf(
-                    AggregationMetric.Any(
+                    AggregationMetric.AnyValue(
                         QueryField("state.quantity"),
                         "anyQuantity",
                         EqualFilter(QueryField("state.quantity"), 3)
                     ),
-                    AggregationMetric.Any(AMOUNT_FIELD, "anyAmount", EqualFilter(QueryField("state.quantity"), 3)),
-                    AggregationMetric.Any(
+                    AggregationMetric.AnyValue(AMOUNT_FIELD, "anyAmount", EqualFilter(QueryField("state.quantity"), 3)),
+                    AggregationMetric.AnyValue(
                         QueryField("state.status"),
                         "anyNone",
                         EqualFilter(QueryField("state.status"), "NONE")
@@ -556,10 +556,10 @@ class ElasticsearchQueryFeaturesTest {
             QueryAdmission.Trusted.aggregate(
                 AggregationQuery(
                     metrics = listOf(
-                        AggregationMetric.Any(QueryField("state.placedAt"), "anyDate"),
-                        AggregationMetric.Any(QueryField("state.active"), "anyBool"),
-                        AggregationMetric.Any(QueryField("state.quantity"), "anyLong"),
-                        AggregationMetric.Any(QueryField("state.amount"), "anyDouble"),
+                        AggregationMetric.AnyValue(QueryField("state.placedAt"), "anyDate"),
+                        AggregationMetric.AnyValue(QueryField("state.active"), "anyBool"),
+                        AggregationMetric.AnyValue(QueryField("state.quantity"), "anyLong"),
+                        AggregationMetric.AnyValue(QueryField("state.amount"), "anyDouble"),
                     ),
                 ),
                 typedSchema,
@@ -579,9 +579,9 @@ class ElasticsearchQueryFeaturesTest {
                 AggregationQuery(
                     elements = listOf(AggregationElement(QueryField("state.lines"))),
                     metrics = listOf(
-                        AggregationMetric.Any(QueryField("price"), "anyPrice"),
-                        AggregationMetric.Any(QueryField("quantity"), "anyQty"),
-                        AggregationMetric.Any(QueryField("active"), "anyActive"),
+                        AggregationMetric.AnyValue(QueryField("price"), "anyPrice"),
+                        AggregationMetric.AnyValue(QueryField("quantity"), "anyQty"),
+                        AggregationMetric.AnyValue(QueryField("active"), "anyActive"),
                     ),
                 ),
                 typedSchema,

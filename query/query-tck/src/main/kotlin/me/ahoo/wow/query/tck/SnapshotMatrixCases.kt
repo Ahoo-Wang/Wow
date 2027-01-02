@@ -230,7 +230,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperan
             fixture.aggregate(
                 AggregationQuery(
                     metrics = listOf(
-                        AggregationMetric.Any(NAME, "any"),
+                        AggregationMetric.AnyValue(NAME, "any"),
                         AggregationMetric.First(STATUS, "first", orderBy = QUANTITY),
                         AggregationMetric.Last(STATUS, "last", orderBy = QUANTITY),
                     ),
@@ -254,7 +254,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperan
             fixture.aggregate(
                 AggregationQuery(
                     elements = listOf(AggregationElement(QueryField("state.lines"))),
-                    metrics = listOf(AggregationMetric.Any(QueryField("sku"), "any")),
+                    metrics = listOf(AggregationMetric.AnyValue(QueryField("sku"), "any")),
                 ),
             ).map(::canonical)
         }
@@ -418,7 +418,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperan
                 AggregationQuery(
                     groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
                     metrics = listOf(
-                        AggregationMetric.Any(NAME, "any"),
+                        AggregationMetric.AnyValue(NAME, "any"),
                         AggregationMetric.First(NAME, "first", orderBy = QUANTITY),
                         AggregationMetric.Last(NAME, "last", orderBy = QUANTITY),
                     ),

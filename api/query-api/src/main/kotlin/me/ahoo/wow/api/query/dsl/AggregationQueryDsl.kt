@@ -222,13 +222,13 @@ class AggregationQueryDsl internal constructor() : AggregationExpressionDsl() {
     fun any(field: String, alias: String) = any(QueryField(field), alias)
 
     fun any(field: QueryField<*>, alias: String) {
-        metrics += AggregationMetric.Any(field, alias)
+        metrics += AggregationMetric.AnyValue(field, alias)
     }
 
     fun any(field: String, alias: String, init: FilterDsl.() -> Unit) = any(QueryField(field), alias, init)
 
     fun any(field: QueryField<*>, alias: String, init: FilterDsl.() -> Unit) {
-        metrics += AggregationMetric.Any(field, alias, filterOf(init))
+        metrics += AggregationMetric.AnyValue(field, alias, filterOf(init))
     }
 
     /** The value of [field] on the group's earliest record by [orderBy] (the model's event time by default). */

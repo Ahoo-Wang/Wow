@@ -174,7 +174,7 @@ internal class PostgresDatasetAggregationCompiler(
 
         override fun distinctFieldValue(field: QueryField<*>): String = filters.compared(filters.columnOf(field))
 
-        override fun anyMetric(metric: AggregationMetric.Any, andClause: String): String {
+        override fun anyMetric(metric: AggregationMetric.AnyValue, andClause: String): String {
             val col = filters.columnOf(metric.field)
             val expr = filters.compared(col)
             val orderClause = tieOrder(direction = " ASC NULLS FIRST")
@@ -199,7 +199,7 @@ internal class PostgresDatasetAggregationCompiler(
             groups: Map<String, AggregationGroup>,
         ): String {
             val isTextMetric = when (val metric = metrics[sort.field.path]) {
-                is AggregationMetric.Any -> filters.columnOf(metric.field).family == PostgresDatasetTypeFamily.STRING
+                is AggregationMetric.AnyValue -> filters.columnOf(metric.field).family == PostgresDatasetTypeFamily.STRING
                 is AggregationMetric.Edge -> filters.columnOf(metric.field).family == PostgresDatasetTypeFamily.STRING
                 else -> false
             }

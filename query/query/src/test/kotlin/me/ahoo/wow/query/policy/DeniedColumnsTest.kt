@@ -216,7 +216,7 @@ class DeniedColumnsTest {
         refused(
             TenantIdFilter("t1")
         ).assert().contains("The column the tenant filter reads").doesNotContain("tenant_id")
-        val any = AggregationQuery(metrics = listOf(AggregationMetric.Any(QueryField("parcel"), "any")))
+        val any = AggregationQuery(metrics = listOf(AggregationMetric.AnyValue(QueryField("parcel"), "any")))
         assertThrows<ReadDeniedException> { gateway.aggregate(any, caller("ann")).toList() }.message.assert()
             .contains("A column within [parcel]").doesNotContain("kind").doesNotContain("shipment")
         assertThrows<ReadDeniedException> {

@@ -270,7 +270,7 @@ abstract class SnapshotValueComparisonCases internal constructor() : SnapshotDat
         val createdAt = QueryField("state.createdAt")
         val edges = schema.storage.aggregation.firstLast != SupportMode.NONE
         val metrics = listOfNotNull(
-            AggregationMetric.Any(PROBE_TEXT, "value"),
+            AggregationMetric.AnyValue(PROBE_TEXT, "value"),
             AggregationMetric.First(PROBE_TEXT, "value", createdAt).takeIf { edges },
             AggregationMetric.Last(PROBE_TEXT, "value", createdAt).takeIf { edges },
         )
@@ -363,7 +363,7 @@ abstract class SnapshotValueComparisonCases internal constructor() : SnapshotDat
             val createdAt = QueryField("state.createdAt")
             val edges = fixture.schema.storage.aggregation.firstLast != SupportMode.NONE
             val metrics = listOfNotNull(
-                AggregationMetric.Any(PROBE_TEXT, "any"),
+                AggregationMetric.AnyValue(PROBE_TEXT, "any"),
                 AggregationMetric.First(PROBE_TEXT, "first", createdAt).takeIf { edges },
                 AggregationMetric.Last(PROBE_TEXT, "last", createdAt).takeIf { edges },
             )

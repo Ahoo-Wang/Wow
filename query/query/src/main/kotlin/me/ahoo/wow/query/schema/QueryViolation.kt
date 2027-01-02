@@ -570,20 +570,26 @@ sealed interface QueryViolation {
                 "by fields its store keeps a keyset of."
     }
 
-    /** A cursor sort names [field] twice once the identity tie-breaker is appended. */
+    /**
+     * A cursor sort names [field] twice once the identity tie-breaker is appended. Shares
+     * [QueryErrorCodes.SORT_FIELD_DUPLICATE] with [DuplicateSortField].
+     */
     @Poko
     class CursorSortDuplicate @InternalWowApi constructor(override val field: QueryField<*>) : QueryViolation {
         override val kind: Kind
             get() = Kind.REQUEST
 
         override val code: String
-            get() = QueryErrorCodes.CURSOR_SORT_DUPLICATE
+            get() = QueryErrorCodes.SORT_FIELD_DUPLICATE
 
         override val message: String
             get() = "Cursor sort fields must be unique."
     }
 
-    /** A cursor sort has more than [max] fields once the identity tie-breaker is appended. */
+    /**
+     * A cursor sort has more than [max] fields once the identity tie-breaker is appended. Shares
+     * [QueryErrorCodes.SORT_TOO_MANY] with [SortTooMany].
+     */
     @Poko
     class CursorSortTooMany @InternalWowApi constructor(val max: Int) : QueryViolation {
         override val kind: Kind
@@ -593,7 +599,7 @@ sealed interface QueryViolation {
             get() = "sort"
 
         override val code: String
-            get() = QueryErrorCodes.CURSOR_SORT_TOO_MANY
+            get() = QueryErrorCodes.SORT_TOO_MANY
 
         override val message: String
             get() = "Effective cursor sort must contain at most $max fields."

@@ -79,7 +79,7 @@ class ClickHouseTieOrderSqlTest {
         val rank = QueryField("rank")
         val query = AggregationQuery(
             metrics = listOf(
-                AggregationMetric.Any(NAME, "any"),
+                AggregationMetric.AnyValue(NAME, "any"),
                 AggregationMetric.First(NAME, "first", orderBy = rank),
                 AggregationMetric.Last(NAME, "last", orderBy = rank),
             ),

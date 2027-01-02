@@ -123,7 +123,7 @@ internal class PostgresAggregationCompiler(
 
         override fun distinctFieldValue(field: QueryField<*>): String = compiler.typed(admitted.field(field)).first
 
-        override fun anyMetric(metric: AggregationMetric.Any, andClause: String): String {
+        override fun anyMetric(metric: AggregationMetric.AnyValue, andClause: String): String {
             val resolved = admitted.field(metric.field)
             val node = compiler.node(resolved)
             val order = ties("").takeIf { it.isNotEmpty() }?.let { " ORDER BY $it" } ?: ""
@@ -149,7 +149,7 @@ internal class PostgresAggregationCompiler(
             groups: Map<String, AggregationGroup>,
         ): String {
             val field = when (val metric = metrics[sort.field.path]) {
-                is AggregationMetric.Any -> metric.field
+                is AggregationMetric.AnyValue -> metric.field
                 is AggregationMetric.Edge -> metric.field
                 else -> null
             }

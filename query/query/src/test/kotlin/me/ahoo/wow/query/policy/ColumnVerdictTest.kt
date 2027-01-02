@@ -523,7 +523,7 @@ class ColumnVerdictTest {
             AggregationQuery(
                 metrics = listOf(AggregationMetric.Percentile(AggregationExpression.Field(field), 95.0, "p")),
             ),
-            AggregationQuery(metrics = listOf(AggregationMetric.Any(field, "a"))),
+            AggregationQuery(metrics = listOf(AggregationMetric.AnyValue(field, "a"))),
             AggregationQuery(metrics = listOf(AggregationMetric.First(field, "f"))),
             AggregationQuery(metrics = listOf(AggregationMetric.Last(QueryField("name"), "l", orderBy = field))),
             AggregationQuery(metrics = listOf(AggregationMetric.Count("c", EqualFilter(field, 1)))),

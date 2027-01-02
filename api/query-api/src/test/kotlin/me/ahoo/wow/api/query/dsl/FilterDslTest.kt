@@ -497,6 +497,18 @@ class FilterDslTest {
         }
     }
 
+    @Test
+    fun `elementMatch refuses indexed descendants under its element path instead of redirecting them`() {
+        assertThrows<IllegalArgumentException> {
+            filter { "items".elementMatch { "items.0.sku" eq "B" } }
+        }.message.assert().contains("indexed segment")
+        assertThrows<IllegalArgumentException> {
+            filter { "state.items".elementMatch { "state.items.0" eq "B" } }
+        }
+        filter { "items".elementMatch { "items.sku" eq "B" } }.assert()
+            .isEqualTo(ElementMatchFilter(QueryField("items"), EqualFilter(QueryField("sku"), "B")))
+    }
+
     private companion object {
         const val FIELD_OPERATORS = 39
     }

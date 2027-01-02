@@ -316,7 +316,7 @@ internal class ClickHouseAggregationCompiler(
                 val level = (metric.percentile / PERCENT).sqlLiteral()
                 aggregate("quantileTDigest($level)", filters.expression(metric.expression), condition)
             }
-            is AggregationMetric.Any -> any(metric, condition)
+            is AggregationMetric.AnyValue -> any(metric, condition)
             is AggregationMetric.First -> positional("argMin", metric, condition)
             is AggregationMetric.Last -> positional("argMax", metric, condition)
             is AggregationMetric.Derived -> throw QueryExecutionException(
@@ -367,7 +367,7 @@ internal class ClickHouseAggregationCompiler(
      * ANY: the value on the first record by the record's key (#7899), among the records with a value; the store's own
      * pick for a dataset without an identity, whose records have no stated order.
      */
-    private fun any(metric: AggregationMetric.Any, condition: String?): String {
+    private fun any(metric: AggregationMetric.AnyValue, condition: String?): String {
         val value = filters.column(metric.field)
         val key = tieKey.ifEmpty { return aggregate("any", value, condition) }
         val guard = listOfNotNull("isNotNull($value)", condition).joinToString(" AND ")

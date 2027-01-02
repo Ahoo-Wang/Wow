@@ -117,6 +117,15 @@ class QueryModelProfileTest {
     }
 
     @Test
+    fun `an events projection inside events is rejected including indexed segments`() {
+        listOf(QueryField("events.name"), QueryField("events.0.name"), QueryField("events.0")).forEach { field ->
+            assertThrows<QuerySchemaValidationException> {
+                EventsQueryModelProfile.DEFAULT.validateProjection(Projection(include = listOf(field)))
+            }.violation.assert().isEqualTo(QueryViolation.StorageUnsupported("a projection inside [events]", field))
+        }
+    }
+
+    @Test
     fun `system declarations come from the profiles`() {
         QueryModelProfile.of(QueryModel.SNAPSHOT)!!.systemDeclaration
             .assert().isSameAs(SnapshotQueryModelProfile.systemDeclaration)

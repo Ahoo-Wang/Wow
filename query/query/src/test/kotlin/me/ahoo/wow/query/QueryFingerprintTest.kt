@@ -216,7 +216,7 @@ class QueryFingerprintTest {
                     AggregationGroup.DatePart(createTime, "weekday", AggregationDatePart.DAY_OF_WEEK, dense = true),
                 ),
             ),
-            shapeOf(metrics = listOf(AggregationMetric.Any(region, "anyRegion"))),
+            shapeOf(metrics = listOf(AggregationMetric.AnyValue(region, "anyRegion"))),
             shapeOf(metrics = listOf(AggregationMetric.DistinctCount(AggregationExpression.Field(region), "regions"))),
             shapeOf(metrics = listOf(AggregationMetric.First(amount, "first", orderBy = createTime))),
             shapeOf(metrics = listOf(AggregationMetric.Last(amount, "last"))),

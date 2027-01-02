@@ -179,7 +179,7 @@ private fun List<AggregationMetric>.requireValidExpressions() {
             is AggregationMetric.Numeric -> metric.expression
             is AggregationMetric.DistinctCount -> metric.expression
             is AggregationMetric.Percentile -> metric.expression
-            is AggregationMetric.Count, is AggregationMetric.Any, is AggregationMetric.Derived,
+            is AggregationMetric.Count, is AggregationMetric.AnyValue, is AggregationMetric.Derived,
             is AggregationMetric.Edge,
             -> null
         }
@@ -238,7 +238,7 @@ private class DerivedCounter {
 
 /** The non-numeric type of [metric], or `null` when its value is a number. */
 internal fun nonNumericType(metric: AggregationMetric): String? = when (metric) {
-    is AggregationMetric.Any -> "ANY"
+    is AggregationMetric.AnyValue -> "ANY"
     is AggregationMetric.First -> "FIRST"
     is AggregationMetric.Last -> "LAST"
     else -> null
@@ -309,7 +309,7 @@ private fun requireValidHaving(having: HavingExpression?, groupBy: List<Aggregat
     }
     require(groupBy.isNotEmpty()) { "having requires at least one groupBy." }
     val metricAliases = metrics.mapTo(hashSetOf(), AggregationMetric::alias)
-    val anyAliases = metrics.filterIsInstance<AggregationMetric.Any>().mapTo(hashSetOf(), AggregationMetric::alias)
+    val anyAliases = metrics.filterIsInstance<AggregationMetric.AnyValue>().mapTo(hashSetOf(), AggregationMetric::alias)
     val edgeAliases = metrics.filterIsInstance<AggregationMetric.Edge>().mapTo(hashSetOf(), AggregationMetric::alias)
     val pending = ArrayDeque<PendingHavingExpression>()
     pending.addLast(PendingHavingExpression(having, 1))

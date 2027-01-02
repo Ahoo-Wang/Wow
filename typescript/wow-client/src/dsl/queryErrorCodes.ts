@@ -53,10 +53,6 @@ export const QueryErrorCodes = Object.freeze({
   INVALID_VALUE: 'invalid-value',
   /** Any other request rule; the message names it. */
   INVALID_REQUEST: 'invalid-request',
-  /** A cursor sort names a field twice; `path` is the repeated field. */
-  CURSOR_SORT_DUPLICATE: 'cursor-sort-duplicate',
-  /** A cursor sort has too many fields once the identity tie-breaker is appended. */
-  CURSOR_SORT_TOO_MANY: 'cursor-sort-too-many',
   /**
    * The cursor token was not issued for this model and effective sort, or
    * does not decode; `path` is `cursor`. Start again from the first page.
@@ -190,9 +186,9 @@ export const QueryErrorCodes = Object.freeze({
    * by time.
    */
   TEMPORAL_AGGREGATION_UNSUPPORTED: 'temporal-aggregation-unsupported',
-  /** The sort has more fields than the protocol allows; `path` is `''`. */
+  /** The sort (or effective cursor sort with its identity tie-breaker) has more fields than the protocol allows; `path` is `''` or `'sort'`. */
   SORT_TOO_MANY: 'sort-too-many',
-  /** Two sort fields name the same stored field; `path` is the second. */
+  /** Two sort fields name the same stored field, or a cursor sort repeats a field; `path` is the repeated field. */
   SORT_FIELD_DUPLICATE: 'sort-field-duplicate',
   /**
    * An identity filter or a cursor on a model that defines no record

@@ -336,7 +336,7 @@ class InMemoryExactValuesTest {
             val agg = backend.aggregate(
                 QueryAdmission.Trusted.aggregate(
                     AggregationQuery(
-                        metrics = listOf(AggregationMetric.Any(QueryField("v"), "picked")),
+                        metrics = listOf(AggregationMetric.AnyValue(QueryField("v"), "picked")),
                     ),
                     schema,
                 ),

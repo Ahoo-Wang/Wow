@@ -198,8 +198,8 @@ internal class InMemoryAggregationSemanticsTest : InMemoryReferenceFixtures() {
                 groupBy = listOf(AggregationGroup.Terms(TENANT, alias = "tenant")),
                 metrics = AggregationFunction.entries.map { AggregationMetric.Numeric(it, price, it.name) } + listOf(
                     AggregationMetric.Count("flagged", filter = EqualFilter(FLAG, true)),
-                    AggregationMetric.Any(NAME, "anyName"),
-                    AggregationMetric.Any(NOTE, "anyNote", filter = NotExistsFilter(NOTE)),
+                    AggregationMetric.AnyValue(NAME, "anyName"),
+                    AggregationMetric.AnyValue(NOTE, "anyNote", filter = NotExistsFilter(NOTE)),
                     AggregationMetric.DistinctCount(AggregationExpression.Field(TAGS), "tagCount"),
                     AggregationMetric.DistinctCount(
                         AggregationExpression.Binary(AggregationExpressionOperator.DIVIDE, price, price),

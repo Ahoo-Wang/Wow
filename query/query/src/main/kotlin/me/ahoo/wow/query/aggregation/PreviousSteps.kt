@@ -553,7 +553,7 @@ internal fun FilterExpression.conditions(field: QueryField<*>): Boolean = when (
 /** This metric with [filter] as its own; a derived one has none. */
 internal fun AggregationMetric.withFilter(filter: FilterExpression): AggregationMetric = when (this) {
     is AggregationMetric.Count -> copy(filter = filter)
-    is AggregationMetric.Any -> copy(filter = filter)
+    is AggregationMetric.AnyValue -> copy(filter = filter)
     is AggregationMetric.Numeric -> copy(filter = filter)
     is AggregationMetric.Percentile -> copy(filter = filter)
     is AggregationMetric.DistinctCount -> copy(filter = filter)

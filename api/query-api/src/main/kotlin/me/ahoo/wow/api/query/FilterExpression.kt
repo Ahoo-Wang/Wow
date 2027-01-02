@@ -45,10 +45,14 @@ sealed interface QueryField<T> {
     fun absoluteTo(parent: QueryField<*>?): QueryField<T> =
         if (parent == null || path.startsWith("${parent.path}.")) this else of(parent.append(this).path)
 
-    /** This field relative to [parent], or null when it is not under it. */
+    /**
+     * This field relative to [parent], or `null` when it is not under [parent] or when the remaining path starts with
+     * an array index segment and is therefore not a valid [QueryField] on its own (for example, `items.0.sku` relative
+     * to `items`).
+     */
     fun relativeTo(parent: QueryField<*>): QueryField<T>? =
         path.removePrefix("${parent.path}.")
-            .takeIf { it != path && it.isNotEmpty() }
+            .takeIf { it != path && isPath(it) }
             ?.let { of(it) }
 
     companion object {

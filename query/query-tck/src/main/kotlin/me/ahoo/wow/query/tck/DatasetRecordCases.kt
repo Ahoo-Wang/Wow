@@ -277,7 +277,7 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
         val row = target(SHARED).aggregate(
             AggregationQuery(
                 metrics = listOf(
-                    AggregationMetric.Any(LABEL, "any"),
+                    AggregationMetric.AnyValue(LABEL, "any"),
                     AggregationMetric.First(LABEL, "first", orderBy = CITY),
                     AggregationMetric.Last(LABEL, "last", orderBy = CITY),
                 ),

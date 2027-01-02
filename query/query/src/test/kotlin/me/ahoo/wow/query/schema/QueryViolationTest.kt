@@ -189,9 +189,9 @@ class QueryViolationTest {
             "limit",
         ),
         QueryViolation.CursorSortDuplicate(field) to
-            Row(QueryErrorCodes.CURSOR_SORT_DUPLICATE, "Cursor sort fields must be unique."),
+            Row(QueryErrorCodes.SORT_FIELD_DUPLICATE, "Cursor sort fields must be unique."),
         QueryViolation.CursorSortTooMany(4) to Row(
-            QueryErrorCodes.CURSOR_SORT_TOO_MANY,
+            QueryErrorCodes.SORT_TOO_MANY,
             "Effective cursor sort must contain at most 4 fields.",
             "sort",
         ),

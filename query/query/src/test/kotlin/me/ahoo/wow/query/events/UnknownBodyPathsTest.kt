@@ -241,7 +241,7 @@ class UnknownBodyPathsTest {
             groupBy = listOf(AggregationGroup.Histogram(alias = "band", interval = 10.0, expression = amount)),
             metrics = listOf(
                 AggregationMetric.Count("n"),
-                AggregationMetric.Any(owner, "any"),
+                AggregationMetric.AnyValue(owner, "any"),
                 AggregationMetric.DistinctCount(AggregationExpression.Field(owner), "owners"),
                 AggregationMetric.Percentile(amount, 50.0, "median"),
                 AggregationMetric.First(owner, "first", QueryField("body.amount")),

@@ -78,9 +78,11 @@ class EventsQueryModelProfile internal constructor(
 
     /** Rejects a projection below `events`: an event is read as a whole, its body upgraded to its current revision. */
     override fun validateProjection(projection: Projection) {
-        (projection.include + projection.exclude).firstOrNull { it.relativeTo(payloadField) != null }?.let { field ->
-            throw QueryViolation.StorageUnsupported("a projection inside [${payloadField.path}]", field).rejection()
-        }
+        (projection.include + projection.exclude)
+            .firstOrNull { it.path.startsWith("${payloadField.path}.") }
+            ?.let { field ->
+                throw QueryViolation.StorageUnsupported("a projection inside [${payloadField.path}]", field).rejection()
+            }
     }
 
     override fun equals(other: Any?): Boolean = other is EventsQueryModelProfile &&

@@ -149,7 +149,7 @@ internal object ElasticsearchAggregationCompiler {
         val filter = metricFilter(admitted)
         return when (this) {
             is AggregationMetric.Count -> ElasticsearchAggregationMetric.Count(alias, filter)
-            is AggregationMetric.Any -> toAnyPlan(admitted, filter)
+            is AggregationMetric.AnyValue -> toAnyPlan(admitted, filter)
             is AggregationMetric.Numeric -> ElasticsearchAggregationMetric.Numeric(
                 alias,
                 function,
@@ -182,7 +182,7 @@ internal object ElasticsearchAggregationCompiler {
      * ANY at the root: the first document by the record's key among those with the field (#7899); inside an element
      * scope, whose nested documents do not hold the key, the value most of the elements hold, as on main.
      */
-    private fun AggregationMetric.Any.toAnyPlan(
+    private fun AggregationMetric.AnyValue.toAnyPlan(
         admitted: AdmittedQuery<AggregationQuery>,
         filter: Query?,
     ): ElasticsearchAggregationMetric.Any {

@@ -253,7 +253,7 @@ class QuerySchemaAggregationValidationTest {
     fun `any metrics require scalar values`() {
         val array = boundSchemaFixture(objectFixture("tags" to arrayFixture(scalarFixture())))
         assertThrows<QuerySchemaValidationException> {
-            validateQuery(metric(AggregationMetric.Any(QueryField("tags"), "tag")), array)
+            validateQuery(metric(AggregationMetric.AnyValue(QueryField("tags"), "tag")), array)
         }
     }
 

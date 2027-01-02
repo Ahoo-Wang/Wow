@@ -560,17 +560,17 @@ internal class QueryResolver(
         }
         // A repeated entry, as written or by another name of the same field, asks nothing more: kept once, so no
         // backend copies a record's subtree once per repetition (#7074).
-        val resolved = if (projection.include.isEmpty() && projection.exclude.isEmpty()) {
-            projection
-        } else {
-            Projection(projection.include.map(::projected).distinct(), projection.exclude.map(::projected).distinct())
+        if (projection.include.isEmpty() && projection.exclude.isEmpty()) {
+            schema.profile?.validateProjection(projection)
+            return projection
         }
-        schema.profile?.validateProjection(resolved)
-        return resolved
+        val include = projection.include.map { canonical(it, ROOT) }.distinct()
+        val exclude = projection.exclude.map { canonical(it, ROOT) }.distinct()
+        schema.profile?.validateProjection(Projection(include, exclude))
+        return Projection(include.map(::projected), exclude.map(::projected))
     }
 
-    private fun projected(field: QueryField<*>): QueryField<*> {
-        val canonical = canonical(field, ROOT)
+    private fun projected(canonical: QueryField<*>): QueryField<*> {
         val definition = schema.field(canonical)
         val physical = definition?.projectionField
             ?: throw QueryViolation.NotProjectable(canonical).rejection()
@@ -611,7 +611,7 @@ internal class QueryResolver(
 
     /**
      * A cursor's effective sort (its tie-breaker appended) names no field twice and fits
-     * [Sort.MAX_FIELDS], checked before anything is resolved and rejected with the cursor's own codes.
+     * [Sort.MAX_FIELDS], checked before anything is resolved and rejected with the sort codes.
      */
     private fun requireCursorSort(sort: List<Sort>) {
         sort.groupingBy { canonical(it.field, ROOT) }.eachCount().entries.firstOrNull { it.value > 1 }

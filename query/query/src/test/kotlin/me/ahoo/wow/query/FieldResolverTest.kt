@@ -327,7 +327,7 @@ class FieldResolverTest {
                         filter = GreaterThanFilter(QueryField("qty"), 1),
                     ),
                     AggregationMetric.DistinctCount(AggregationExpression.Field(QueryField("qty")), "distinct"),
-                    AggregationMetric.Any(QueryField("qty"), "any"),
+                    AggregationMetric.AnyValue(QueryField("qty"), "any"),
                 ),
             ),
             schema,
@@ -357,7 +357,7 @@ class FieldResolverTest {
         distinct as AggregationMetric.DistinctCount
         admitted.field((distinct.expression as AggregationExpression.Field).field).capability
             .assert().isEqualTo(QueryCapability.AGGREGATE_TERMS)
-        admitted.field((any as AggregationMetric.Any).field).capability
+        admitted.field((any as AggregationMetric.AnyValue).field).capability
             .assert().isEqualTo(QueryCapability.AGGREGATE_TERMS)
     }
 

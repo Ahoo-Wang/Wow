@@ -220,7 +220,7 @@ private class QueryShapeWriter {
                 expression(metric.expression)
                 filter(metric.filter)
             }
-            is AggregationMetric.Any -> group("ANY") {
+            is AggregationMetric.AnyValue -> group("ANY") {
                 field(metric.field)
                 filter(metric.filter)
             }

@@ -67,7 +67,7 @@ internal interface PostgresAggregationTarget {
 
     fun distinctFieldValue(field: QueryField<*>): String
 
-    fun anyMetric(metric: AggregationMetric.Any, andClause: String): String
+    fun anyMetric(metric: AggregationMetric.AnyValue, andClause: String): String
 
     fun edgeMetric(metric: AggregationMetric.Edge, andClause: String): String
 
@@ -288,7 +288,7 @@ internal object PostgresAggregationSql {
             val total = "count(${expr()})${filterClause(target, metric.filter)}"
             "($sorted)[GREATEST(1, ceil($pct::numeric * $total * 0.01)::integer)]"
         }
-        is AggregationMetric.Any -> target.anyMetric(metric, andClause(target, metric.filter))
+        is AggregationMetric.AnyValue -> target.anyMetric(metric, andClause(target, metric.filter))
         is AggregationMetric.Edge -> target.edgeMetric(metric, andClause(target, metric.filter))
         is AggregationMetric.Derived -> throw QueryExecutionException("A derived metric is not a column of the groups.")
     }

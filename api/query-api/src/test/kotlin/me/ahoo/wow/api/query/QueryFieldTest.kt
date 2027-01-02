@@ -32,6 +32,16 @@ class QueryFieldTest {
     }
 
     @Test
+    fun `relativeTo returns null instead of throwing when the suffix starts with an array index segment`() {
+        val items = QueryField("items")
+        QueryField("items.0.sku").relativeTo(items).assert().isNull()
+        QueryField("items.0").relativeTo(items).assert().isNull()
+        QueryField("state.items.0.sku").relativeTo(QueryField("state.items")).assert().isNull()
+        QueryField("items.0.sku").relativeTo(QueryField("items.0")).assert().isEqualTo(QueryField("sku"))
+        QueryField("state.items.0.sku").relativeTo(QueryField("state")).assert().isEqualTo(QueryField("items.0.sku"))
+    }
+
+    @Test
     fun `a field should be its path whatever it is typed as, and keep its type through its paths`() {
         val typed: QueryField<Int> = QueryField.of("state.count")
         val untyped: QueryField<Any?> = QueryField("state.count")

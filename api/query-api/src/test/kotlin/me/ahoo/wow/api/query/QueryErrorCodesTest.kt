@@ -34,7 +34,7 @@ class QueryErrorCodesTest {
     private companion object {
         val CODES = listOf(
             "invalid-json", "body-not-object", "empty-body", "unknown-property", "duplicate-property", "unknown-type",
-            "unknown-value", "invalid-value", "invalid-request", "cursor-sort-duplicate", "cursor-sort-too-many",
+            "unknown-value", "invalid-value", "invalid-request",
             "invalid-cursor", "stream-not-resumable", "size-out-of-range", "filter-too-large",
             "expensive-operator-disabled", "count-requires-filter", "residual-groups-exceeded", "too-many-groups",
             "replay-too-long", "unknown-field", "unsupported-capability", "element-scope-required", "value-mismatch",

@@ -28,7 +28,7 @@ class EmptyAggregationValuesTest {
         val values = EmptyAggregationValues.values(
             listOf(
                 AggregationMetric.Count("count"),
-                AggregationMetric.Any(QueryField("name"), "any"),
+                AggregationMetric.AnyValue(QueryField("name"), "any"),
                 AggregationMetric.Numeric(
                     AggregationFunction.SUM,
                     AggregationExpression.Field(QueryField("amount")),

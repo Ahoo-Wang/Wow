@@ -380,7 +380,7 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
                         AggregationMetric.Count.of("cnt"),
                         AggregationMetric.DistinctCount.of(AggregationExpression.Field(QueryField("code")), "dcnt"),
                         AggregationMetric.Percentile.of(AggregationExpression.Field(QueryField("price")), 0.5, "p50"),
-                        AggregationMetric.Any.of(QueryField("title"), "any_title"),
+                        AggregationMetric.AnyValue.of(QueryField("title"), "any_title"),
                         AggregationMetric.Numeric.of(
                             AggregationFunction.SUM,
                             AggregationExpression.Field(QueryField("qty")),

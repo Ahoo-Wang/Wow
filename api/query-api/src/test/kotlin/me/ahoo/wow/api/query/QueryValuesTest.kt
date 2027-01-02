@@ -182,7 +182,7 @@ class QueryValuesTest {
                     alias = "a"
                 )
             },
-            { AggregationMetric.Any(field = QueryField("a"), alias = "a") },
+            { AggregationMetric.AnyValue(field = QueryField("a"), alias = "a") },
             { AggregationMetric.DistinctCount(expression = AggregationExpression.Field(QueryField("a")), alias = "a") },
             {
                 AggregationMetric.Percentile(

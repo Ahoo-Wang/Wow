@@ -212,7 +212,7 @@ internal object TypeScriptMemorySourceMatrixCatalog {
             AggregationQuery(
                 filter = ALL,
                 metrics = listOf(
-                    AggregationMetric.Any(NAME, "any"),
+                    AggregationMetric.AnyValue(NAME, "any"),
                     AggregationMetric.First(STATUS, "first", orderBy = QUANTITY),
                     AggregationMetric.Last(STATUS, "last", orderBy = QUANTITY),
                 ),
@@ -237,7 +237,7 @@ internal object TypeScriptMemorySourceMatrixCatalog {
             SRC,
             "matrix - ANY inside elements is the first element by the record's key",
             anyElemRecs,
-            AggregationQuery(ALL, elements = LINES, metrics = listOf(AggregationMetric.Any(QueryField("sku"), "any"))),
+            AggregationQuery(ALL, elements = LINES, metrics = listOf(AggregationMetric.AnyValue(QueryField("sku"), "any"))),
         )
         val elemTiesRecs = records(
             "matrix-element-ties",

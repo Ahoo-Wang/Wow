@@ -263,7 +263,7 @@ internal object QueryJsonGoldenCases {
                     "avg",
                     MatchAllFilter,
                 ),
-                AggregationMetric.Any(QueryField("name"), "name"),
+                AggregationMetric.AnyValue(QueryField("name"), "name"),
                 AggregationMetric.DistinctCount(QueryField("customer").let(AggregationExpression::Field), "customers"),
                 AggregationMetric.Percentile(amount, 95.0, "p95"),
                 AggregationMetric.Numeric(

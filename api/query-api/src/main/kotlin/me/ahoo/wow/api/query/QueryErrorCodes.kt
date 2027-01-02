@@ -29,8 +29,6 @@ object QueryErrorCodes {
     const val UNKNOWN_VALUE = "unknown-value"
     const val INVALID_VALUE = "invalid-value"
     const val INVALID_REQUEST = "invalid-request"
-    const val CURSOR_SORT_DUPLICATE = "cursor-sort-duplicate"
-    const val CURSOR_SORT_TOO_MANY = "cursor-sort-too-many"
     const val INVALID_CURSOR = "invalid-cursor"
     const val STREAM_NOT_RESUMABLE = "stream-not-resumable"
 
@@ -86,7 +84,10 @@ object QueryErrorCodes {
 
     const val TEMPORAL_AGGREGATION_UNSUPPORTED = "temporal-aggregation-unsupported"
 
+    /** `Violation.path` is `""`, or `"sort"` when a cursor's effective sort exceeds the limit. */
     const val SORT_TOO_MANY = "sort-too-many"
+
+    /** `Violation.path` is the repeated logical sort field. */
     const val SORT_FIELD_DUPLICATE = "sort-field-duplicate"
     const val IDENTITY_UNDEFINED = "identity-undefined"
     const val STORAGE_UNSUPPORTED = "storage-unsupported"

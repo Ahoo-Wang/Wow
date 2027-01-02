@@ -290,7 +290,7 @@ class MongoAggregationCompilerTest {
                     AggregationElement(QueryField("parts")),
                 ),
                 groupBy = listOf(AggregationGroup.Terms(QueryField("name"), "part")),
-                metrics = listOf(AggregationMetric.Any(QueryField("name"), "name")),
+                metrics = listOf(AggregationMetric.AnyValue(QueryField("name"), "name")),
             ),
         )
         compiled.assert().contains("""{"${'$'}unwind": "${'$'}state.lines"}""")
@@ -391,7 +391,7 @@ class MongoAggregationCompilerTest {
                 groupBy = listOf(AggregationGroup.Terms(STATUS, "status", missingKey = "\$where")),
                 metrics = listOf(
                     AggregationMetric.Count("count", EqualFilter(NAME, "\$function")),
-                    AggregationMetric.Any(NAME, "any", InFilter(NAME, listOf("\$accumulator"))),
+                    AggregationMetric.AnyValue(NAME, "any", InFilter(NAME, listOf("\$accumulator"))),
                 ),
             ),
         )
@@ -492,7 +492,7 @@ class MongoAggregationCompilerTest {
                     "quantities",
                     InFilter(STATUS, listOf("A"))
                 ),
-                AggregationMetric.Any(NAME, "anyName", ContainsFilter(NAME, "a")),
+                AggregationMetric.AnyValue(NAME, "anyName", ContainsFilter(NAME, "a")),
                 AggregationMetric.Derived("constant", DerivedExpression.Constant(1.0)),
             ),
             having = HavingExpression.And(

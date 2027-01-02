@@ -226,7 +226,7 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
             val createdAt = QueryField("state.createdAt")
             val filter = AggregateIdsFilter(values.map { it.first })
             val metrics = listOf(
-                AggregationMetric.Any(probeText, "value"),
+                AggregationMetric.AnyValue(probeText, "value"),
                 AggregationMetric.First(probeText, "value", createdAt),
                 AggregationMetric.Last(probeText, "value", createdAt),
             )

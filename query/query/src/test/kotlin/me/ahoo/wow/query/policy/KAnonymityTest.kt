@@ -70,7 +70,7 @@ class KAnonymityTest {
                     "dd",
                 ),
                 // One record's value whatever the group: counted by the group alone.
-                AggregationMetric.Any(b, "any"),
+                AggregationMetric.AnyValue(b, "any"),
             ),
         )
         fun counted(plan: KAnonymityPlan): List<Any> {

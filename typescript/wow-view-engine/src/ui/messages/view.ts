@@ -191,10 +191,6 @@ export const viewMessages = {
   )]: "A metric's own condition cannot match list elements.",
   [wireKey('runtime.query.failed', QueryErrorCodes.METRIC_FILTER_ARRAY_FIELD)]:
     "A metric's own condition cannot use the list field {field}.",
-  [wireKey('runtime.query.failed', QueryErrorCodes.CURSOR_SORT_DUPLICATE)]:
-    'The sort names {field} twice; keep it once.',
-  [wireKey('runtime.query.failed', QueryErrorCodes.CURSOR_SORT_TOO_MANY)]:
-    'The sort has too many fields to page through this data; remove some.',
   [wireKey('runtime.query.failed', QueryErrorCodes.NOT_PROJECTABLE)]:
     '{field} cannot be shown as a column of this data.',
   [wireKey(
