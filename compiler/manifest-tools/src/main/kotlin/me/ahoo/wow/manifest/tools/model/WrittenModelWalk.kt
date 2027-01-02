@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.model
 
 import me.ahoo.wow.manifest.ContractShapes.Shape
+import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.ValueSerializer
@@ -262,17 +263,18 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
         checkMapKey: Boolean,
         kotlin: KType?,
     ): Node {
-        val name = serializer.javaClass.name
+        val unwrapped = StateJson.unwrapGuardSerializer(serializer)
+        val name = unwrapped.javaClass.name
         return when (val shapeOf = WrittenShapes.SERIALIZERS[name]) {
             Shape.SCALAR -> Node.Scalar(type, name, unreadable = isUnreadableAt(type, holder, readProperty))
-            Shape.CONTAINER -> containerOf(type, serializer, property, readProperty, readMembers, checkMapKey, kotlin)
-            Shape.REFERENCE -> referenceOf(type, serializer, property, readProperty, checkMapKey, kotlin)
+            Shape.CONTAINER -> containerOf(type, unwrapped, property, readProperty, readMembers, checkMapKey, kotlin)
+            Shape.REFERENCE -> referenceOf(type, unwrapped, property, readProperty, checkMapKey, kotlin)
             Shape.VALUE -> Node.Declared(
                 type,
                 "its serializer $name",
                 unreadable = isUnreadableAt(type, holder, readProperty),
             )
-            null -> if (name.startsWith(JACKSON) && !WrittenModelWalkHelpers.writesMember(serializer)) {
+            null -> if (name.startsWith(JACKSON) && !WrittenModelWalkHelpers.writesMember(unwrapped)) {
                 Node.Unknown(
                     type,
                     name,
@@ -280,7 +282,7 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
                     unreadable = isUnreadableAt(type, holder, readProperty),
                 )
             } else {
-                declaredValueOf(type, serializer, property, holder, readProperty, checkMapKey, kotlin)
+                declaredValueOf(type, unwrapped, property, holder, readProperty, checkMapKey, kotlin)
             }
             // The unknown row (a class the writer finds no property of), and a row of no value's place.
             else -> Node.Unknown(

@@ -26,7 +26,6 @@ import me.ahoo.wow.manifest.tools.model.JacksonReads
 import me.ahoo.wow.manifest.tools.model.KotlinArguments
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.AnySetterValues
-import me.ahoo.wow.manifest.tools.probe.CustomInclusionProbe
 import me.ahoo.wow.manifest.tools.probe.NullContents
 import me.ahoo.wow.manifest.tools.probe.UnsupportedShapes
 import me.ahoo.wow.spi.json.StateJson
@@ -153,12 +152,11 @@ class NullContentsEdgeTest {
     }
 
     @Test
-    fun `whole-read command should probe filtered write-only and renamed carried properties`() {
-        val warnings = mutableListOf<String>()
+    fun `whole-read command should refuse filtered write-only and renamed carried properties`() {
         val error = runCatching {
-            CustomInclusionProbe.refuse(emptyList(), listOf(WholeCommand::class.java), WrittenModels(), warnings::add)
+            UnsupportedShapes.refuse(emptyList(), listOf(WholeCommand::class.java), emptySet(), WrittenModels())
         }.exceptionOrNull()?.message.orEmpty()
-        error.assert().contains("${WholeCommand::class.java.name}#filteredWriteOnly")
+        error.assert().contains("${WholeCommand::class.java.name}#filteredWriteOnly", "@JsonInclude(CUSTOM)")
     }
 
     data class ListOfIterables(val items: List<Iterable<String?>>)
@@ -294,7 +292,7 @@ class NullContentsEdgeTest {
     }
 
     @Test
-    fun `nested iterable, custom nested collections, value-class write-only, any-getter, and property readers`() {
+    fun `nested iterable, custom nested collections, value-class write-only, and any-getter custom filters`() {
         assertThrows<InvalidNullException> {
             StateJson.mapper.readValue("""{"items":[[null]]}""", ListOfIterables::class.java)
         }
@@ -302,36 +300,14 @@ class NullContentsEdgeTest {
         asked(SheetOfCustomRows::class.java).assert().isEmpty()
         asked(SheetOfCustomCells::class.java).assert().isEmpty()
 
-        fun probeCommand(type: Class<*>): Pair<String, List<String>> {
-            val warnings = mutableListOf<String>()
-            val error = runCatching {
-                CustomInclusionProbe.refuse(emptyList(), listOf(type), WrittenModels(), warnings::add)
-            }.exceptionOrNull()?.message.orEmpty()
-            return error to warnings
-        }
+        fun refuseCommand(type: Class<*>): String = runCatching {
+            UnsupportedShapes.refuse(emptyList(), listOf(type), emptySet(), WrittenModels())
+        }.exceptionOrNull()?.message.orEmpty()
 
-        probeCommand(AssignCommand::class.java).first.assert().contains("${AssignCommand::class.java.name}#role")
-        probeCommand(HiddenChildCommand::class.java).first.assert().contains("${SecretChild::class.java.name}#role")
-        probeCommand(LossyJoin::class.java).first.assert().contains("${Party::class.java.name}#role")
-        val preserving = probeCommand(PreservingJoin::class.java)
-        preserving.first.assert().isEmpty()
-        preserving.second.assert().isEmpty()
-        val deep = probeCommand(DeepJoin::class.java)
-        deep.first.assert().isEmpty()
-        deep.second.assert().isNotEmpty()
-        val contentReader = probeCommand(ContentReaderJoin::class.java)
-        contentReader.first.assert().isEmpty()
-        contentReader.second.assert().isNotEmpty()
-        val openCmd = probeCommand(OpenAnyFiltered::class.java)
-        (openCmd.first.isNotEmpty() || openCmd.second.isNotEmpty()).assert().isTrue()
-        val stateWarnings = mutableListOf<String>()
-        CustomInclusionProbe.refuse(
-            listOf(OpenAnyFiltered::class.java),
-            emptyList(),
-            WrittenModels(),
-            stateWarnings::add,
-        )
-        stateWarnings.assert().isNotEmpty()
+        refuseCommand(AssignCommand::class.java).assert().contains("${AssignCommand::class.java.name}#role")
+        refuseCommand(HiddenChildCommand::class.java).assert().contains("${SecretChild::class.java.name}#role")
+        refuseCommand(LossyJoin::class.java).assert().contains("${Party::class.java.name}#role")
+        refuseCommand(OpenAnyFiltered::class.java).assert().contains("@JsonInclude(CUSTOM)")
     }
 
     data class BoxPage<T>(val items: List<T>)
@@ -424,22 +400,16 @@ class NullContentsEdgeTest {
         asked(WithWrappedNullablePage::class.java).assert().contains(".items (")
         asked(WithWrappedNonNullPage::class.java).assert().isEmpty()
 
-        fun probeCommand(type: Class<*>): Pair<String, List<String>> {
-            val warnings = mutableListOf<String>()
-            val error = runCatching {
-                CustomInclusionProbe.refuse(emptyList(), listOf(type), WrittenModels(), warnings::add)
-            }.exceptionOrNull()?.message.orEmpty()
-            return error to warnings
-        }
+        fun refuseCommand(type: Class<*>): String = runCatching {
+            UnsupportedShapes.refuse(emptyList(), listOf(type), emptySet(), WrittenModels())
+        }.exceptionOrNull()?.message.orEmpty()
 
-        probeCommand(TransferCommand::class.java).first.assert().contains("${LossyParty::class.java.name}#role")
-        probeCommand(BothReadersFirst::class.java).first.assert().contains("${Party::class.java.name}#role")
-        probeCommand(BothReadersSecond::class.java).first.assert().contains("${Party::class.java.name}#role")
-        val env = probeCommand(EnvelopeCommand::class.java)
-        env.first.assert().isEmpty()
-        env.second.assert().isNotEmpty()
-        probeCommand(ContentOnlyOnBean::class.java).second.assert().isNotEmpty()
-        probeCommand(WriteOnlyCustomChildCommand::class.java).first.assert()
+        refuseCommand(TransferCommand::class.java).assert().contains("${LossyParty::class.java.name}#role")
+        refuseCommand(BothReadersFirst::class.java).assert().contains("${Party::class.java.name}#role")
+        refuseCommand(BothReadersSecond::class.java).assert().contains("${Party::class.java.name}#role")
+        refuseCommand(EnvelopeCommand::class.java).assert().contains("${Party::class.java.name}#role")
+        refuseCommand(ContentOnlyOnBean::class.java).assert().contains("${Party::class.java.name}#role")
+        refuseCommand(WriteOnlyCustomChildCommand::class.java).assert()
             .contains("${SecretChild::class.java.name}#role")
 
         // Type-parameter KType passes through KotlinArguments.unstarred unchanged; non-container field gives null.
@@ -461,9 +431,7 @@ class NullContentsEdgeTest {
         asked(ConvertedNullableRows::class.java).assert().contains(".items (")
         asked(ConvertedNonNullRows::class.java).assert().isEmpty()
         asked(PropConvertedNullable::class.java).assert().contains(".items (")
-        val deepPreserving = probeCommand(DeepPreservingJoin::class.java)
-        deepPreserving.first.assert().isEmpty()
-        deepPreserving.second.assert().isNotEmpty()
+        refuseCommand(DeepPreservingJoin::class.java).assert().contains("${Party::class.java.name}#role")
         val shapeErr = runCatching {
             UnsupportedShapes.refuse(
                 emptyList(),
@@ -473,15 +441,21 @@ class NullContentsEdgeTest {
             )
         }.exceptionOrNull()?.message.orEmpty()
         shapeErr.assert().contains("OpenAnyFiltered", "Optional", "flat")
-        UnsupportedShapes.refuse(
-            emptyList(),
-            listOf(WholeReadHiddenOptional::class.java),
-            setOf(
-                WholeReadHiddenOptional::class.java.name,
-                "${WholeReadHiddenOptional::class.java.name}#maybe",
-            ),
-            WrittenModels(),
-        )
+        // Overrides excuse Optional and @JsonUnwrapped, while @JsonInclude(CUSTOM) on Party#role remains refused.
+        val overriddenErr = runCatching {
+            UnsupportedShapes.refuse(
+                emptyList(),
+                listOf(WholeReadHiddenOptional::class.java),
+                setOf(
+                    WholeReadHiddenOptional::class.java.name,
+                    "${WholeReadHiddenOptional::class.java.name}#maybe",
+                ),
+                WrittenModels(),
+            )
+        }.exceptionOrNull()?.message.orEmpty()
+        overriddenErr.assert()
+            .contains("${Party::class.java.name}#role", "@JsonInclude(CUSTOM)")
+            .doesNotContain("reference wrapper", "flattened into its owner")
     }
 
     @JvmInline

@@ -73,8 +73,8 @@ outline: deep
 
 ### 过滤器与嵌套容器会丢失的值 {#values-a-filter-or-a-nested-container-loses}
 
-- **`@JsonInclude(CUSTOM)` 过滤器**（`valueFilter`、`contentFilter`）：过滤器省略的值，读回时变成 JSON 缺少该属性时类给出的值，因此省略任何其他值都会丢值。对状态、事件和命令，构建会把能构造出的值（默认值、`null`、每个枚举常量与子类型、值的类自己命名的常量、空值与零值等）逐一交给过滤器，把持有被省略值的实例写出再读回，并逐字段比较，不受 `equals` 忽略的成员影响。会丢值的过滤器使构建失败；只省略默认值的过滤器（`UNKNOWN`、`Contact.EMPTY`）可以通过，是否 `internal` 都一样。无法构造实例，或过滤器没有省略任何构造出的值时，构建告警。
-- **提交时同样检查**：提交的事件、状态或定时命令若持有过滤器会丢失的值，该提交失败且不追加任何内容；消息只写明类、属性与过滤器，不写值。已存储的历史照常读取，只检查在其上新提交的内容。
+- **`@JsonInclude(CUSTOM)` 过滤器**（`valueFilter`、`contentFilter`）：状态、事件和命令上在构建期一律拒绝（`schemaOverrides` 不放行，仅服务路由载荷不受限）。请移除 `@JsonInclude(CUSTOM)`，改为始终写出或使用标准 `@JsonInclude` 模式（`NON_NULL`、`NON_EMPTY`、`NON_DEFAULT`）。
+- **运行时快速失败守卫**：`StateJson`、`CommandBodyJson` 与内核事件/定时命令映射器在构建期之外遇到携带 `@JsonInclude(CUSTOM)` 或单遍可迭代/流的类型写出时立即快速失败，不构造也不调用过滤器、不消耗单遍迭代器。已存储的历史照常读取（旧快照无法校验时回退日志重放），仅写出被拒类型时失败。
 - **嵌套的可空容器**：构造函数参数的容器里还有内容可空的容器（`List<List<String?>>`、`Map<String, List<Int?>>`），或给泛型容器传入可空实参（`class Page<T>(val items: List<T>)` 的 `Page<String?>`），在状态、事件、命令与路由请求中都会中止构建：第一层不接受 `null` 时，Jackson 在每一层都拒绝 `null`，这样的值写得出、却再也读不回。请让内层类型不可空，或用单独的类持有内层容器（`List<Row>`，其中 `Row(val cells: List<String?>)`）。`List<String?>`、类体中的 `var`，以及带有自己反序列化器的属性能读回其中的 `null`，可以构建。`schemaOverrides` 一律不放行。
 
 ## 自定义序列化器、值类型与受限结构 {#custom-serializers-value-types-and-unsupported-shapes}
@@ -88,9 +88,11 @@ outline: deep
 | 展开成员：`@JsonUnwrapped` | 嵌套对象，或把它的字段写进持有它的类 |
 | 开放对象：`@JsonAnyGetter`、`@JsonAnySetter`、`@JsonAppend` | `Map` 属性 |
 | 引用包装：`Optional`、`OptionalInt`、`OptionalLong`、`OptionalDouble`、`AtomicReference` 及其子类 | 可空值 `T?` |
+| 自定义包含过滤器：`@JsonInclude(CUSTOM)`（`valueFilter` 或 `contentFilter`） | 始终写出，或改用标准 `@JsonInclude` 模式（`NON_NULL`、`NON_EMPTY`、`NON_DEFAULT`） |
+| 单遍/非集合可迭代或流类型：原始 `Iterable`、`Sequence`、`Iterator`、`Stream`（`BaseStream`） | 标准 `Collection`、`List` 或 `Set` |
 
 - 服务路由自己的请求与响应可以持有它们。
-- 为持有该形状的类或属性声明 schema 即可放行。展开成员是其宿主的形状：为该成员或它的类声明 schema 不起作用。
+- 为持有该形状的类或属性声明 schema 即可放行，`@JsonInclude(CUSTOM)` 除外（运行时序列化一律拒绝）。展开成员是其宿主的形状：为该成员或它的类声明 schema 不起作用。
 - 普通写法会改变值在 JSON 中的位置：已存储的事件需要新的 `@Revision` 和 `@Upgrade`，状态需要提升 `stateRevision`。
 - 本页关于 any-setter、引用类型与展开成员的规则，适用于路由载荷以及如此放行的类。
 

@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.EnumNamingStrategies
 import tools.jackson.databind.JacksonSerializable
@@ -354,7 +355,15 @@ class WrittenModelTest {
     fun `what the state mapper writes of each fixture is what its model writes`(): List<DynamicTest> =
         instances.map { instance ->
             DynamicTest.dynamicTest(instance.javaClass.simpleName) {
-                val written = StateJson.mapper.valueToTree<JsonNode>(instance)
+                val written = if (instance is WmIncluded) {
+                    // StateJson.mapper fails fast on @JsonInclude(CUSTOM); service routes write it with WowJson.mapper.
+                    assertThrows<tools.jackson.core.JacksonException> {
+                        StateJson.mapper.valueToTree<JsonNode>(instance)
+                    }
+                    WowJson.mapper.valueToTree<JsonNode>(instance)
+                } else {
+                    StateJson.mapper.valueToTree<JsonNode>(instance)
+                }
                 val check = WrittenModelJson(WrittenModel.of(instance.javaClass)).apply { check(written) }
                 check.problems.assert().describedAs("$written").isEmpty()
             }
