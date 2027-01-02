@@ -48,117 +48,33 @@ export function sqlSection(lines, region) {
     .trim();
 }
 
-const parseJsonAst = source => {
-  let i = 0;
-  const skip = () => {
-    while (i < source.length && /\s/.test(source[i])) i++;
-  };
-  const readString = () => {
-    const start = i++;
-    while (i < source.length) {
-      const ch = source[i++];
-      if (ch === '\\') i++;
-      else if (ch === '"') return source.slice(start, i);
-    }
-    return undefined;
-  };
-  const readValue = () => {
-    skip();
-    if (i >= source.length) return undefined;
-    const ch = source[i];
-    if (ch === '{') {
-      i++;
-      const entries = [];
-      skip();
-      if (source[i] === '}') {
-        i++;
-        return { kind: 'object', entries };
-      }
-      while (i < source.length) {
-        skip();
-        if (source[i] !== '"') return undefined;
-        const rawKey = readString();
-        if (!rawKey) return undefined;
-        skip();
-        if (source[i++] !== ':') return undefined;
-        const value = readValue();
-        if (!value) return undefined;
-        entries.push([JSON.parse(rawKey), rawKey, value]);
-        skip();
-        if (source[i] === ',') {
-          i++;
-          continue;
-        }
-        if (source[i] === '}') {
-          i++;
-          return { kind: 'object', entries };
-        }
-        return undefined;
-      }
-      return undefined;
-    }
-    if (ch === '[') {
-      i++;
-      const items = [];
-      skip();
-      if (source[i] === ']') {
-        i++;
-        return { kind: 'array', items };
-      }
-      while (i < source.length) {
-        const value = readValue();
-        if (!value) return undefined;
-        items.push(value);
-        skip();
-        if (source[i] === ',') {
-          i++;
-          continue;
-        }
-        if (source[i] === ']') {
-          i++;
-          return { kind: 'array', items };
-        }
-        return undefined;
-      }
-      return undefined;
-    }
-    if (ch === '"') {
-      const text = readString();
-      return text ? { kind: 'raw', text } : undefined;
-    }
-    const start = i;
-    while (i < source.length && !/[\s,\]}]/.test(source[i])) i++;
-    return i > start
-      ? { kind: 'raw', text: source.slice(start, i) }
-      : undefined;
-  };
-  const value = readValue();
-  skip();
-  return value && i === source.length ? value : undefined;
-};
+const isPlainObject = value =>
+  value !== null &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  !JSON.isRawJSON(value);
 
-const prettyJsonAst = (node, indent = '') => {
-  const inner = `${indent}  `;
-  if (node.kind === 'raw') return node.text;
-  if (node.kind === 'array') {
-    if (node.items.length === 0) return '[]';
-    return `[\n${node.items.map(item => `${inner}${prettyJsonAst(item, inner)}`).join(',\n')}\n${indent}]`;
+const parseJsonPreservingNumbers = source => {
+  try {
+    return JSON.parse(source, (_key, value, context) =>
+      typeof value === 'number' && context?.source !== undefined
+        ? JSON.rawJSON(context.source)
+        : value,
+    );
+  } catch {
+    return undefined;
   }
-  if (node.entries.length === 0) return '{}';
-  return `{\n${node.entries.map(([, rawKey, val]) => `${inner}${rawKey}: ${prettyJsonAst(val, inner)}`).join(',\n')}\n${indent}}`;
 };
 
 /** Extracts one JSON dot-path member while preserving exact decimal scales (e.g. `19.50`). */
 export function jsonMember(source, region) {
   if (!source.trimStart().startsWith('{')) return undefined;
-  let node = parseJsonAst(source);
+  let node = parseJsonPreservingNumbers(source);
   for (const segment of region.split('.')) {
-    if (node?.kind !== 'object') return undefined;
-    const found = node.entries.find(([key]) => key === segment);
-    if (!found) return undefined;
-    node = found[2];
+    if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return undefined;
+    node = node[segment];
   }
-  return node ? prettyJsonAst(node) : undefined;
+  return JSON.stringify(node, null, 2);
 }
 
 const sqlSections = (root, path, prefix) => {
@@ -174,10 +90,9 @@ const sqlSections = (root, path, prefix) => {
 const jsonTopKeys = (root, path, prefix) => {
   const file = join(root, path);
   if (!existsSync(file)) return [];
-  const ast = parseJsonAst(readFileSync(file, 'utf8'));
-  if (ast?.kind !== 'object') return [];
-  return ast.entries
-    .map(([key]) => key)
+  const parsed = parseJsonPreservingNumbers(readFileSync(file, 'utf8'));
+  if (!isPlainObject(parsed)) return [];
+  return Object.keys(parsed)
     .filter(key => key.startsWith(prefix))
     .map(key => `${path}#${key}`);
 };

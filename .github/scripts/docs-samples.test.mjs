@@ -400,6 +400,8 @@ test('a JSON dot-path sample preserves exact decimal scales and formats cleanly'
     page('[', '  {', '    "k": "v"', '  }', ']'),
   );
   assert.equal(sampleText(json, 'log_stream_write.missing'), undefined);
+  assert.equal(sampleText('{"a": bogus}', 'a'), undefined);
+  assert.equal(sampleText('{"a": 1}', 'toString'), undefined);
 });
 
 test('syncSamples rewrites drifted sample blocks from their live sources and leaves fragments alone', () => {
