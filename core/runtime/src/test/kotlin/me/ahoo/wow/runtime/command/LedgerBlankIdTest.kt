@@ -19,6 +19,9 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.ledger.Ledger
+import me.ahoo.wow.api.ledger.LedgerEntry
+import me.ahoo.wow.api.ledger.MarkParkedRecoverable
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.ledger.RetryParked
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.runtime.LoggedEvents
@@ -33,6 +36,7 @@ import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -84,6 +88,43 @@ class LedgerBlankIdTest : CommandIntakeFixtures() {
             logged.messages.filter { it.startsWith("Settling") }.assert().isEmpty()
         }
         receiptIds().assert().isEmpty()
+    }
+
+    @Test
+    fun `an accepted non-resolving ledger mark with a blank id publishes with request version answering without throwing`():
+        Unit = runBlocking {
+        val opsCommands = PREFIX + "wow.ops.commands"
+        topics.create(opsCommands, PARTITIONS)
+        stockNode(
+            options = fastNodeOptions().copyWith(ledger = LedgerPublishing(interval = 1.hours)),
+        ).also { it.start() }
+        val broken = reserve("c-broken-mark", BREAKING, item = "i-broken-mark")
+        val ledger = stockBackends.backends(STOCK).ledger
+        eventually { ledger.parked(INTAKE, broken.ref) != null }
+        val parkingId = ledger.parked(INTAKE, broken.ref)!!.parkingId
+        val entry = AggregateType(Ledger.OPS_CONTEXT, "parked").ref(TENANT, "entry-1")
+        val mark = MarkParkedRecoverable.of(CommandIntake.NAME, broken.ref, parkingId, Recoverable.UNRECOVERABLE)
+        val wire = CommandWire(
+            type = Ledger.MARK_PARKED_RECOVERABLE,
+            id = "l-mark",
+            requestId = "l-mark",
+            ref = Ledger.targetOf(STOCK, Ledger.parkedId(STOCK_SERVICE, STOCK, CommandIntake.NAME, broken.ref)),
+            body = ClusterCodec.mapper.valueToTree(mark),
+            causation = Causation("root-mark", "$entry@4"),
+            replyTo = ReplyTo(Ledger.OPS_CONTEXT, "OpsSaga.onParked", entry, 4, partition = 0),
+        )
+        send(wire) { it.put("id", "") }
+        eventually { ledger.parked(INTAKE, broken.ref)?.recoverable == Recoverable.UNRECOVERABLE }
+        eventually {
+            topics.messages(opsCommands).any { msg ->
+                val cmd = CommandMessages.commandOf(EnvelopeCodec.decode(msg.value))
+                cmd.type == "ops.parked.RecordParked" &&
+                    ClusterCodec.mapper.treeToValue(cmd.body[Ledger.ENTRY], LedgerEntry::class.java).let {
+                        it.aggregate.id == "i-broken-mark" && it.recoverable == "unrecoverable" && it.answering == "4"
+                    }
+            }
+        }
+        (ledger.parked(INTAKE, wire.ref) != null).assert().isFalse()
     }
 
     /**

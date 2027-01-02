@@ -14,9 +14,9 @@ export const ParkedAggregate = {
   idSource: 'assigned',
   snapshot: true,
   textNumbers: {
-    state: { failedAt: true, fromPosition: true, lastRetryAt: true, nextRetryAt: true, recordedAt: true, resolvedAt: true },
+    state: { failedAt: true, fromPosition: true, lastRetryAt: true, nextRetryAt: true, recordedAt: true, resolvedAt: true, revision: true },
     events: {
-      'ops.parked.ParkedRecorded': { entry: { failedAt: true, fromPosition: true, lastRetryAt: true, nextRetryAt: true, recordedAt: true } },
+      'ops.parked.ParkedRecorded': { entry: { failedAt: true, fromPosition: true, lastRetryAt: true, nextRetryAt: true, recordedAt: true, revision: true } },
       'ops.parked.ParkedResolved': { resolvedAt: true },
     },
   },
@@ -35,7 +35,7 @@ export const ParkedAggregate = {
 } as const;
 
 /** The `state.*` paths of `parked`'s snapshots a query filters, sorts and projects on. */
-export type ParkedStateField = 'state.aggregate' | 'state.aggregate.context' | 'state.aggregate.id' | 'state.aggregate.name' | 'state.aggregate.tenantId' | 'state.context' | 'state.errorType' | 'state.failedAt' | 'state.fromPosition' | 'state.fromVersion' | 'state.lastRetryAt' | 'state.nextRetryAt' | 'state.outcome' | 'state.parkingId' | 'state.reason' | 'state.recordedAt' | 'state.recoverable' | 'state.refusalCode' | 'state.refusalReason' | 'state.refusedAction' | 'state.request' | 'state.requestVersion' | 'state.requested' | 'state.resolved' | 'state.resolvedAt' | 'state.resolvedParkingIds' | 'state.retries' | 'state.retrySpec' | 'state.retrySpec.applied' | 'state.retrySpec.claimTtl' | 'state.retrySpec.initialBackoff' | 'state.retrySpec.maxRetries' | 'state.service' | 'state.skipOnly' | 'state.status' | 'state.subscription';
+export type ParkedStateField = 'state.aggregate' | 'state.aggregate.context' | 'state.aggregate.id' | 'state.aggregate.name' | 'state.aggregate.tenantId' | 'state.context' | 'state.errorType' | 'state.failedAt' | 'state.fromPosition' | 'state.fromVersion' | 'state.lastRetryAt' | 'state.nextRetryAt' | 'state.outcome' | 'state.parkingId' | 'state.reason' | 'state.recordedAt' | 'state.recoverable' | 'state.refusalCode' | 'state.refusalReason' | 'state.refusedAction' | 'state.request' | 'state.requestVersion' | 'state.requested' | 'state.resolved' | 'state.resolvedAt' | 'state.resolvedParkingIds' | 'state.retries' | 'state.retrySpec' | 'state.retrySpec.applied' | 'state.retrySpec.claimTtl' | 'state.retrySpec.initialBackoff' | 'state.retrySpec.maxRetries' | 'state.revision' | 'state.service' | 'state.skipOnly' | 'state.status' | 'state.subscription';
 
 /** The access attributes of `ops.parked`: it declares none. */
 export type ParkedAccess = NoAccess;

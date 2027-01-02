@@ -41,15 +41,16 @@ import me.ahoo.wow.spi.wait.WaitContext
  *   Keyed by the aggregate ref ([laneOf]: a creation that names no aggregate by its request); its partition is the one
  *   the log's partitioner gives that ref among the topic's partitions, which are the target context's log partitions.
  * - **Receipt** ([EnvelopeKind.COMMAND_RECEIPT]): `id` is the rejected command's id, the one a reader deduplicates by,
- *   `type` its type, `payload` the rejection as the saga's `@OnRejected` handler takes it, `{commandId, commandType,
- *   ref, error, causation, executionId, operator, scope, headers, version}` (`headers` the command's request facts
- *   that propagate, `version` the version of `ref` the rejection answered, null when none did), without the
- *   command's body. Keyed by the ref of the commit the saga handled, in the partition the command's `replyTo` names,
- *   the one the saga's own log gives that ref, so the receipts of one saga aggregate keep their order, also once the
- *   receipts topic gains partitions. A success receipt, the
- *   same kind and id, carries the commit instead: `{commandId, commandType, ref, version, result, causation,
- *   executionId, operator, scope, headers}`, its `result` the command's [CommandResult] at its `committed` hop, no state.
- *   Either also carries the `sourceAppendId` the command was admitted with, left out when it has none.
+ *   `type` its type, `payload` the rejection as the saga's `@OnRejected` handler takes it, `{outcome, commandId,
+ *   commandType, ref, error, causation, executionId, operator, scope, headers, version}` (`outcome` is `"rejected"`,
+ *   `headers` the command's request facts that propagate, `version` the version of `ref` the rejection answered, null
+ *   when none did), without the command's body. Keyed by the ref of the commit the saga handled, in the partition the
+ *   command's `replyTo` names, the one the saga's own log gives that ref, so the receipts of one saga aggregate keep
+ *   their order, also once the receipts topic gains partitions. A success receipt, the same kind and id, carries the
+ *   commit instead: `{outcome, commandId, commandType, ref, version, result, causation, executionId, operator, scope,
+ *   headers}` (`outcome` is `"committed"`), its `result` the command's [CommandResult] at its `committed` hop, no
+ *   state. Either also carries the `sourceAppendId` the command was admitted with, left out when it has none. Missing
+ *   or unknown `outcome` values fail decoding with [UnknownFormatException].
  *
  * Bodies and payloads are read and written with the cluster channel's lenient mapper ([ClusterCodec]): unknown fields
  * are ignored, and numbers keep their exact value.
@@ -114,6 +115,7 @@ object CommandMessages {
             type = rejected.commandType,
             payload = mapper.valueToTree(
                 RejectedWire(
+                    OUTCOME_REJECTED,
                     rejected.commandId,
                     rejected.commandType,
                     rejected.ref,
@@ -134,9 +136,10 @@ object CommandMessages {
 
     /**
      * The success receipt of [committed] in [partition]: `id` is the command's id, as a rejection's, and `payload`
-     * `{commandId, commandType, ref, version, result, causation, executionId, operator, scope, headers}`, without the state,
-     * carrying the propagation fields of its [trace] and, in its transport, the [wait] of the command
-     * it answers past its commit: the rest of the chain, whose next hop is the saga's `@OnCommitted` handler.
+     * `{outcome, commandId, commandType, ref, version, result, causation, executionId, operator, scope, headers}`
+     * (`outcome = "committed"`), without the state, carrying the propagation fields of its [trace] and, in its
+     * transport, the [wait] of the command it answers past its commit: the rest of the chain, whose next hop is the
+     * saga's `@OnCommitted` handler.
      */
     fun receipt(
         committed: CommandReceipt.Committed<*>,
@@ -150,6 +153,7 @@ object CommandMessages {
             type = committed.commandType,
             payload = mapper.valueToTree(
                 CommittedWire(
+                    OUTCOME_COMMITTED,
                     committed.commandId,
                     committed.commandType,
                     committed.ref,
@@ -181,22 +185,32 @@ object CommandMessages {
         )
 
     /**
-     * What the receipt [envelope] holds: when its payload carries an explicit `outcome` (`committed` or `rejected`),
-     * that outcome (any other value is refused so an unknown future outcome is never taken for a rejection); otherwise
-     * a [CommandReceipt.Committed] when its payload carries a `result` JSON object, else a [CommandReceipt.Rejected].
+     * What the receipt [envelope] holds, dispatched by its required explicit `outcome` (`committed` or `rejected`).
+     * Missing, non-string, or unknown `outcome` values fail with [UnknownFormatException].
      */
     fun receiptOf(envelope: Envelope): Any {
         require(envelope.kind == EnvelopeKind.COMMAND_RECEIPT) { "A ${envelope.kind} envelope holds no receipt." }
-        val outcome = envelope.payload.get(OUTCOME)
-        if (outcome != null) {
-            require(outcome.isString) { "Unknown receipt outcome." }
-            return when (outcome.stringValue()) {
-                OUTCOME_COMMITTED -> committedOf(envelope)
-                OUTCOME_REJECTED -> rejectedOf(envelope)
-                else -> throw IllegalArgumentException("Unknown receipt outcome ${outcome.stringValue()}.")
-            }
+        return when (val outcome = requireOutcome(envelope)) {
+            OUTCOME_COMMITTED -> committedOf(envelope)
+            OUTCOME_REJECTED -> rejectedOf(envelope)
+            else -> throw UnknownFormatException("Unknown receipt outcome '$outcome'.")
         }
-        return if (envelope.payload.get(RESULT)?.isObject == true) committedOf(envelope) else rejectedOf(envelope)
+    }
+
+    private fun requireOutcome(envelope: Envelope): String {
+        val outcome = envelope.payload.get(OUTCOME)
+            ?: throw UnknownFormatException("Receipt payload is missing required '$OUTCOME' field.")
+        if (!outcome.isString) {
+            throw UnknownFormatException("Receipt '$OUTCOME' must be a string.")
+        }
+        return outcome.stringValue()
+    }
+
+    private fun requireOutcome(envelope: Envelope, expected: String) {
+        val outcome = requireOutcome(envelope)
+        if (outcome != expected) {
+            throw UnknownFormatException("Expected receipt outcome '$expected', got '$outcome'.")
+        }
     }
 
     /** The transport of a message: [wait] and [trace]; null when it has neither. */
@@ -206,6 +220,7 @@ object CommandMessages {
     /** The rejection the receipt [envelope] holds. */
     fun rejectedOf(envelope: Envelope): CommandReceipt.Rejected<Any> {
         require(envelope.kind == EnvelopeKind.COMMAND_RECEIPT) { "A ${envelope.kind} envelope holds no receipt." }
+        requireOutcome(envelope, OUTCOME_REJECTED)
         val wire = mapper.treeToValue(envelope.payload, RejectedWire::class.java)
         return CommandReceipt.Rejected(
             wire.commandId,
@@ -225,6 +240,7 @@ object CommandMessages {
     /** The commit the success receipt [envelope] holds. */
     fun committedOf(envelope: Envelope): CommandReceipt.Committed<Any> {
         require(envelope.kind == EnvelopeKind.COMMAND_RECEIPT) { "A ${envelope.kind} envelope holds no receipt." }
+        requireOutcome(envelope, OUTCOME_COMMITTED)
         envelope.payload.get(RESULT)?.get(FORMAT)?.takeIf { it.isIntegralNumber }?.longValue()?.let { format ->
             if (format != CommandResult.FORMAT.toLong()) {
                 throw UnknownFormatException(
@@ -260,6 +276,7 @@ object CommandMessages {
     private const val OUTCOME_REJECTED = "rejected"
 
     private data class RejectedWire(
+        val outcome: String = OUTCOME_REJECTED,
         val commandId: String,
         val commandType: String,
         val ref: AggregateRef,
@@ -275,6 +292,7 @@ object CommandMessages {
     )
 
     private data class CommittedWire(
+        val outcome: String = OUTCOME_COMMITTED,
         val commandId: String,
         val commandType: String,
         val ref: AggregateRef,

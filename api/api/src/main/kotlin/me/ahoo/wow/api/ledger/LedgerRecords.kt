@@ -45,7 +45,11 @@ import me.ahoo.wow.api.annotation.Poko
  *
  * Each is the wire name ([me.ahoo.wow.api.wire.WireNames]) of the ledger's value, which the ledger stores as it
  * always has.
- * - [recordedAt]: when the service published it (epoch milliseconds).
+ * - [recordedAt]: when the service published it (epoch milliseconds), informational only (never used for ordering).
+ * - [revision]: the owning ledger's monotonic revision for this [parkingId] (`ParkedAggregate.revision`), starting at 0;
+ *   an out-of-order record of an older revision for the same parking is ignored regardless of node clocks.
+ * - [answering]: the version of the ops `Parked` commit that recorded the operator request (`replyTo.version`), or null
+ *   when published by a scan, notice, confirmation or drift reconciliation.
  *
  * Fields may be added: the runtime's ledger publisher builds it, and a reader reads it from its JSON; the
  * constructor is internal to Wow.
@@ -71,9 +75,13 @@ class LedgerEntry @InternalWowApi constructor(
     val status: String,
     val nextRetryAt: Long? = null,
     val recordedAt: Long,
+    val revision: Long = 0,
+    val answering: String? = null,
 ) {
     init {
         require(parkingId.isNotBlank()) { "A parking id is never blank." }
+        require(revision >= 0) { "A ledger revision is never negative." }
+        require(answering == null || answering.isNotBlank()) { "An answering command id is never blank." }
     }
 
     /** This LedgerEntry with the given fields replaced: Wow's own copy, left out of the ABI. */
@@ -97,6 +105,8 @@ class LedgerEntry @InternalWowApi constructor(
         status: String = this.status,
         nextRetryAt: Long? = this.nextRetryAt,
         recordedAt: Long = this.recordedAt,
+        revision: Long = this.revision,
+        answering: String? = this.answering,
     ): LedgerEntry = LedgerEntry(
         service,
         context,
@@ -116,6 +126,8 @@ class LedgerEntry @InternalWowApi constructor(
         status,
         nextRetryAt,
         recordedAt,
+        revision,
+        answering,
     )
 
     @InternalWowApi

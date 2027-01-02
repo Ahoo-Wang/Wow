@@ -567,28 +567,42 @@ class CommandMessagesTest {
     }
 
     @Test
-    fun `receiptOf should honour explicit outcome, refuse unknown outcome and higher CommandResult format, and tolerate null result`() {
+    fun `receiptOf should require explicit outcome, refuse missing or unknown outcome and higher CommandResult format`() {
         val committed = committed("c-ok")
         val rejected = committed.toRejected()
 
-        // Explicit outcome discriminator works for committed and rejected.
-        val explicitCommitted = receiptWith(CommandMessages.receipt(committed, 0).value) { put("outcome", "committed") }
-        CommandMessages.receiptOf(explicitCommitted).assert().isEqualTo(committed)
-        val explicitRejected = receiptWith(CommandMessages.receipt(rejected, 0).value) { put("outcome", "rejected") }
-        CommandMessages.receiptOf(explicitRejected).assert().isEqualTo(rejected)
+        // Encoded receipts always carry explicit outcome.
+        val encodedCommitted = EnvelopeCodec.decode(CommandMessages.receipt(committed, 0).value)
+        encodedCommitted.payload.get("outcome").stringValue().assert().isEqualTo("committed")
+        CommandMessages.receiptOf(encodedCommitted).assert().isEqualTo(committed)
+
+        val encodedRejected = EnvelopeCodec.decode(CommandMessages.receipt(rejected, 0).value)
+        encodedRejected.payload.get("outcome").stringValue().assert().isEqualTo("rejected")
+        CommandMessages.receiptOf(encodedRejected).assert().isEqualTo(rejected)
+
+        // Missing outcome is refused as a format error for both shapes (never guessed as rejected or committed).
+        val missingOnCommitted = receiptWith(CommandMessages.receipt(committed, 0).value) { remove("outcome") }
+        assertThrows<UnknownFormatException> { CommandMessages.receiptOf(missingOnCommitted) }
+        assertThrows<UnknownFormatException> { CommandMessages.committedOf(missingOnCommitted) }
+        val missingOnRejected = receiptWith(CommandMessages.receipt(rejected, 0).value) { remove("outcome") }
+        assertThrows<UnknownFormatException> { CommandMessages.receiptOf(missingOnRejected) }
+        assertThrows<UnknownFormatException> { CommandMessages.rejectedOf(missingOnRejected) }
+        val missingWithNullResult = receiptWith(CommandMessages.receipt(rejected, 0).value) {
+            remove("outcome")
+            putNull("result")
+        }
+        assertThrows<UnknownFormatException> { CommandMessages.receiptOf(missingWithNullResult) }
 
         // Unknown future outcome (even if carrying an error field) is refused rather than misread as Rejected.
         val unknownOutcome = receiptWith(CommandMessages.receipt(rejected, 0).value) { put("outcome", "accepted") }
-        assertThrows<IllegalArgumentException> { CommandMessages.receiptOf(unknownOutcome) }
-            .message.assert().contains("Unknown receipt outcome accepted")
+        assertThrows<UnknownFormatException> { CommandMessages.receiptOf(unknownOutcome) }
+            .message.assert().contains("Unknown receipt outcome 'accepted'")
 
-        // Non-string outcome is refused.
+        // Non-string outcome and mismatched outcome are refused as format errors.
         val nullOutcome = receiptWith(CommandMessages.receipt(rejected, 0).value) { putNull("outcome") }
-        assertThrows<IllegalArgumentException> { CommandMessages.receiptOf(nullOutcome) }
-
-        // Rejected payload with "result": null (without explicit outcome) still reads as Rejected, not Committed.
-        val rejectedWithNullResult = receiptWith(CommandMessages.receipt(rejected, 0).value) { putNull("result") }
-        CommandMessages.receiptOf(rejectedWithNullResult).assert().isEqualTo(rejected)
+        assertThrows<UnknownFormatException> { CommandMessages.receiptOf(nullOutcome) }
+        assertThrows<UnknownFormatException> { CommandMessages.committedOf(encodedRejected) }
+        assertThrows<UnknownFormatException> { CommandMessages.rejectedOf(encodedCommitted) }
 
         // Committed receipt with higher CommandResult.format is refused with UnknownFormatException,
         // even when the higher format changes the shape of result.
@@ -606,10 +620,11 @@ class CommandMessagesTest {
     }
 
     @Test
-    fun `MessageEntries receipts should turn unknown outcome, future CommandResult format, and non-JSON wow-format headers into undecodable entries`(): Unit =
+    fun `MessageEntries receipts should turn missing or unknown outcome, future CommandResult format, and non-JSON wow-format headers into undecodable entries`(): Unit =
         runBlocking {
             val committed = committed("c-ok")
             val rejected = committed.toRejected()
+            val missingOutcome = receiptWith(CommandMessages.receipt(rejected, 0).value) { remove("outcome") }
             val unknownOutcome = receiptWith(CommandMessages.receipt(rejected, 0).value) { put("outcome", "accepted") }
             val futureResultFormat = receiptWith(CommandMessages.receipt(committed, 0).value) {
                 (get("result") as tools.jackson.databind.node.ObjectNode).put("format", CommandResult.FORMAT + 1)
@@ -619,6 +634,7 @@ class CommandMessagesTest {
             topics.send(
                 compatReceipts,
                 listOf(
+                    EnvelopeCodec.placed(execution.ref, missingOutcome, 1),
                     EnvelopeCodec.placed(execution.ref, unknownOutcome, 1),
                     EnvelopeCodec.placed(execution.ref, futureResultFormat, 1),
                     TopicMessage.of(
@@ -630,7 +646,7 @@ class CommandMessagesTest {
                 ),
             )
             val entries = MessageEntries.receipts(compatReceipts, topics, 1, logPartitions = 1)
-                .tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).take(3).toList()
+                .tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).take(4).toList()
             entries.forEach { entry ->
                 UndecodableMessage.isUndecodable(entry).assert().isTrue()
                 entry.stream.ref.assert().isEqualTo(execution.ref)

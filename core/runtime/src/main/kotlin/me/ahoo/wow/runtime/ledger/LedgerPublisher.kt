@@ -71,12 +71,12 @@ import kotlin.time.Duration.Companion.seconds
  *   resolution that finds another publication running or is not sent within [immediateTimeout]. And on every
  *   [scan], every [LedgerPublishing.interval], the reconciliation loop: every new, changed, or unacknowledged entry
  *   whose partition this node runs ([ParkedOps.owns]) is published, each newly observed or changed entry gets a
- *   one-shot confirmation re-send after [confirm] (healing short cross-node clock skew where ops ignored an older
- *   `recordedAt`), unchanged delivered entries are re-sent once per [reconcile] period (phase-spread by key so
- *   steady-state drift reconciles never burst in one tick; initial scan, restart, and gate reopen still publish all
- *   standing entries), and an entry this node published that has since left the ledger, not to another owner, is
- *   published as resolved. Entries of [LedgerPublishing.context] itself are never self-published by scans, notices or
- *   retries (explicit operator answers still go out and remain tracked until resolved). A
+ *   one-shot confirmation re-send after [confirm] (healing lost or reordered records), unchanged delivered entries are
+ *   re-sent once per [reconcile] period (phase-spread by key so steady-state drift reconciles never burst in one tick;
+ *   initial scan, restart, and gate reopen still publish all standing entries), and an entry this node published that
+ *   has since left the ledger, not to another owner, is published as resolved. Entries of [LedgerPublishing.context]
+ *   itself are never self-published by scans, notices or retries (explicit operator answers still go out and remain
+ *   tracked until resolved). A
  *   record that is lost (the broker down, the node killed) is retried on the next scan or healed on drift
  *   reconciliation; one entry's failure does not stop the others. A resolution whose send failed is kept in memory as
  *   it was and sent again by each scan of this node, whether or not it still runs the partition, until it is delivered
@@ -87,18 +87,19 @@ import kotlin.time.Duration.Companion.seconds
  *   told of, or tried to, until the confirmation of a later one is delivered, and once the entry leaves the ledger it
  *   resolves them all; of more than [MAX_TOLD], it resolves the first once that is gone. Another node that takes the
  *   partition over takes the entry over once it is confirmed too, and no parking before is ended until then.
- * - **Idempotence**: a record's request id is a digest of the entry's ops id and its content alone (no wall-clock time
- *   or ledger revision), so a standing entry or pure forward retry progression sent again after a restart or rebalance
- *   reuses the request ops committed already when ops first committed it unsalted (#10711). Witnessed reversible
- *   changes on the same parking (marks, specs, requests), revisited contents, contents past [MAX_PRIOR], and operator
- *   answers (including undelivered answers across a content change) are salted monotonically so ops applies them at
- *   once, and so is a parking told again after another one ([goesAnew]); a salted id names this publisher too, so no
- *   other node's is the same. Each confirmation goes under an id of its own, so once a scan that read the parking
- *   delivers it, ops holds that parking, whatever it took before. Each [reconcile] period salts its drift re-send by
- *   its restart-stable period bucket so cross-restart or config-rollback reversions still self-heal within one period.
- *   Entries ops committed under a salted id yield no change once per restart when re-sent unsalted. The ops aggregate
- *   ignores a record that changes nothing. A resolution keeps its request id until it is delivered or ops is told of
- *   its parking again, and has another after that, so it ends a parking that a late notice opened again in ops.
+ * - **Idempotence & ordering**: each [LedgerEntry] carries the ledger's monotonic [LedgerEntry.revision] for its
+ *   `parkingId` and, when answering an operator command, [LedgerEntry.answering]. A plain standing entry's request id
+ *   is a digest of the ops id, its visible content, and its ledger `revision` (no wall-clock time), so restarts and
+ *   rebalances at the same revision deduplicate in ops while any ledger mutation (including reversible transitions such
+ *   as `A -> B -> A`) naturally advances `revision` and yields a distinct request id. An operator answer carries the ops
+ *   `Parked` request commit version (`replyTo.version`) in both the entry (`answering`) and request id; a parking told
+ *   again after another one goes under a
+ *   fresh one-shot nonce; each confirmation goes under a fresh id of its own; and each [reconcile] period uses its
+ *   restart-stable period bucket so host config rollbacks self-heal within one period. The ops aggregate orders
+ *   records of the same parking by `revision` alone (never `recordedAt`), ignores unchanged non-answer records, and
+ *   clears a pending request on an explicit `answering` reply even when visible content did not change. A resolution
+ *   keeps its request id until it is delivered or ops is told of its parking again, and has another after that, so it
+ *   ends a parking that a late notice opened again in ops.
  * - **Operator**: the records are a framework component's, `system:ledger`.
  *
  * After a restart the node no longer knows what it published, nor the resolutions it had not sent yet: an entry
@@ -127,7 +128,7 @@ class LedgerPublisher internal constructor(
     private val availability: Duration = options.interval,
     /** How often an unchanged delivered entry is re-sent for drift reconciliation. */
     private val reconcile: Duration = RECONCILE_INTERVAL,
-    /** One-shot confirmation delay after a new or changed entry is first published, to heal cross-node clock skew. */
+    /** One-shot confirmation delay after a new or changed entry is first published, to heal lost or reordered records and host config rollbacks. */
     private val confirm: Duration = CONFIRM_DELAY,
     /** How long [resolvedAutomatic] waits for its send, holding the lane of the aggregate a retry resolved. */
     private val immediateTimeout: Duration = IMMEDIATE_TIMEOUT,
@@ -138,9 +139,6 @@ class LedgerPublisher internal constructor(
         require(immediateTimeout.isPositive()) { "The timeout of an immediate resolution must be positive." }
     }
     private val lock = Mutex()
-
-    /** What tells this publisher's salted request ids from another's, one of this node before a restart included. */
-    private val publisherId: String = ids.next()
 
     /** Whether the records are sent: always without [available], else as it last said. */
     @Volatile
@@ -196,20 +194,49 @@ class LedgerPublisher internal constructor(
     }
 
     /**
-     * Publishes [view]'s entry as parked; [answering], the id of the operator's action this publishes the outcome of,
-     * or null. An entry the action left as it was goes under a request id of its own to that action, so ops takes it
-     * as the answer it is, not as the entry's first publication again.
+     * Publishes [view]'s entry as parked; [answering], the token of the operator's action this publishes the outcome
+     * of, or null. A blank [answering] is ignored so accepted blank-id ledger commands never fail after mutating the
+     * ledger. While publication is closed, an explicit [answering] is retained so the catch-up scan on reopen delivers
+     * it.
      */
     @InternalWowApi
     suspend fun parked(view: ParkedView, answering: String? = null) {
-        if (answering == null && view.context == options.context) return
-        if (open) lock.withLock { publishParked(view, answering, read = false) }
+        val answer = answering?.takeIf { it.isNotBlank() }
+        if (answer == null && view.context == options.context) return
+        lock.withLock {
+            if (!open) {
+                if (answer != null) {
+                    rememberPendingAnswer(view, answer)
+                }
+                return
+            }
+            publishParked(view, answer, read = false)
+        }
+    }
+
+    /** Keeps an explicit operator [answer] while the publication gate is closed so the reopen scan delivers it. */
+    private fun rememberPendingAnswer(view: ParkedView, answer: String) {
+        val key = ParkedKey(view.id, view.entry.ref)
+        val content = view.toLedgerEntry(service, 0L).copyWith(recordedAt = 0, revision = 0, answering = null)
+        val before = published[key]
+        val observed = before?.takeIf { it.record == content } ?: observeEntry(
+            content = content,
+            revision = view.entry.revision,
+            before = before,
+            nonce = null,
+            confirms = confirm.isPositive(),
+        )
+        observed.revision = maxOf(observed.revision, view.entry.revision)
+        observed.pendingAnswer = PendingAnswer(answer, view.entry.revision)
+        observed.told.add(view.entry.parkingId).flatMap { endOf(key, it) }.forEach { unsent.keep(it) }
+        published[key] = observed
     }
 
     /**
-     * Publishes that [subscription] no longer parks [ref] as [parkingId], since [outcome]; [answering], the id of the
-     * operator's action this publishes the outcome of, or null. Another parking of [ref] ops was told of is left as it
-     * is.
+     * Publishes that [subscription] no longer parks [ref] as [parkingId], since [outcome]; [answering], the token of
+     * the operator's action this publishes the outcome of, or null. While publication is closed, an explicit
+     * [answering] resolution is kept in [unsent] so the reopen scan delivers it. Another parking of [ref] ops was told
+     * of is left as it is.
      */
     @InternalWowApi
     suspend fun resolved(
@@ -219,11 +246,18 @@ class LedgerPublisher internal constructor(
         parkingId: String,
         answering: String? = null,
     ) {
-        if (!open) return
+        val answer = answering?.takeIf { it.isNotBlank() }
         lock.withLock {
             val key = ParkedKey(subscription, ref)
+            if (!open) {
+                if (answer != null) {
+                    forgetTold(key, parkingId)
+                    unsent.keep(unsentOf(key, parkingId, outcome, answer))
+                }
+                return
+            }
             forgetTold(key, parkingId)
-            publishResolved(unsentOf(key, parkingId, outcome, answering))
+            publishResolved(unsentOf(key, parkingId, outcome, answer))
         }
     }
 
@@ -472,7 +506,7 @@ class LedgerPublisher internal constructor(
 
     /**
      * Publishes [view]'s entry when it is new, changed or due, [answering] an operator's action or none; [anew] under a
-     * request id ops never saw, whatever this node knows of it ([goesAnew]). One a scan [read] from the ledger just now
+     * request id ops never saw, whatever this node knows of it. One a scan [read] from the ledger just now
      * may confirm its parking; a notice may come after its end, when ops passes over the parking as one resolved. What
      * waits to end the parking, an operator's answer say, waits still: a parking that left the ledger never comes back.
      */
@@ -484,18 +518,23 @@ class LedgerPublisher internal constructor(
     ) {
         val key = ParkedKey(view.id, view.entry.ref)
         val parkingId = view.entry.parkingId
-        val now = clock.millis()
-        val record = view.toLedgerEntry(service, now)
-        val content = record.copyWith(recordedAt = 0)
         val before = published[key]
-        val unchanged = before?.takeIf { it.record == content }
-        val salted = anew || goesAnew(before, parkingId, answering)
-        val observed = unchanged ?: observeEntry(service, key, content, before, now, salted, confirm.isPositive())
+        if (isStaleRevisionNotice(before, parkingId, view.entry.revision, answering, anew)) return
+        val now = clock.millis()
+        val effectiveAnswer = pendingAnswerOf(before, parkingId, view.entry.revision, answering)
+        val record = view.toLedgerEntry(service, now, effectiveAnswer?.id)
+        val content = record.copyWith(recordedAt = 0, revision = 0, answering = null)
+        val observed = before?.takeIf { it.record == content } ?: observeEntry(
+            content = content,
+            revision = record.revision,
+            before = before,
+            nonce = if (anew || retellsEarlierParking(before, parkingId)) ids.next() else null,
+            confirms = confirm.isPositive(),
+        )
+        observed.revision = maxOf(observed.revision, record.revision)
         published[key] = observed
         // Before the send: one that fails may have arrived all the same.
         observed.told.add(parkingId).flatMap { endOf(key, it) }.forEach { unsent.keep(it) }
-        // An operator answer whose send failed stays pending on the entry until a scan delivers it (#9042).
-        val effectiveAnswer = if (unchanged != null) answering ?: unchanged.pendingAnswer else null
         val confirms = effectiveAnswer == null && confirmDue(observed, now)
         val driftBucket = if (effectiveAnswer == null) driftBucketOf(key, observed, now, reconcile) else null
         val sendDue = observed.sentAt == null || confirms || driftBucket != null
@@ -503,7 +542,7 @@ class LedgerPublisher internal constructor(
         // Before the send too: ops may have taken what waits to end the parking, and now opens it again.
         unsent.renew(key, parkingId) { resolutionRequestId(service, key, it.slotKey, ids.next()) }
         val confirmation = if (confirms) ids.next() else null
-        val requestId = requestIdOf(service, key, observed, publisherId, effectiveAnswer, confirmation, driftBucket)
+        val requestId = requestIdOf(service, key, record, observed, effectiveAnswer?.id, confirmation, driftBucket)
         val sent = trySend(key, Ledger.RECORD_PARKED, mapOf(Ledger.ENTRY to record), requestId)
         recordDelivery(observed, now, effectiveAnswer, sent, confirms, read, confirm)
     }
@@ -579,9 +618,6 @@ class LedgerPublisher internal constructor(
 
         /** One-shot confirmation delay after a new or changed entry is first published (#10711). */
         val CONFIRM_DELAY: Duration = 5.minutes
-
-        /** How many contents of one parking are remembered to tell one that comes back; past it, each may be one. */
-        internal const val MAX_PRIOR: Int = 64
 
         /** How many parkings of one entry ops was told of are remembered until a later one is confirmed. */
         internal const val MAX_TOLD: Int = 16

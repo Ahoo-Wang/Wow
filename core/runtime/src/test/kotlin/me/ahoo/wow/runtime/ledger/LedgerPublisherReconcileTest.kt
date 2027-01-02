@@ -150,20 +150,20 @@ class LedgerPublisherReconcileTest {
     }
 
     @Test
-    fun `a new or changed entry gets a one-shot 5m confirmation that heals cross-node clock skew`(): Unit =
+    fun `a new or changed entry gets a one-shot 5m confirmation that heals a lost or reordered record`(): Unit =
         runBlocking {
             try {
-                // Simulate ops holding a previous record whose recordedAt was 2 seconds ahead of this node's clock
-                // (Parked.kt ignores differing entries with recordedAt < state.recordedAt). Also simulate a 10-minute
-                // initial broker outage (L1) and a failed confirmation send (L6) so confirmation arms from first
-                // successful delivery and retries on failure.
+                // Simulate a 10-minute initial broker outage (confirmation arms from first successful delivery), then
+                // a first delivered record lost downstream before ops commits it, plus a failed confirmation send that
+                // retries 30s later under a fresh request id.
                 val fail = AtomicBoolean(true)
                 val accepted = mutableListOf<LedgerEntry>()
                 val publisher = LedgerPublisher(SERVICE, LedgerPublishing(), ops, { wire ->
                     if (fail.get()) error("broker unavailable")
                     val entry = ClusterCodec.mapper.treeToValue(wire.record, LedgerEntry::class.java)
                     sent += wire
-                    if (entry.recordedAt >= clock.millis() - 1_000L && sent.size >= 2) {
+                    // Drop the first delivered record before ops commits it; confirmation heals it.
+                    if (sent.size >= 2) {
                         accepted += entry
                     }
                 }, clock)
@@ -174,7 +174,6 @@ class LedgerPublisherReconcileTest {
                 sent.assert().isEmpty()
                 clock.advance(10.minutes)
                 fail.set(false)
-                val heldRecordedAt = clock.millis() + 2_000L
                 publisher.scan()
                 sent.size.assert().isEqualTo(1)
                 accepted.assert().isEmpty()
@@ -194,8 +193,6 @@ class LedgerPublisherReconcileTest {
                 publisher.scan()
                 sent.size.assert().isEqualTo(2)
                 sent[1].requestId.assert().isNotEqualTo(sent[0].requestId)
-                ClusterCodec.mapper.treeToValue(sent[1].record, LedgerEntry::class.java)
-                    .recordedAt.assert().isGreaterThanOrEqualTo(heldRecordedAt)
                 accepted.size.assert().isEqualTo(1)
 
                 // After confirmation succeeds, subsequent scans stay quiet until the 24h drift reconcile.
@@ -584,7 +581,7 @@ class LedgerPublisherReconcileTest {
     }
 
     @Test
-    fun `a restarted publisher emits the same deterministic requestId for standing entries even after schedule or hold bumps revision (#10711)`():
+    fun `a restarted publisher emits the same deterministic requestId for standing entries at the same revision while schedule and hold stay quiet between scans`():
         Unit = runBlocking {
         try {
             val firstSent = CopyOnWriteArrayList<CommandWire>()
@@ -601,49 +598,61 @@ class LedgerPublisherReconcileTest {
             firstSent.size.assert().isEqualTo(2)
             val preRestartRequestId = firstSent.last().requestId
 
-            // Subsequent schedule() and hold() bump revision in wow_failure_ledger without changing LedgerEntry content.
+            // A restart at the same ledger revision emits the exact same deterministic requestId.
+            val sameRevRestart = CopyOnWriteArrayList<CommandWire>()
+            LedgerPublisher(SERVICE, LedgerPublishing(), ops, { sameRevRestart += it }, clock).scan()
+            sameRevRestart.single().requestId.assert().isEqualTo(preRestartRequestId)
+            sameRevRestart.single().id.assert().isNotEqualTo(firstSent.last().id)
+
+            // Subsequent schedule() and hold() bump revision without changing visible fields: running scans stay quiet.
             val scheduled = entries.schedule(counted.token.atRevision(counted.revision), ParkedAggregate.NEVER)
             scheduled.changed.assert().isTrue()
             backingLedger.hold(ID, cart("x1"), 99L).assert().isTrue()
+            clock.advance(30.seconds)
+            firstPublisher.scan()
+            firstSent.size.assert().isEqualTo(2)
 
-            // Simulate a full process restart 1 hour later with a fresh empty in-memory published map.
+            // After a restart at the bumped revision, consecutive restarts agree on the new deterministic requestId.
             clock.advance(1.hours)
-            val restartedSent = CopyOnWriteArrayList<CommandWire>()
-            val restartedPublisher = LedgerPublisher(SERVICE, LedgerPublishing(), ops, { restartedSent += it }, clock)
-            restartedPublisher.scan()
-            restartedSent.size.assert().isEqualTo(1)
-            restartedSent.single().requestId.assert().isEqualTo(preRestartRequestId)
-            restartedSent.single().id.assert().isNotEqualTo(firstSent.last().id)
+            val restarted1 = CopyOnWriteArrayList<CommandWire>()
+            val restarted2 = CopyOnWriteArrayList<CommandWire>()
+            LedgerPublisher(SERVICE, LedgerPublishing(), ops, { restarted1 += it }, clock).scan()
+            LedgerPublisher(SERVICE, LedgerPublishing(), ops, { restarted2 += it }, clock).scan()
+            restarted1.single().requestId.assert().isEqualTo(restarted2.single().requestId)
+            ClusterCodec.mapper.treeToValue(restarted1.single().record, LedgerEntry::class.java)
+                .revision.assert().isGreaterThan(counted.revision)
         } finally {
             runtime.stop()
         }
     }
 
     @Test
-    fun `content revisit A to B to A produces distinct requestIds even with a frozen clock while restart still matches initial A (#10711)`():
+    fun `content revisit A to B to A produces distinct requestIds via monotonic revision even with a frozen clock`():
         Unit = runBlocking {
         try {
             val publisher = LedgerPublisher(SERVICE, LedgerPublishing(), ops, { sent += it }, clock)
             parkAll("x1")
-            // Frozen clock (never advanced between transitions): A -> B -> A -> B -> A must produce 5 distinct requestIds.
-            publisher.scan() // A (1st)
+            // Frozen clock (never advanced between transitions): A -> B -> A -> B -> A advances revision 0..4.
+            publisher.scan() // A (rev 0)
             ops.markRecoverable(ID, cart("x1"), Recoverable.UNRECOVERABLE)
-            publisher.scan() // B (1st)
+            publisher.scan() // B (rev 1)
             ops.markRecoverable(ID, cart("x1"), Recoverable.UNKNOWN)
-            publisher.scan() // A (2nd)
+            publisher.scan() // A (rev 2)
             ops.markRecoverable(ID, cart("x1"), Recoverable.UNRECOVERABLE)
-            publisher.scan() // B (2nd)
+            publisher.scan() // B (rev 3)
             ops.markRecoverable(ID, cart("x1"), Recoverable.UNKNOWN)
-            publisher.scan() // A (3rd)
+            publisher.scan() // A (rev 4)
 
             sent.size.assert().isEqualTo(5)
             sent.map { it.requestId }.toSet().size.assert().isEqualTo(5)
+            sent.map { ClusterCodec.mapper.treeToValue(it.record, LedgerEntry::class.java).revision }
+                .assert().containsExactly(0L, 1L, 2L, 3L, 4L)
 
-            // Restarting while standing at A emits the deterministic base requestId of A (already committed in ops at step 1).
+            // Restarting while standing at A (rev 4) emits the deterministic requestId of rev 4 (already committed).
             clock.advance(2.hours)
             val afterRestart = CopyOnWriteArrayList<CommandWire>()
             LedgerPublisher(SERVICE, LedgerPublishing(), ops, { afterRestart += it }, clock).scan()
-            afterRestart.single().requestId.assert().isEqualTo(sent.first().requestId)
+            afterRestart.single().requestId.assert().isEqualTo(sent.last().requestId)
         } finally {
             runtime.stop()
         }
@@ -692,41 +701,47 @@ class LedgerPublisherReconcileTest {
     }
 
     @Test
-    fun `a new parking starts anew with the request ids a restart gives, and a clock set back repeats none (#10711)`():
+    fun `monotonic revisions keep every transition deterministic across restarts and clock rollbacks`():
         Unit = runBlocking {
         val publisher = publisher()
-        val marked = parking.copyWith(recoverable = Recoverable.UNRECOVERABLE)
-        listOf(parking, marked, parking).forEach { publisher.publish(it) }
+        val rev0 = parking.copyWith(revision = 0L)
+        val rev1 = parking.copyWith(recoverable = Recoverable.UNRECOVERABLE, revision = 1L)
+        val rev2 = parking.copyWith(recoverable = Recoverable.UNKNOWN, revision = 2L)
+        val rev3 = parking.copyWith(recoverable = Recoverable.UNRECOVERABLE, revision = 3L)
+        val rev4 = parking.copyWith(recoverable = Recoverable.UNKNOWN, revision = 4L)
+        listOf(rev0, rev1, rev2).forEach { publisher.publish(it) }
         clock.advance((-1).hours)
-        listOf(marked, parking).forEach { publisher.publish(it) }
+        listOf(rev3, rev4).forEach { publisher.publish(it) }
         sent.map { it.requestId }.distinct().size.assert().isEqualTo(5)
         sent.clear()
 
-        val next = parking.copyWith(parkingId = "parking-2", failedAt = parking.failedAt + 1)
-        val nextRetried = next.copyWith(retries = 1, lastRetryAt = next.failedAt + 1_000L)
-        val nextMarked = nextRetried.copyWith(recoverable = Recoverable.UNRECOVERABLE)
-        listOf(next, nextRetried, nextMarked, nextRetried).forEach { publisher.publish(it) }
+        val next = parking.copyWith(parkingId = "parking-2", failedAt = parking.failedAt + 1, revision = 0L)
+        val nextRetried = next.copyWith(retries = 1, lastRetryAt = next.failedAt + 1_000L, revision = 1L)
+        val nextMarked = nextRetried.copyWith(recoverable = Recoverable.UNRECOVERABLE, revision = 2L)
+        val nextUnmarked = nextRetried.copyWith(recoverable = Recoverable.UNKNOWN, revision = 3L)
+        listOf(next, nextRetried, nextMarked, nextUnmarked).forEach { publisher.publish(it) }
         sent[0].requestId.assert().isEqualTo(requestIdAfterRestart(next))
         sent[1].requestId.assert().isEqualTo(requestIdAfterRestart(nextRetried))
-        // Witnessed reversible mark and reversion on the same parking are both salted immediately.
-        sent[2].requestId.assert().isNotEqualTo(requestIdAfterRestart(nextMarked))
-        sent[3].requestId.assert().isNotEqualTo(sent[1].requestId)
+        sent[2].requestId.assert().isEqualTo(requestIdAfterRestart(nextMarked))
+        sent[3].requestId.assert().isEqualTo(requestIdAfterRestart(nextUnmarked))
+        sent.map { it.requestId }.distinct().size.assert().isEqualTo(4)
     }
 
     @Test
-    fun `a parking of more contents than are remembered gives each later one a new request id (#10711)`(): Unit =
-        runBlocking {
-            val publisher = publisher()
-            val contents = (0..LedgerPublisher.MAX_PRIOR + 1).map { parking.copyWith(retries = it) }
-            contents.forEach { publisher.publish(it) }
-            // One that comes back past the bound, whether it was remembered or not.
-            publisher.publish(contents.first())
-            publisher.publish(contents[contents.size - 2])
-            val requestIds = sent.map { it.requestId }
-            requestIds.distinct().size.assert().isEqualTo(contents.size + 2)
-            contents.indices.filter { requestIds[it] == requestIdAfterRestart(contents[it]) }
-                .assert().isEqualTo((0 until LedgerPublisher.MAX_PRIOR).toList())
+    fun `long revision sequences including content revisits give every revision a distinct request id without bounded history`():
+        Unit = runBlocking {
+        val publisher = publisher()
+        val revisions = (0L..80L).map { rev ->
+            parking.copyWith(
+                recoverable = if (rev % 2L == 0L) Recoverable.UNKNOWN else Recoverable.UNRECOVERABLE,
+                revision = rev,
+            )
         }
+        revisions.forEach { publisher.publish(it) }
+        val requestIds = sent.map { it.requestId }
+        requestIds.distinct().size.assert().isEqualTo(revisions.size)
+        requestIds.last().assert().isEqualTo(requestIdAfterRestart(revisions.last()))
+    }
 
     @Test
     fun `an operator's answer never goes under a request id ops committed before the node started (#10711)`(): Unit =

@@ -81,7 +81,7 @@
 
 **Kafka 信封** `Envelope` 包着三种消息：状态事件、命令、回执。下游按 `id` 去重，至少收到一次。格式、种类与类型在头里再写一遍，不解析值就能筛。Wow 写的每条都带这些头，并以聚合引用为键：以后的版本写的、这个节点读不懂的，凭它们只停放那一个聚合，不停整个分区。
 
-**回执**以触发它的聚合为键，放进命令 `replyTo`（`{context, subscription, ref, version, partition, committed}`）的 `partition`（发起方日志所分，加分区不挪），带命令的 `sourceAppendId`。缺或为负则读不懂，无该分区停放命令，比日志少拒启。
+**回执**以触发它的聚合为键，放进 `replyTo` 的 `partition`（发起方日志所分，加分区不挪），必带显式 `outcome`（`committed`/`rejected`，缺或未知按格式错停放）与 `sourceAppendId`。缺或为负读不懂，无该分区停放，比日志少拒启。
 
 **等待信号** `WaitSignal` 带着一跳的 `CommandResult`，直接发给发起的节点。按等待、跳、命令和来源去重：一次等待里会有几条派生的命令到达同一跳，少比一样就会丢掉一个。
 

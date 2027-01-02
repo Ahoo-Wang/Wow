@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.ledger
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.ledger.LedgerEntry
+import me.ahoo.wow.api.ledger.LedgerResolution
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -42,6 +43,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
@@ -97,21 +99,22 @@ class LedgerPublisherRestartDedupTest {
     @Test
     fun `ops view converges on A to B to A across restart, config rollback, and crash while normal restarts dedupe`():
         Unit = runBlocking {
-        // Case 1: HTTP mark -> deploy/restart -> HTTP unmark heals immediately via witnessed reversible salt.
+        // Case 1: HTTP mark -> deploy/restart -> HTTP unmark heals immediately via monotonic revision.
         val ops1 = FakeOps()
-        val entryB = parking.copyWith(recoverable = Recoverable.UNRECOVERABLE)
+        val entryB = parking.copyWith(recoverable = Recoverable.UNRECOVERABLE, revision = 1L)
+        val entryA2 = parking.copyWith(recoverable = Recoverable.UNKNOWN, revision = 2L)
         val n1 = publisherTo(ops1)
         n1.publish(parking)
         n1.publish(entryB)
         ops1.state!!.recoverable.assert().isEqualTo("unrecoverable")
         val n2 = publisherTo(ops1)
         n2.publish(entryB)
-        n2.publish(parking)
+        n2.publish(entryA2)
         ops1.state!!.recoverable.assert().isEqualTo("unknown")
 
-        // Case 2: config rollout (maxRetries 2 -> 5 -> rollback to 2) heals within 24h drift reconcile.
+        // Case 2: config rollout (maxRetries 2 -> 5 -> rollback to 2) heals via confirmation / drift reconcile.
         val ops2 = FakeOps()
-        val exhausted = parking.copyWith(retries = 2)
+        val exhausted = parking.copyWith(retries = 2, revision = 1L)
         val expanded = ParkedRetrySpec(maxRetries = 5, initialBackoff = 1.hours, claimTtl = 1.seconds)
         publisherTo(ops2).publish(exhausted, spec)
         publisherTo(ops2).publish(exhausted, expanded)
@@ -119,18 +122,18 @@ class LedgerPublisherRestartDedupTest {
         publisherTo(ops2).settleDrift(exhausted, spec)
         ops2.state!!.status.assert().isEqualTo("exhausted")
 
-        // Case 3: node dies between B and A; fresh owner seeing only A heals within 24h drift reconcile.
+        // Case 3: node dies between B (rev 1) and A (rev 2); fresh owner seeing A (rev 2) heals immediately.
         val ops3 = FakeOps()
         val dying = publisherTo(ops3)
         dying.publish(parking)
         dying.publish(entryB)
         ops3.state!!.recoverable.assert().isEqualTo("unrecoverable")
-        publisherTo(ops3).settleDrift(parking)
+        publisherTo(ops3).publish(entryA2)
         ops3.state!!.recoverable.assert().isEqualTo("unknown")
 
         // Control: normal forward retry progression across 3 restarts deduplicates as AlreadyCommitted (0 NoChange).
         val ops4 = FakeOps()
-        val retried = parking.copyWith(retries = 1, lastRetryAt = parking.failedAt + 1_000L)
+        val retried = parking.copyWith(retries = 1, lastRetryAt = parking.failedAt + 1_000L, revision = 1L)
         val initial = publisherTo(ops4)
         initial.publish(parking)
         initial.publish(retried)
@@ -143,7 +146,7 @@ class LedgerPublisherRestartDedupTest {
     }
 
     @Test
-    fun `an undelivered operator answer on a non-owner stays salted if content reverts before broker recovery`():
+    fun `an undelivered operator answer on a non-owner preserves answering if content reverts before broker recovery`():
         Unit = runBlocking {
         try {
             val fakeOps = FakeOps()
@@ -159,19 +162,182 @@ class LedgerPublisherRestartDedupTest {
             val viewA = checkNotNull(ops.get(ID, cart("x1")))
             val viewB = checkNotNull(ops.markRecoverable(ID, cart("x1"), Recoverable.UNRECOVERABLE))
 
-            // Non-owner tries to answer with B while broker is down (unanswered = true).
+            // Non-owner tries to answer with B while broker is down (pendingAnswer = "cmd-1").
             fail.set(true)
             val nonOwner = publisherTo(fakeOps, fail)
             nonOwner.parked(viewB, answering = "cmd-1")
             fakeOps.requested.assert().isEqualTo("mark-recoverable")
 
-            // Before broker recovers, entry reverts to A (e.g. HTTP undo); broker recovers and scan delivers salted A.
+            // Before broker recovers, entry reverts to A (rev 2); even with clock rollback, scan delivers answering A.
             checkNotNull(ops.markRecoverable(ID, cart("x1"), Recoverable.UNKNOWN))
-            clock.advance(1.seconds)
+            clock.advance((-10).seconds)
             fail.set(false)
             nonOwner.scan()
             fakeOps.requested.assert().isNull()
             fakeOps.state!!.recoverable.assert().isEqualTo(viewA.entry.recoverable.name.lowercase())
+            fakeOps.state!!.answering.assert().isEqualTo("cmd-1")
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `gate reopen after revision-only hold derives requestId from the current revision matching a fresh publisher`():
+        Unit = runBlocking {
+        try {
+            val sent = CopyOnWriteArrayList<CommandWire>()
+            val publisher = LedgerPublisher(
+                SERVICE,
+                LedgerPublishing(automatic = true),
+                ops,
+                { sent += it },
+                clock,
+                available = { true },
+            )
+            appender.append("x1")
+            runtime.start(setOf(0, 1))
+            eventually { ledger.list(ID).size == 1 }
+            publisher.refresh { true }
+            val initialWire = sent.single()
+            // hold() bumps ledger revision without changing visible fields.
+            ledger.hold(ID, cart("x1"), 42L).assert().isTrue()
+            val held = checkNotNull(ledger.parked(ID, cart("x1")))
+            held.revision.assert().isEqualTo(1L)
+
+            publisher.refresh { false }
+            clock.advance(30.seconds)
+            publisher.refresh { true }
+            sent.size.assert().isEqualTo(2)
+            val reopenedWire = sent.last()
+            reopenedWire.requestId.assert().isNotEqualTo(initialWire.requestId)
+            val fresh = CopyOnWriteArrayList<CommandWire>()
+            LedgerPublisher(SERVICE, LedgerPublishing(), ops, { fresh += it }, clock).publish(held)
+            reopenedWire.requestId.assert().isEqualTo(fresh.single().requestId)
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `an unchanged operator answer issued while automatic publication is closed is delivered when the gate opens`():
+        Unit = runBlocking {
+        try {
+            appender.append("x1")
+            runtime.start(setOf(0, 1))
+            eventually { ledger.list(ID).size == 1 }
+            val sent = CopyOnWriteArrayList<CommandWire>()
+            val gated = LedgerPublisher(
+                SERVICE,
+                LedgerPublishing(automatic = true),
+                ops,
+                { sent += it },
+                clock,
+                available = { false },
+            )
+            gated.open.assert().isFalse()
+            val view = checkNotNull(ops.get(ID, cart("x1")))
+            gated.parked(view, answering = "4")
+            sent.assert().isEmpty()
+
+            gated.refresh { true }
+            sent.size.assert().isEqualTo(1)
+            ClusterCodec.mapper.treeToValue(sent.single().record, LedgerEntry::class.java)
+                .answering.assert().isEqualTo("4")
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `an explicit operator resolution while automatic publication is closed is delivered when the gate opens`():
+        Unit = runBlocking {
+        val sent = CopyOnWriteArrayList<CommandWire>()
+        val gated = LedgerPublisher(
+            SERVICE,
+            LedgerPublishing(automatic = true),
+            ops,
+            { sent += it },
+            clock,
+            available = { false },
+        )
+        gated.open.assert().isFalse()
+        gated.resolved(ID, cart("x1"), LedgerResolution.NOT_PARKED, "park-1", answering = "5")
+        sent.assert().isEmpty()
+
+        gated.refresh { true }
+        sent.size.assert().isEqualTo(1)
+        sent.single().type.assert().isEqualTo("ops.parked.RecordResolved")
+        val resolution = ClusterCodec.mapper.treeToValue(sent.single().record, LedgerResolution::class.java)
+        resolution.outcome.assert().isEqualTo(LedgerResolution.NOT_PARKED)
+        resolution.parkingId.assert().isEqualTo("park-1")
+    }
+
+    @Test
+    fun `a closed-gate remembered answer whose parking resolves before reopen emits RecordResolved and stops tracking`():
+        Unit = runBlocking {
+        try {
+            appender.append("x1")
+            runtime.start(setOf(0, 1))
+            eventually { ledger.list(ID).size == 1 }
+            val sent = CopyOnWriteArrayList<CommandWire>()
+            val gated = LedgerPublisher(
+                SERVICE,
+                LedgerPublishing(automatic = true),
+                ops,
+                { sent += it },
+                clock,
+                available = { false },
+            )
+            val view = checkNotNull(ops.get(ID, cart("x1")))
+            val parkingId = view.entry.parkingId
+            gated.parked(view, answering = "4")
+            // Entry leaves the ledger before the gate opens.
+            ops.skip(ID, cart("x1"), parkingId).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+            sent.assert().isEmpty()
+
+            gated.refresh { true }
+            sent.size.assert().isEqualTo(1)
+            sent.single().type.assert().isEqualTo("ops.parked.RecordResolved")
+            ClusterCodec.mapper.treeToValue(sent.single().record, LedgerResolution::class.java)
+                .parkingId.assert().isEqualTo(parkingId)
+            // Follow-up scan sends nothing more.
+            gated.scan()
+            sent.size.assert().isEqualTo(1)
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `a delayed older-revision notice does not consume a newer failed operator answer`(): Unit = runBlocking {
+        try {
+            appender.append("x1")
+            runtime.start(setOf(0, 1))
+            eventually { ledger.list(ID).size == 1 }
+            val rev0 = checkNotNull(ledger.parked(ID, cart("x1")))
+            val rev1 = checkNotNull(ops.applyRetrySpec(ID, cart("x1"), spec)).entry
+            val rev2View = checkNotNull(ops.applyRetrySpec(ID, cart("x1"), spec))
+            rev2View.entry.revision.assert().isGreaterThan(rev1.revision)
+
+            val fail = AtomicBoolean(true)
+            val sent = CopyOnWriteArrayList<CommandWire>()
+            val publisher = LedgerPublisher(SERVICE, LedgerPublishing(), ops, { wire ->
+                if (fail.get()) error("broker unavailable")
+                sent += wire
+            }, clock)
+            publisher.parked(rev2View, answering = "7")
+            sent.assert().isEmpty()
+
+            // Broker recovers, then a delayed notice from rev0 arrives: ignored without consuming answer "7".
+            fail.set(false)
+            publisher.parked(ParkedView(rev0, spec, testGroup("group")))
+            sent.assert().isEmpty()
+
+            publisher.scan()
+            sent.size.assert().isEqualTo(1)
+            val delivered = ClusterCodec.mapper.treeToValue(sent.single().record, LedgerEntry::class.java)
+            delivered.revision.assert().isEqualTo(rev2View.entry.revision)
+            delivered.answering.assert().isEqualTo("7")
         } finally {
             runtime.stop()
         }
@@ -192,19 +358,28 @@ class LedgerPublisherRestartDedupTest {
             }
             val incoming = ClusterCodec.mapper.treeToValue(wire.record, LedgerEntry::class.java)
             val current = state
-            val holds = current != null && current.copyWith(recordedAt = 0) == incoming.copyWith(recordedAt = 0)
-            val shouldCommit = when {
-                holds -> requested != null && incoming.recordedAt > current.recordedAt
-                current != null && incoming.recordedAt < current.recordedAt -> false
-                else -> true
-            }
-            if (shouldCommit) {
-                committed += wire.requestId
-                state = incoming
-                requested = null
-            } else {
+            val holds = holds(current, incoming)
+            if (!shouldCommit(current, incoming, holds)) {
                 noChanges++
+                return
             }
+            val sameParking = current != null && incoming.parkingId == current.parkingId
+            committed += wire.requestId
+            state = incoming
+            if (!sameParking || incoming.answering != null || !holds) requested = null
+        }
+
+        private fun holds(current: LedgerEntry?, incoming: LedgerEntry): Boolean =
+            current != null &&
+                current.copyWith(recordedAt = 0, revision = 0, answering = null) ==
+                incoming.copyWith(recordedAt = 0, revision = 0, answering = null)
+
+        private fun shouldCommit(current: LedgerEntry?, incoming: LedgerEntry, holds: Boolean): Boolean = when {
+            current == null || incoming.parkingId != current.parkingId -> true
+            incoming.revision < current.revision -> false
+            incoming.revision > current.revision -> true
+            holds -> requested != null && incoming.answering != null
+            else -> true
         }
     }
 

@@ -256,10 +256,10 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 
 | 回执 | 载荷 |
 | --- | --- |
-| 拒绝 | `{commandId, commandType, ref, error, causation, executionId, operator, scope, headers, version}`，不含命令体；`version` 是拒绝的事件到达的版本，否则是决策所见的版本，创建命令或在任何决策前被拒绝的命令为 `null` |
-| 成功（应要求时） | `{commandId, commandType, ref, version, result, causation, executionId, operator, scope, headers}`，其中 `result` 是 `COMMITTED` 那一跳的[命令结果](#command-result)，不含状态 |
+| 拒绝 | `{outcome, commandId, commandType, ref, error, causation, executionId, operator, scope, headers, version}`，`outcome` 为 `"rejected"`，不含命令体；`version` 是拒绝的事件到达的版本，否则是决策所见的版本，创建命令或在任何决策前被拒绝的命令为 `null` |
+| 成功（应要求时） | `{outcome, commandId, commandType, ref, version, result, causation, executionId, operator, scope, headers}`，`outcome` 为 `"committed"`，其中 `result` 是 `COMMITTED` 那一跳的[命令结果](#command-result)，不含状态 |
 
-`executionId` 是 `{context, subscription, ref, version}`：命令所来自的那次 Saga 处理函数调用，其订阅按所在上下文命名。`headers` 只包含会传播的请求事实。两种回执还都带 `sourceAppendId`，即接收其命令时所用的来源提交，回执处理函数派生的命令也写明它；命令没有来源时省略。
+每条回执都必须带显式 `outcome`（`"committed"` 或 `"rejected"`）：缺少、非字符串或不认识的值使记录无法解码，只停放该 Saga 聚合，绝不按字段形状猜测。`executionId` 是 `{context, subscription, ref, version}`：命令所来自的那次 Saga 处理函数调用，其订阅按所在上下文命名。`headers` 只包含会传播的请求事实。两种回执还都带 `sourceAppendId`，即接收其命令时所用的来源提交，回执处理函数派生的命令也写明它；命令没有来源时省略。
 
 回执不签名。指明其主体的内容来自命令的记录（`id`、`type`、作为 `executionId` 的 `replyTo`、`causation`、`operator`、`scope`、`headers`）；只有结果是目标的（`error` 或 `result`、`version`，以及决策后的 `ref`）。所以接收方上下文分不清这是它的 Saga 发出的命令的回执，还是它从未发出的命令的回执，来一条就交给它的 Saga 一条，在内存中按 `(id, kind, sourceAppendId)` 去重（无来源与有来源彼此区分，恢复后的替代提交仍会送达处理函数）：先被读到的、用了真实命令 `id`、种类与来源的回执，会让真正的那条被当作它的副本丢弃。谁能写命令主题和回执主题，划定了一条回执能说什么（[限制命令主题](../operate/security#restrict-the-command-topics)）。目标在代理仍应答它时写不了的回执（主题缺失、拒绝目标写入，或某个分区不接受写入），会让命令停放在目标的接收处（[Kafka](../operate/kafka#topics)）。
 

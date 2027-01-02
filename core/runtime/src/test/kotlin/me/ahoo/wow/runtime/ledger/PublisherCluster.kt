@@ -88,8 +88,11 @@ internal class OpsModel {
         val records = when {
             record.parkingId in resolvedParkingIds -> false
             held == null || record.parkingId != held.parkingId -> true
-            held.copyWith(recordedAt = 0) == record.copyWith(recordedAt = 0) -> false
-            else -> record.recordedAt >= held.recordedAt
+            record.revision < held.revision -> false
+            record.revision > held.revision -> true
+            held.copyWith(recordedAt = 0, revision = 0, answering = null) ==
+                record.copyWith(recordedAt = 0, revision = 0, answering = null) -> false
+            else -> true
         }
         if (records) {
             entry = record

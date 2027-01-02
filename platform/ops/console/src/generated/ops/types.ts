@@ -98,6 +98,7 @@ export interface OpsTopologyEvent {
 /** - key: `ops.ParkedEntry` */
 export interface ParkedEntry {
   aggregate: EntryAggregate;
+  answering?: string | null;
   context: string;
   failedAt: string;
   fromPosition?: string | null;
@@ -111,6 +112,7 @@ export interface ParkedEntry {
   request?: string | null;
   retries?: number;
   retrySpec: EntryRetrySpec;
+  revision?: string;
   service: string;
   skipOnly?: boolean;
   status: string;
@@ -164,6 +166,7 @@ export interface ParkedState {
   resolvedParkingIds: string[];
   retries: number;
   retrySpec: EntryRetrySpec;
+  revision: string;
   service: string;
   skipOnly: boolean;
   status: string;
