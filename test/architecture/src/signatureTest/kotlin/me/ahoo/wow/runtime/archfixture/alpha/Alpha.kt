@@ -14,6 +14,11 @@
 package me.ahoo.wow.runtime.archfixture.alpha
 
 import me.ahoo.wow.runtime.archfixture.beta.Beta
+import me.ahoo.wow.runtime.node.archfixture.NodeTarget
 
-/** Refused: its package and that of [Beta] depend on each other. */
-class Alpha(val beta: Beta?)
+/** Synthetic violation fixture for package cycle and node composition root rules. */
+class Alpha(val beta: Beta?, val nodeTarget: NodeTarget? = null) {
+    val anonymous: () -> NodeTarget = object : () -> NodeTarget {
+        override fun invoke(): NodeTarget = NodeTarget()
+    }
+}

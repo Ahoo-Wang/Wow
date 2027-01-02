@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.archfixture.beta
 
 import me.ahoo.wow.runtime.archfixture.alpha.Alpha
-import me.ahoo.wow.runtime.archfixture.leaf.Leaf
 
-/** Refused for [alpha], whose package depends on this one; allowed for [leaf], whose package does not. */
-class Beta(val alpha: Alpha?, val leaf: Leaf)
+/** Synthetic cycle partner for [Alpha]. */
+class Beta(val alpha: Alpha?)
