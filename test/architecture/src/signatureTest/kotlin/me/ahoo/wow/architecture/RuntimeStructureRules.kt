@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.architecture
 
+import com.tngtech.archunit.ArchConfiguration
 import com.tngtech.archunit.core.domain.JavaClass
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.importer.ClassFileImporter
@@ -114,6 +115,7 @@ object RuntimeStructureRules {
 
 /** `:architecture:freezeRuntimeStructure`: removes resolved violations from the ArchUnit store. */
 fun main(args: Array<String>) {
+    ArchConfiguration.get().setProperty("freeze.store.default.allowStoreUpdate", "true")
     val classes = RuntimeStructureRules.importRuntimeClasses(File(args.single()))
     RuntimeStructureRules.frozenRules().forEach { FreezingArchRule.freeze(it).check(classes) }
 }

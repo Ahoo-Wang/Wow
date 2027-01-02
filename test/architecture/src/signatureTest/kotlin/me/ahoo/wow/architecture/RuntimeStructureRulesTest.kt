@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.architecture
 
+import com.tngtech.archunit.ArchConfiguration
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.library.freeze.FreezingArchRule
@@ -21,6 +22,8 @@ import me.ahoo.wow.runtime.archfixture.alpha.Alpha
 import me.ahoo.wow.runtime.archfixture.beta.Beta
 import me.ahoo.wow.runtime.node.archfixture.NodeTarget
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 class RuntimeStructureRulesTest {
@@ -69,6 +72,30 @@ class RuntimeStructureRulesTest {
                 "me.ahoo.wow.runtime.archfixture.alpha.Alpha -> " +
                     "me.ahoo.wow.runtime.node.archfixture.NodeTarget depends on me.ahoo.wow.runtime.node..",
             )
+    }
+
+    @Test
+    fun `frozen store should stay read-only until store updates are enabled`(@TempDir storeDir: File) {
+        val rule = RuntimeStructureRules.packageCyclesRule("me.ahoo.wow.runtime.archfixture.(*)..")
+        val cyclic = ClassFileImporter().importClasses(Alpha::class.java, Beta::class.java)
+        val clean = ClassFileImporter().importClasses(Beta::class.java)
+
+        ArchConfiguration.withThreadLocalScope { config ->
+            config.setProperty("freeze.store.default.path", storeDir.absolutePath)
+            config.setProperty("freeze.store.default.allowStoreCreation", "true")
+            config.setProperty("freeze.store.default.allowStoreUpdate", "true")
+            FreezingArchRule.freeze(rule).check(cyclic)
+
+            config.setProperty("freeze.store.default.allowStoreCreation", "false")
+            config.setProperty("freeze.store.default.allowStoreUpdate", "false")
+            assertThrows<RuntimeException> { FreezingArchRule.freeze(rule).check(clean) }
+                .message.assert().contains("allowStoreUpdate=true")
+
+            config.setProperty("freeze.store.default.allowStoreUpdate", "true")
+            FreezingArchRule.freeze(rule).check(clean)
+            config.setProperty("freeze.store.default.allowStoreUpdate", "false")
+            FreezingArchRule.freeze(rule).check(clean)
+        }
     }
 
     private companion object {

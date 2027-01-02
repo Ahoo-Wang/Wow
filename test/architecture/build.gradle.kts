@@ -242,7 +242,6 @@ tasks.register<JavaExec>("freezeRuntimeStructure") {
     dependsOn(":runtime:compileKotlin", ":runtime:compileJava")
     classpath = signatureTest.runtimeClasspath
     mainClass.set("me.ahoo.wow.architecture.RuntimeStructureRulesKt")
-    systemProperty("archunit.freeze.store.default.allowStoreUpdate", "true")
     args(rootDir.path)
 }
 
