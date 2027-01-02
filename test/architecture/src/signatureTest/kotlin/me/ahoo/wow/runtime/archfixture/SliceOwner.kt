@@ -20,14 +20,24 @@ interface SlicePort
 class SliceOwner : SlicePort {
     private val gateLock = Any()
 
+    /** A collaborator, which constructs no slice. */
+    class Tally
+
     val slices: List<Any> = listOf(
         FriendSlice(this),
         DefaultedFriendSlice(this),
+        OverloadedSlice(this, name = "called"),
         BorrowedMonitorSlice(gateLock),
         PassedOnLockSlice(gateLock),
+        CapturedMonitorSlice(gateLock),
+        NestedReaderSlice(gateLock),
+        localMonitorSlice(gateLock),
+        OwnedMonitorSlice(gateLock),
+        NamedLockSlice(gateLock),
         PortSlice(this),
         GenericLockSlice(gateLock),
         CountedSlice(SliceCount(1)),
+        TalliedSlice(Tally()),
         SameFileSlice(this),
     )
 

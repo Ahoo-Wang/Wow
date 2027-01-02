@@ -27,6 +27,9 @@ export default [
     },
   },
   {
+    // The CI checks and benchmark harnesses in .github/ are left out: they are
+    // the repository's own tooling, shipped in no product, and several are far
+    // over 600 code lines.
     files: ['eslint.config.js', 'scripts/**/*.mjs'],
     ignores: ['**/*.test.mjs'],
     rules: {

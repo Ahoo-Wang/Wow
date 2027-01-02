@@ -26,8 +26,54 @@ class LargeClassSuppressionRulesTest {
 
     @Test
     fun `every LargeClass suppression in main sources should carry a cohesive rationale comment`() {
-        LargeClassSuppressionRules.sites(repositoryRoot).size.assert().isGreaterThanOrEqualTo(4)
+        LargeClassSuppressionRules.scannedFileCount(repositoryRoot).assert().isGreaterThan(500)
         LargeClassSuppressionRules.violations(repositoryRoot).assert().isEmpty()
+    }
+
+    @Test
+    fun `sources without a suppression should pass`(@TempDir root: File) {
+        val sample = WowProject("sample", "sample")
+        LargeClassSuppressionRules.scannedFileCount(root, listOf(sample)).assert().isZero()
+        root.writeSource(sample.dir, "me/ahoo/wow/sample/Small.kt", "package me.ahoo.wow.sample\n\nclass Small\n")
+        LargeClassSuppressionRules.scannedFileCount(root, listOf(sample)).assert().isOne()
+        LargeClassSuppressionRules.sites(root, listOf(sample)).assert().isEmpty()
+        LargeClassSuppressionRules.violations(root, listOf(sample)).assert().isEmpty()
+    }
+
+    @Test
+    fun `only a line comment in the exact form beside the annotation should explain it`(@TempDir root: File) {
+        val sample = WowProject("sample", "sample")
+        val reason = "LargeClass: one-lock — one monitor"
+        listOf(
+            """@Suppress("LargeClass") // $reason""" to true,
+            """@kotlin.Suppress("LargeClass") // $reason""" to true,
+            """@file:kotlin.Suppress("LargeClass") // $reason""" to true,
+            """@Suppress("LargeClass") /* a // b */ // $reason""" to true,
+            "// $reason\n\n@Suppress(\"LargeClass\")" to true,
+            """@kotlin.Suppress("LargeClass")""" to false,
+            """@file:kotlin.Suppress("LargeClass")""" to false,
+            """@Suppress("LargeClass") // LargeClass: one-lock -- one monitor""" to false,
+            """@Suppress("LargeClass") // LargeClass: one-lock —""" to false,
+            """@Suppress("LargeClass") // see // $reason""" to false,
+            """@Suppress("LargeClass", "// $reason")""" to false,
+            """@Suppress("LargeClass") /* // $reason */""" to false,
+            "@Suppress(\"LargeClass\") /* // $reason\n*/" to false,
+            "val text = \"// $reason\"\n@Suppress(\"LargeClass\")" to false,
+            "val size = 1 // $reason\n@Suppress(\"LargeClass\")" to false,
+        ).forEach { (source, explained) ->
+            root.writeSource(sample.dir, "me/ahoo/wow/sample/Sample.kt", "$source\nclass Sample\n")
+            LargeClassSuppressionRules.sites(root, listOf(sample)).assert().describedAs(source).hasSize(1)
+            LargeClassSuppressionRules.violations(root, listOf(sample)).isEmpty()
+                .assert().describedAs(source).isEqualTo(explained)
+        }
+
+        // The suppression that a comment inside the annotation names is none.
+        root.writeSource(
+            sample.dir,
+            "me/ahoo/wow/sample/Sample.kt",
+            "@Suppress(\"LongMethod\" /* previously \"LargeClass\" */)\nclass Sample\n",
+        )
+        LargeClassSuppressionRules.sites(root, listOf(sample)).assert().isEmpty()
     }
 
     @Test
@@ -82,7 +128,7 @@ class LargeClassSuppressionRulesTest {
             """
             @file:Suppress("LargeClass")
             package me.ahoo.wow.sample
-            @Suppress("LargeClass") // LargeClass: one-table -- conformance matrix
+            @Suppress("LargeClass") // LargeClass: one-table — conformance matrix
             @Suppress("LargeClass")
             class NotItsOwn
             @Suppress(

@@ -41,7 +41,7 @@ const RULE =
 
 /** Limits, the scripts and the workflows and builds that hold them, and the lists of exceptions from a check. */
 const LIMIT =
-  /^test\/(architecture|mutations)\/|^(config|build-logic|\.github\/(workflows|actions))\/|\.gradle\.kts$|^renovate\.json$|^codecov\.yml$|^(\.github\/|typescript\/[^/]+\/)?scripts\/(?!test_)(?!.*\.test\.)|\/vitest\.config\.ts$|^documentation\/designs\/exceptions\.md$|(ratchet|budget|allow(ed|list)|exceptions?)[^/]*\.(json|ya?ml|txt)$/i;
+  /^test\/(architecture|mutations)\/|^(config|build-logic|\.github\/(workflows|actions))\/|\.gradle\.kts$|^renovate\.json$|^codecov\.yml$|^(\.github\/|typescript\/[^/]+\/)?scripts\/(?!test_)(?!.*\.test\.)|\/vitest\.config\.ts$|(?:^|\/)eslint\.config\.m?[jt]s$|^documentation\/designs\/exceptions\.md$|(ratchet|budget|allow(ed|list)|exceptions?)[^/]*\.(json|ya?ml|txt)$/i;
 
 /** The titles of the issues by which what is wrong with a rule comes up. */
 export const RAISED = ['Rule: ', '[Decision] ', '[Skill] '];

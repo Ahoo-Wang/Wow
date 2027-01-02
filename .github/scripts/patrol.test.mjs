@@ -222,6 +222,8 @@ test('the issue lists what the patrol reads, by number', () => {
       pull(15, { files: [file('.github/scripts/ci-scope.mjs')] }),
       pull(19, { files: [file('.github/workflows/soak.yml')] }),
       pull(20, { files: [file('core/runtime/build.gradle.kts')] }),
+      // It holds the ceilings of the files over 600 code lines.
+      pull(26, { files: [file('platform/ops/console/eslint.config.js')] }),
     ],
     issues: [
       { number: 21, title: 'Rule: AGENTS.md, a heavy command', open: true },
@@ -277,6 +279,7 @@ test('the issue lists what the patrol reads, by number', () => {
       '#15',
       '#19',
       '#20',
+      '#26',
     ],
   });
   assert.match(body, /\n- #16: deep\n- #3: quick\n- #4: none\n/);
@@ -290,7 +293,7 @@ test('the issue lists what the patrol reads, by number', () => {
   for (const [heading, text] of asks)
     assert.ok(text.trimEnd().endsWith(`\n\n${PATROL.unanswered}`), heading);
   assert.equal(body.split(PATROL.unanswered).length - 1, asks.length);
-  assert.match(body, /^120 pull requests merged .* 100 of them are fixes/);
+  assert.match(body, /^121 pull requests merged .* 100 of them are fixes/);
   assert.ok(
     asked.some(question => question.includes('/pulls/8/files')),
     'gh gives 100 files of a pull request, and the rest is asked for',

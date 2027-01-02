@@ -87,7 +87,13 @@ Checks already hold module boundaries, compatibility code and internal types on 
 
 ## Moving code
 
-Detekt `LargeClass` and ESLint `max-lines` refuse a main source over 600 code lines (comments, blank lines and Kotlin headers aside); existing TypeScript ceilings in `eslint.config.js` and frozen runtime structure violations in `:architecture` only shrink. A `@Suppress("LargeClass")` in main Kotlin code must carry an adjacent `// LargeClass: one-lock|one-grammar|one-table — <reason>` comment; never split one monitor across files by passing a lock or a concrete owner (`this`) into a helper slice. When a file has to be split:
+Checks hold main code to 600 code lines, and what is over them only shrinks:
+
+- Detekt `LargeClass` refuses a larger Kotlin class (comments, blank lines and imports aside). `:architecture:test` requires a `// LargeClass: one-lock|one-grammar|one-table — <reason>` comment beside each `@Suppress("LargeClass")` in main code.
+- ESLint `max-lines` refuses a larger TypeScript or workspace script file. `pnpm test:ci-scripts`, once `pnpm install` ran, holds each higher ceiling in an `eslint.config.js` to what its file has.
+- `:architecture:check` freezes the cyclic package edges of `core/runtime`, its dependencies onto `me.ahoo.wow.runtime.node..`, and its constructors that accept a borrowed `Object` monitor or the concrete owner (`this`) that calls them.
+
+Never split one monitor across files by passing a lock or a concrete owner into a helper slice. When a file has to be split:
 
 - The pull request only moves. Compare the removed lines with the added ones, ignoring whitespace, and list in the body every line that is not a move.
 - Move a responsibility with one reason to change, together with the lock that guards its state. When that would open most of its owner's private state, or cut through decisions made under one lock, leave it whole and say why.

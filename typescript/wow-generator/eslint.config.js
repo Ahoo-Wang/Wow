@@ -150,8 +150,8 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/**/*.ts'],
-    ignores: ['**/*.{test,spec}.ts'],
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['**/*.{test,spec,stories}.{ts,tsx}'],
     rules: {
       'max-lines': [
         'error',
