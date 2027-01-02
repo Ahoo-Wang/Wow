@@ -72,7 +72,7 @@ test('missing sidebar or glossary files are reported as problems (#9981)', () =>
   assert.deepEqual(
     sidebarSymbolProblems(
       [`${en}reference/typescript/wow-client/symbols.md`],
-      [{ locale: 'en', file: 'sidebar.en.ts', text: null }],
+      [{ locale: 'en', file: 'sidebar.en.ts', sidebar: null }],
     ),
     ['sidebar.en.ts: missing sidebar file'],
   );
@@ -175,28 +175,39 @@ test('a configuration block that sets an unknown key fails', () => {
   ]);
 });
 
-test('every TypeScript package symbol index page must appear in both sidebars (#9223)', () => {
-  const enSidebar = `
-    const s = {
-      base: '/reference/typescript/wow-client/',
-      items: [
-        {text: 'Overview', link: 'index.html'},
-        {text: 'Root', link: 'symbols'},
-        {text: '/dsl', link: 'symbols-dsl'},
-      ],
-    }
-  `;
-  const zhSidebar = `
-    const s = {
-      base: '/zh/reference/typescript/wow-client/',
-      items: [
-        // {text: 'commented', link: 'symbols-errors'},
-        {text: '概览', link: 'index.html'},
-        {text: '根入口', base: '/reference/typescript/wow-client/', link: 'symbols'},
-        {text: '/errors', base: '/reference/typescript/wow-client/', link: 'symbols-errors'},
-      ],
-    }
-  `;
+test('every TypeScript package symbol index page must appear in both sidebars (#9223)', async () => {
+  const enSidebar = {
+    '/reference/typescript/': [
+      {
+        base: '/reference/typescript/wow-client/',
+        items: [
+          { text: 'Overview', link: 'index.html' },
+          { text: 'Root', link: 'symbols' },
+          { text: '/dsl', link: 'symbols-dsl' },
+        ],
+      },
+    ],
+  };
+  const zhSidebar = {
+    '/zh/reference/typescript/': [
+      {
+        base: '/zh/reference/typescript/wow-client/',
+        items: [
+          { text: '概览', link: 'index.html' },
+          {
+            text: '根入口',
+            base: '/reference/typescript/wow-client/',
+            link: 'symbols',
+          },
+          {
+            text: '/errors',
+            base: '/reference/typescript/wow-client/',
+            link: 'symbols-errors',
+          },
+        ],
+      },
+    ],
+  };
   assert.deepEqual([...sidebarLinks(enSidebar)].sort(), [
     '/reference/typescript/wow-client/index',
     '/reference/typescript/wow-client/symbols',
@@ -209,14 +220,21 @@ test('every TypeScript package symbol index page must appear in both sidebars (#
   ];
   assert.deepEqual(
     sidebarSymbolProblems(files, [
-      { locale: 'en', file: 'sidebar.en.ts', text: enSidebar },
-      { locale: 'zh', file: 'sidebar.zh.ts', text: zhSidebar },
+      { locale: 'en', file: 'sidebar.en.ts', sidebar: enSidebar },
+      { locale: 'zh', file: 'sidebar.zh.ts', sidebar: zhSidebar },
     ]),
     [
       `sidebar.en.ts: missing symbol index link /reference/typescript/wow-client/symbols-errors for ${en}reference/typescript/wow-client/symbols-errors.md`,
       `sidebar.zh.ts: missing symbol index link /reference/typescript/wow-client/symbols-dsl for ${en}reference/typescript/wow-client/symbols-dsl.md`,
     ],
   );
+  // Real VitePress sidebar modules load directly under Node 24's native TypeScript support.
+  const { sidebarEn } =
+    await import('../../documentation/docs/.vitepress/configs/sidebar.en.ts');
+  const { sidebarZh } =
+    await import('../../documentation/docs/.vitepress/configs/sidebar.zh.ts');
+  assert.equal(sidebarLinks(sidebarEn).size, sidebarLinks(sidebarZh).size);
+  assert.ok(sidebarLinks(sidebarEn).size >= 150);
 });
 
 test('glossary verification holds ordering, uniqueness, en/zh parity and target anchors (#8443)', () => {

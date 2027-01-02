@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import {DefaultTheme} from "vitepress/types/default-theme";
+import type {DefaultTheme} from "vitepress/types/default-theme";
 
 // 指南优先（客户端、视图引擎、AI 工具），随后是折叠的各包参考。
 const viewEngineGuides: DefaultTheme.SidebarItem = {
