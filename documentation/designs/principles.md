@@ -117,7 +117,7 @@
 ## 第十条　演进
 
 - 〔格式必须公开〕日志的每一栏与消息信封都写在公开页面上，与测试比对的样本一致。守 `ProtocolSamplesTest` `docs-samples.test.mjs` `live-samples.test.mjs`。
-- 〔一直读得懂〕每个 x.Y.0 写下的样本各存一份，只增不改；以后同一主版本的每一版都读出同样的记录、算出同样的状态；下个主版本换了格式的，由迁移工具完整搬过来。守 `EventUpgradeTest` `PostgresFrozenShapeGuardTest` `MongoFrozenShapeGuardTest` `FrozenWireSamplesTest` `PostgresFrozenSamplesTest` `MongoFrozenSamplesTest` `ElasticsearchFrozenSamplesTest` `pr-rules.test.mjs`。
+- 〔一直读得懂〕每个 x.Y.0 写下的样本各存一份，只增不改；以后同一主版本的每一版都读出同样的记录、算出同样的状态；下个主版本换了格式的，由迁移工具完整搬过来。守 `EventUpgradeTest` `PostgresFrozenShapeGuardTest` `MongoFrozenShapeGuardTest` `FrozenWireSamplesTest` `PostgresFrozenSamplesTest` `MongoFrozenSamplesTest` `ElasticsearchFrozenSamplesTest` `pr-safety.test.mjs`。
 - 〔要略过哪些，只能由用户明说〕用户改自己的模型，旧事件照样读得全：改完读不出旧值、或读出来会变的（删字段、改名、收窄类型），没有新修订号和升级函数，也没点名略过的，构建时拒绝，已经记进基线的也算；把自己的服务升一个主版本号，不算点名。守 `StoredHistoryGateTest` `EventReadsTest`。
   解：原地改名，由唯一一个同类型的新属性注明旧名接管的，放宽类型的，旧值都读得全，照常放行；别名的其他改动一律要新修订号；这只管自己的历史，对外的读者由兼容检查另判。点名写在类的属性上，一次对用到它的所有事件都算数。
 - 〔完整搬过来〕检查时已有的数据，检查通过后导入不再因它停下；检查后才写的，不认识就点名停下，不丢掉。值只按地图与文档写明的规则转换，其余原样；存不下的与不搬的，由检查逐项列出。守 `MappingCheckTest` `NineXExampleImportTest` `hostile.sh` `ci-scope.test.mjs`。

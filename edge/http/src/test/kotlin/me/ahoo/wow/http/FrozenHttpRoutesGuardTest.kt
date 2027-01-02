@@ -98,7 +98,7 @@ import kotlin.io.path.writeText
  *   and signals paths) and frozen `Wow-*` header names (`Wow-Call`, `Wow-Reveal`, etc.).
  *
  * Only before `10.0.0` does `-Dwow-test.snapshot.update=true` rewrite `frozen/http-routes.json` after a deliberate
- * route change. From `10.0.0` on that file stays as it is (`pr-rules.mjs`): for an additive change, copy it to
+ * route change. From `10.0.0` on that file stays as it is (`pr-safety.sh`): for an additive change, copy it to
  * `frozen/<x.Y.0>/http-routes.json` of the next minor, point [GOLDEN_DIR] there and rewrite the copy.
  * `breaking-label.mjs` compares a new copy with the golden file before it.
  */

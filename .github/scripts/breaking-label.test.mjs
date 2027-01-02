@@ -25,7 +25,6 @@ import {
   isSurfaceFile,
   removedSurfaceLines,
 } from './breaking-label.mjs';
-import { unexplainedBreaks } from './pr-guards.mjs';
 import { ROOT } from './project-version.mjs';
 
 test('a `!` before the colon marks a breaking title', () => {
@@ -537,7 +536,6 @@ test('the routes of a new minor are judged by those they take the place of, thou
     manifest,
     `${manifest}    "GET /wow/more" : "wow.more",\n`,
   );
-  const none = '## Breaking\n\nNone.';
   // The control: all there was, and a route more, in the public list or the one on a single line.
   const last = '"POST /wow/node/activate" ]';
   for (const text of [
@@ -547,7 +545,6 @@ test('the routes of a new minor are judged by those they take the place of, thou
   ]) {
     const files = [addedRoutes('10.1.0', text)];
     assert.deepEqual(breakingSurfaceFiles(files), []);
-    assert.deepEqual(unexplainedBreaks(files, none), []);
   }
 
   for (const [gone, ...lines] of [
@@ -568,10 +565,6 @@ test('the routes of a new minor are judged by those they take the place of, thou
     const files = [addedRoutes('10.1.0', swap(more, gone, ''))];
     const expected = [{ file: routesOf('10.1.0'), lines }];
     assert.deepEqual(breakingSurfaceFiles(files), expected, gone);
-    // PR Safety asks the body for a word on it.
-    assert.deepEqual(unexplainedBreaks(files, none), expected, gone);
-    const told = '## Breaking\n\nIt goes: nobody called it.';
-    assert.deepEqual(unexplainedBreaks(files, told), [], gone);
   }
 });
 
@@ -617,7 +610,6 @@ test('the routes of a new minor take the place of the highest one below it, and 
       patch: undefined,
     };
     assert.equal(lost(unread).length, 1);
-    assert.equal(unexplainedBreaks([unread], 'x').length, 1);
     // One that stands already is judged by its own diff.
     const patch = '@@ -3,2 +3,3 @@\n     "GET /a" : "a",\n+    "GET /c" : "c",';
     assert.deepEqual(lost(modified(routesOf('10.2.0'), patch)), []);

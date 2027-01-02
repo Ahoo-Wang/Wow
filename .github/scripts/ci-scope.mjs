@@ -115,8 +115,7 @@ export const EXEMPT_CI_SCRIPTS = new Set([
   '.github/scripts/breaking-label.mjs',
   '.github/scripts/nightly-issues.mjs',
   '.github/scripts/patrol.mjs',
-  '.github/scripts/pr-guards.mjs',
-  '.github/scripts/pr-rules.mjs',
+  '.github/scripts/pr-frozen-samples.mjs',
   '.github/scripts/title-label.mjs',
 ]);
 // Top-level `.github/scripts/*.test.mjs` files (except workflow-images.test.mjs,

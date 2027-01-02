@@ -761,6 +761,7 @@ const PATROL_GUIDANCE = [
   'Look at the two patrols before this one…: what each change listed there promised, and whether the table shows it; for a Skill, its evals and the `[Skill]` issues. For a rule that went: did its mistake come back?',
   "What users report: `gh issue list --state all --search 'created:>=… -author:Ahoo-Wang -author:app/github-actions'`. The copies of the real services on `main`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business. If our own main code or pages grew: by what, and what can go?",
   'Was each level below right, and does the largest `deep` have its report? Was a limit loosened, and why? Is a decision missing?',
+  'Was a limit loosened, and why? Is a decision missing?',
 ].map(
   line =>
     new RegExp(

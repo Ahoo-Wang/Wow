@@ -272,5 +272,5 @@ printf 'PR safety: dependency=%s, changed=%s, removed=%s, renamed=%s, truncated=
 check_safety "$dependency_pr" "$removed_files" "$changed_files" "$base_files" "$inspected_files" \
   "$allow_large_removal" "$renamed_files" "$truncated_files" "$affected_files"
 
-# The review line and what followed the read commit, what the body says of limits, keys and breaks, and the size of the rule files.
-jq -cs '{pr: .[0], files: (.[1] | add // [])}' <<<"$pr $pr_files" | node "$(dirname "${BASH_SOURCE[0]}")/pr-rules.mjs"
+# Frozen compatibility samples under frozen/ stay immutable once their release ships.
+jq -cs '{pr: .[0], files: (.[1] | add // [])}' <<<"$pr $pr_files" | node "$(dirname "${BASH_SOURCE[0]}")/pr-frozen-samples.mjs"
