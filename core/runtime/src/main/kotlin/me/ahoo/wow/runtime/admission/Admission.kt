@@ -41,9 +41,10 @@ import me.ahoo.wow.spi.auth.Authorization
  *
  * [vouched] says whether a calling service stated the caller, and no credential of it was proved on this node: a
  * caller's request made through a service's call (#7692), which carries the caller's tenant, scope, subject, reach and
- * application and no roles or other attribute; or one another service relayed through this service's command topic,
- * which its intake authorizes (#7739), carrying the attributes the relaying node resolved, roles included, as that
- * service states them. An authorizer that decides by what a credential proves, such as CoSec's, denies such a caller.
+ * application and unknown roles (`roles = null`) with no other attribute; or one another service relayed through this
+ * service's command topic, which its intake authorizes (#7739), carrying the roles and attributes the relaying node
+ * resolved, as that service states them. An authorizer that decides by what a credential proves, such as CoSec's,
+ * denies such a caller.
  */
 @Poko
 class CommandAction @InternalWowApi constructor(

@@ -42,14 +42,6 @@ class ReservedScopeCallers(override val decorated: CallerResolver) : DecoratingC
         // Its lines are one dictionary, as the routes read them.
         val scope = request.headers().header(WowHeaders.SCOPE).takeIf { it.isNotEmpty() }?.joinToString(", ")
         val reserved = ViewStoreRoles.reservedTarget(scope, caller) ?: return caller
-        return Caller.of(
-            tenantId = caller.tenantId,
-            scope = reserved.scopeFor(caller.scope),
-            subject = caller.subject,
-            crossScope = caller.crossScope,
-            attributes = caller.attributes,
-            service = caller.service,
-            roles = caller.roles,
-        )
+        return caller.toBuilder().scope(reserved.scopeFor(caller.scope)).build()
     }
 }

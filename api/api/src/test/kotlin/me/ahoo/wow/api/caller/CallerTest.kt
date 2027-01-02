@@ -197,6 +197,53 @@ class CallerTest {
     }
 
     @Test
+    fun `toBuilder derives a caller preserving untouched fields including nullable roles`() {
+        val clerk = Caller.of(
+            tenantId = "t1",
+            subject = "clerk",
+            crossScope = true,
+            attributes = mapOf("dept" to listOf("sales"), Caller.APP to listOf("console")),
+            roles = listOf("auditor"),
+            tenantLevel = true,
+        )
+        val tagged = clerk.toBuilder()
+            .attributes(clerk.attributes + ("tag" to listOf("v1")))
+            .build()
+        tagged.roles.assert().containsExactly("auditor")
+        tagged.tenantLevel.assert().isTrue()
+        tagged.crossScope.assert().isTrue()
+        tagged.app.assert().isEqualTo("console")
+        tagged.attributes["tag"].assert().containsExactly("v1")
+
+        // Setting an owned scope clears tenantLevel, while keeping roles and other fields.
+        val owned = clerk.toBuilder().scope(Scope("alice")).build()
+        owned.tenantLevel.assert().isFalse()
+        owned.roles.assert().containsExactly("auditor")
+        owned.crossScope.assert().isTrue()
+
+        // Explicitly re-enabling tenantLevel after setting an owned scope still fails validation.
+        assertThrownBy<IllegalArgumentException> {
+            clerk.toBuilder().scope(Scope("alice")).tenantLevel(true).build()
+        }
+
+        // Unknown roles (null) stay null through derivation, and defensive copies hold on builder inputs.
+        val mutableRoles = mutableListOf("operator")
+        val unknown = clerk.toBuilder().roles(null).build()
+        unknown.roles.assert().isNull()
+        unknown.toBuilder().subject("clerk-2").build().roles.assert().isNull()
+        val copied = unknown.toBuilder().roles(mutableRoles).tenantId("t2").crossScope(false).service(false).build()
+        mutableRoles += "admin"
+        copied.roles.assert().containsExactly("operator")
+        copied.tenantId.assert().isEqualTo("t2")
+        copied.crossScope.assert().isFalse()
+
+        // Rejects "roles" inside attributes on toBuilder too.
+        assertThrownBy<IllegalArgumentException> {
+            clerk.toBuilder().attributes(mapOf("roles" to listOf("admin"))).build()
+        }.hasMessageContaining("roles")
+    }
+
+    @Test
     fun `a subject the framework reserves is refused in any ASCII letter case, wider than what trusts it`() {
         Caller.RESERVED_SUBJECT_PREFIXES.assert().containsExactly("service:", "system:")
         listOf("service:x", "system:x", "SERVICE:x", "System:X", "sYsTeM:").forEach { subject ->

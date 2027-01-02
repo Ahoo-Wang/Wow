@@ -281,7 +281,7 @@ internal class ServiceCommandAdmission(
      *    caller moved to where it acts or a producer's, whose reach is not checked again.
      * 2. A marked one is then authorized as this node's port authorizes a caller's request
      *    ([me.ahoo.wow.runtime.admission.CommandGateway], step 3), and as a call in service mode is (#7692): the caller
-     *    as the relaying node authenticated it, its attributes (roles included) as that node resolved them, told that
+     *    as the relaying node authenticated it, its roles and attributes as that node resolved them, told that
      *    it is one a calling service vouches for ([CommandAction.vouched]); the ref in the tenant step 1 decided, the
      *    aggregate id the record names ([me.ahoo.wow.runtime.admission.CommandGateway.UNADDRESSED] for a creation that
      *    names none), the scope step 1 decided, and the creation of its decide function. A denial is answered with its

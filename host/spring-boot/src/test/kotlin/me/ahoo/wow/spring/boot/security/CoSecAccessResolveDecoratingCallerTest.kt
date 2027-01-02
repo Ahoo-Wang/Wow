@@ -84,14 +84,9 @@ class CoSecAccessResolveDecoratingCallerTest {
         override suspend fun resolve(request: ServerRequest): Caller? {
             val base = decorated.resolve(request) ?: return null
             val sanitized = base.attributes - setOf("visibleAll", "visibleMembers")
-            return Caller.of(
-                tenantId = base.tenantId,
-                scope = base.scope,
-                subject = base.subject,
-                crossScope = base.crossScope,
-                attributes = sanitized + ("visibleMembers" to visibleMembers),
-                service = base.service,
-            )
+            return base.toBuilder()
+                .attributes(sanitized + ("visibleMembers" to visibleMembers))
+                .build()
         }
     }
 
@@ -102,14 +97,9 @@ class CoSecAccessResolveDecoratingCallerTest {
     ) : DecoratingCallerResolver {
         override suspend fun resolve(request: ServerRequest): Caller? {
             val inner = decorated.resolve(request) ?: return null
-            return Caller.of(
-                tenantId = inner.tenantId,
-                scope = inner.scope,
-                subject = inner.subject,
-                crossScope = inner.crossScope,
-                attributes = inner.attributes + ("team" to listOf(team)),
-                service = inner.service,
-            )
+            return inner.toBuilder()
+                .attributes(inner.attributes + ("team" to listOf(team)))
+                .build()
         }
     }
 
@@ -561,14 +551,7 @@ class CoSecAccessResolveDecoratingCallerTest {
                 CredentialKind.WORKLOAD -> sanitized
                 else -> sanitized + ("visibleMembers" to visibleMembers)
             }
-            return Caller.of(
-                tenantId = base.tenantId,
-                scope = base.scope,
-                subject = base.subject,
-                crossScope = base.crossScope,
-                attributes = attrs,
-                service = base.service,
-            )
+            return base.toBuilder().attributes(attrs).build()
         }
     }
 
@@ -636,13 +619,18 @@ class CoSecAccessResolveDecoratingCallerTest {
                 return AccessPredicateJson.fromJsonNode(WowJson.mapper.readTree(body)["results"][0]["predicate"])
             }
 
-            // Authorized workload bypasses member narrowing and credentialKind survives multi-layer Caller.of rebuilds.
+            // Authorized workload bypasses member narrowing and both roles and credentialKind survive multi-layer decorators.
             val workloadAllowed = CoSecIdentity(
                 subject = "ak-sync",
                 roles = listOf("openapi-reader"),
                 tenant = "acme",
                 credentialKind = CredentialKind.WORKLOAD,
             ).header()
+            val resolvedWorkload = runBlocking {
+                dedicated.resolver.resolve(mockRequestWithIdentity(workloadAllowed))
+            }!!
+            resolvedWorkload.roles.assert().containsExactly("openapi-reader")
+            resolvedWorkload.attributes["team"].assert().containsExactly("sales-east")
             resolvePredicate(workloadAllowed).assert().isEqualTo(AccessPredicate.Allowed)
 
             // Workload without the required role is denied: credentialKind never grants access by itself.
@@ -668,6 +656,34 @@ class CoSecAccessResolveDecoratingCallerTest {
                     listOf("member-1", "member-2"),
                 ),
             )
+        }
+    }
+
+    @Test
+    fun `decorated caller preserves held roles for negated role access policies`() {
+        runner.withConfiguration(AutoConfigurations.of(WorkloadAwareChainAutoConfig::class.java)).run { context ->
+            val dedicated = context.getBean(AccessResolveCallerResolver::class.java)
+            val suspendedPolicy = accessPolicy<TradeOrderState> {
+                read(
+                    allOf(
+                        TradeOrderAccess.SALES_OWNER_ID isIn callerClaims("visibleMembers"),
+                        not(callerHasRole("suspended")),
+                    ),
+                )
+                write(denyAll())
+            }
+            val suspendedHeader = CoSecIdentity(
+                subject = "user-suspended",
+                roles = listOf("suspended"),
+                tenant = "acme",
+                credentialKind = CredentialKind.PERSON,
+            ).header()
+            val resolvedSuspended = runBlocking {
+                dedicated.resolver.resolve(mockRequestWithIdentity(suspendedHeader))
+            }!!
+            resolvedSuspended.roles.assert().containsExactly("suspended")
+            suspendedPolicy.read(resolvedSuspended, Ownership.TENANT)
+                .allows { if (it == TradeOrderAccess.SALES_OWNER_ID) "member-1" else null }.assert().isFalse()
         }
     }
 

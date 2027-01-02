@@ -61,15 +61,7 @@ class HostAccessResolveCallersTest {
     ) : DecoratingCallerResolver {
         override suspend fun resolve(request: ServerRequest): Caller? {
             val inner = decorated.resolve(request) ?: return null
-            return Caller.of(
-                tenantId = inner.tenantId,
-                scope = inner.scope,
-                subject = "$prefix${inner.subject}",
-                crossScope = inner.crossScope,
-                attributes = inner.attributes,
-                service = inner.service,
-                tenantLevel = inner.tenantLevel,
-            )
+            return inner.toBuilder().subject("$prefix${inner.subject}").build()
         }
     }
 

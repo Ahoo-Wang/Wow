@@ -89,12 +89,18 @@ private const val HEX_CHARS = "0123456789abcdef"
 
 /**
  * The values of [caller]'s claim [name] a policy compares, by a rule and by a closure alike: none when the caller does
- * not hold it, a blank one left out. An identity provider that sends `""` says it has no value: compared as one, it
- * would be the prefix of every value, and equal to an attribute still at its default `""`. Beside other values it is left
- * out alone, and the comparison, negated or not, is with those.
+ * not hold it, a blank one left out. Refuses `"roles"` because roles live on [Caller.roles] rather than
+ * [Caller.attributes]. An identity provider that sends `""` says it has no value: compared as one, it would be the
+ * prefix of every value, and equal to an attribute still at its default `""`. Beside other values it is left out
+ * alone, and the comparison, negated or not, is with those.
  */
-internal fun claimsOf(caller: Caller, name: String): List<String> =
-    caller.attributes[name].orEmpty().filter { it.isNotBlank() }
+internal fun claimsOf(caller: Caller, name: String): List<String> {
+    require(name != Caller.ROLES_ATTRIBUTE) {
+        "A caller's roles are not a claim; use caller.hasRole(role) or caller.roles instead of " +
+            "claim(\"roles\") / claims(\"roles\")."
+    }
+    return caller.attributes[name].orEmpty().filter { it.isNotBlank() }
+}
 
 private fun evaluateComparison(
     rule: AccessRule.Comparison,

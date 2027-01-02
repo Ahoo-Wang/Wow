@@ -55,7 +55,9 @@ import me.ahoo.wow.api.annotation.Poko
  *
  * A caller is the runtime's view of one request; the [Operator] is what a commit records of it ([toOperator]).
  *
- * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ * Fields may be added: construct a fresh caller with [of] and derive one from an existing caller with [toBuilder] so
+ * untouched fields ([roles] — `null` included — [tenantLevel], [crossScope], [attributes], and any field added later)
+ * are preserved; the constructor is internal to Wow.
  */
 @Poko
 class Caller private constructor(
@@ -142,6 +144,13 @@ class Caller private constructor(
      * | `true` | The caller's roles are known and include [role] (`caller.hasRole(role) == true`). |
      * | `false` | The caller's roles are known and do not include [role] (`caller.hasRole(role) == false`). |
      * | `null` | The caller's roles are unknown; neither a positive nor a negated role check grants access. |
+     *
+     * In an [me.ahoo.wow.api.access.AccessPolicy] closure, pass `caller.hasRole(role)` directly to
+     * `allowIf(caller.hasRole(role))` and negate with `not(allowIf(caller.hasRole(role)))` or
+     * `allowIf(caller.hasRole(role)?.not())` (or use declarative `callerHasRole(role)` / `not(callerHasRole(role))`).
+     * Do not collapse `hasRole(role)` with `== true` or `?: false` before negating or in a negative `if (...) denyAll()
+     * else ...` branch, because `null == true` evaluates to `false` and drops the unknown state; an imperative check
+     * that grants when a role is absent must require `caller.hasRole(role) == false`.
      */
     fun hasRole(role: String): Boolean? = roles?.contains(role)
 
@@ -153,6 +162,60 @@ class Caller private constructor(
      */
     val credentialKind: CredentialKind?
         get() = attributes[CREDENTIAL_KIND]?.singleOrNull()?.let(CredentialKind::of)
+
+    /**
+     * A [Builder] initialized from this caller, to derive a caller changing only the named fields while keeping the
+     * rest ([roles] — including `null` — [tenantLevel], [crossScope], [attributes], and any field added later).
+     */
+    fun toBuilder(): Builder = Builder(this)
+
+    /**
+     * Builds a [Caller] derived from an existing one ([toBuilder]), keeping every field not explicitly changed.
+     * Setting a [scope] that names an owner clears [tenantLevel], which an owner rules out; setting [tenantLevel] to
+     * `true` afterwards on an owned scope still fails in [build].
+     */
+    class Builder internal constructor(private val origin: Caller) {
+        private var tenantId: String = origin.tenantId
+        private var scope: Scope = origin.scope
+        private var subject: String? = origin.subject
+        private var crossScope: Boolean = origin.crossScope
+        private var attributes: Map<String, List<String>> = origin.attributes
+        private var service: Boolean = origin.service
+        private var tenantLevel: Boolean = origin.tenantLevel
+        private var roles: Collection<String>? = origin.roles
+
+        fun tenantId(tenantId: String): Builder = apply { this.tenantId = tenantId }
+
+        fun scope(scope: Scope): Builder = apply {
+            this.scope = scope
+            if (scope.ownerId != null) {
+                this.tenantLevel = false
+            }
+        }
+
+        fun subject(subject: String?): Builder = apply { this.subject = subject }
+
+        fun crossScope(crossScope: Boolean): Builder = apply { this.crossScope = crossScope }
+
+        fun attributes(attributes: Map<String, List<String>>): Builder = apply { this.attributes = attributes }
+
+        fun service(service: Boolean): Builder = apply { this.service = service }
+
+        fun tenantLevel(tenantLevel: Boolean): Builder = apply { this.tenantLevel = tenantLevel }
+
+        fun roles(roles: Collection<String>?): Builder = apply { this.roles = roles }
+
+        fun build(): Caller = origin.copyWith(
+            tenantId = tenantId,
+            scope = scope,
+            subject = subject,
+            crossScope = crossScope,
+            attributes = attributes,
+            service = service,
+            tenantLevel = tenantLevel,
+            roles = roles,
+        )
+    }
 
     /**
      * This Caller with the given fields replaced: Wow's own copy, left out of the ABI. A [scope] that names an owner
@@ -201,7 +264,7 @@ class Caller private constructor(
         /** The standard attribute naming the caller's [credentialKind]. */
         const val CREDENTIAL_KIND: String = "credentialKind"
 
-        private const val ROLES_ATTRIBUTE: String = "roles"
+        internal const val ROLES_ATTRIBUTE: String = "roles"
 
         private fun copyAttributes(attributes: Map<String, List<String>>): Map<String, List<String>> =
             if (attributes.isEmpty()) emptyMap() else attributes.mapValues { (_, values) -> values.toList() }

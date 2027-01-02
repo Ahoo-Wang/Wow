@@ -123,7 +123,7 @@ class ViewStoreAuthorizerTest {
         allowed(caller("alice"), rename(Scope(ownerId = "alice"))).assert().isTrue()
         allowed(caller("alice"), rename(Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID))).assert().isFalse()
         allowed(
-            caller("alice").copyWith(roles = null),
+            caller("alice").toBuilder().roles(null).build(),
             rename(Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID)),
         ).assert().isFalse()
         allowed(

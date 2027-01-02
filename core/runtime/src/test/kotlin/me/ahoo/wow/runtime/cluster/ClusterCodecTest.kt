@@ -201,11 +201,15 @@ class ClusterCodecTest {
 
         val illegalAttrsJson = ClusterCodec.mapper.readTree(
             ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)),
-        ) as tools.jackson.databind.node.ObjectNode
-        val wireCaller = illegalAttrsJson["command"]["caller"] as tools.jackson.databind.node.ObjectNode
-        (wireCaller["attributes"] as tools.jackson.databind.node.ObjectNode).putArray("roles").add("teller")
+        ) as ObjectNode
+        val wireCaller = illegalAttrsJson["command"]["caller"] as ObjectNode
+        (wireCaller["attributes"] as ObjectNode).putArray("roles").add("teller")
         val illegalDecoded = ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(illegalAttrsJson))
-        org.junit.jupiter.api.assertThrows<IllegalArgumentException> { illegalDecoded.command.read() }
+        assertThrows<IllegalArgumentException> { illegalDecoded.command.caller!!.caller() }
+            .message.assert().contains("roles")
+        val malformed = ClusterCodec.command(model, illegalDecoded.command) as WireCommand.Malformed
+        malformed.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        malformed.error.message.assert().contains("roles")
     }
 
     @Test

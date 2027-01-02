@@ -605,9 +605,22 @@ public final class me/ahoo/wow/api/caller/Caller {
 	public static final fun ofService (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller;
 	public static final fun owner (Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller;
 	public static final fun owner (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller;
+	public final fun toBuilder ()Lme/ahoo/wow/api/caller/Caller$Builder;
 	public final fun toOperator (Z)Lme/ahoo/wow/api/caller/Operator;
 	public static synthetic fun toOperator$default (Lme/ahoo/wow/api/caller/Caller;ZILjava/lang/Object;)Lme/ahoo/wow/api/caller/Operator;
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/caller/Caller$Builder {
+	public final fun attributes (Ljava/util/Map;)Lme/ahoo/wow/api/caller/Caller$Builder;
+	public final fun build ()Lme/ahoo/wow/api/caller/Caller;
+	public final fun crossScope (Z)Lme/ahoo/wow/api/caller/Caller$Builder;
+	public final fun roles (Ljava/util/Collection;)Lme/ahoo/wow/api/caller/Caller$Builder;
+	public final fun scope (Lme/ahoo/wow/api/aggregate/Scope;)Lme/ahoo/wow/api/caller/Caller$Builder;
+	public final fun service (Z)Lme/ahoo/wow/api/caller/Caller$Builder;
+	public final fun subject (Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller$Builder;
+	public final fun tenantId (Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller$Builder;
+	public final fun tenantLevel (Z)Lme/ahoo/wow/api/caller/Caller$Builder;
 }
 
 public final class me/ahoo/wow/api/caller/Caller$Companion {

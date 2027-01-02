@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.access
 
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.api.caller.Caller
 
 /**
  * The scalar value type of an access attribute referenced by an [AccessRule.Comparison]: [STRING] (including enum
@@ -82,21 +83,35 @@ sealed interface AccessValue {
         override fun toString(): String = "CallerApp"
     }
 
-    /** The first value of the caller's claim [name] that is not blank; a caller without one holds no value of it. */
+    /**
+     * The first value of the caller's claim [name] that is not blank; a caller without one holds no value of it.
+     * `"roles"` is refused because roles live on [Caller.roles] rather than [Caller.attributes] — check roles with
+     * [AccessRule.HasRole] (`callerHasRole(role)`).
+     */
     @Poko
     class CallerClaim(val name: String) : Single {
         init {
             require(name.isNotBlank()) { "A caller claim name is not blank." }
+            require(name != Caller.ROLES_ATTRIBUTE) {
+                "A caller's roles are not a claim; use callerHasRole(role) instead of callerClaim(\"roles\")."
+            }
         }
 
         override fun toString(): String = "CallerClaim($name)"
     }
 
-    /** All values of the caller's claim [name] that are not blank. */
+    /**
+     * All values of the caller's claim [name] that are not blank. `"roles"` is refused because roles live on
+     * [Caller.roles] rather than [Caller.attributes] — check roles with [AccessRule.HasRole] (`callerHasRole(role)`);
+     * comparing an aggregate attribute directly against `caller.roles` is not supported in declarative rules.
+     */
     @Poko
     class CallerClaims(val name: String) : Multiple {
         init {
             require(name.isNotBlank()) { "A caller claim name is not blank." }
+            require(name != Caller.ROLES_ATTRIBUTE) {
+                "A caller's roles are not a claim; use callerHasRole(role) instead of callerClaims(\"roles\")."
+            }
         }
 
         override fun toString(): String = "CallerClaims($name)"

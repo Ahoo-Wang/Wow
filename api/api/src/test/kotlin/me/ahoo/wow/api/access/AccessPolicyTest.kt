@@ -310,6 +310,33 @@ class AccessPolicyTest {
         adminOrOwner.write(vouched, Ownership.OWNER).allows(own).assert().isTrue()
         adminOrOwner.read(vouched, Ownership.OWNER).allows(others).assert().isFalse()
         adminOrOwner.write(vouched, Ownership.OWNER).allows(others).assert().isFalse()
+
+        // Imperative negative branch requiring == false also fails closed when roles are unknown.
+        val notSuspended = accessPolicy<DocumentState> {
+            readWrite { caller ->
+                if (caller.hasRole("suspended") == false) ownerAndSpace(caller) else denyAll()
+            }
+        }
+        notSuspended.read(vouched, Ownership.OWNER).allows(own).assert().isFalse()
+        notSuspended.read(knownEmpty, Ownership.OWNER).allows(own).assert().isTrue()
+        notSuspended.read(knownEmpty.toBuilder().roles(listOf("suspended")).build(), Ownership.OWNER)
+            .allows(own).assert().isFalse()
+    }
+
+    @Test
+    fun `reading roles as a claim in a closure is refused with a fix hint`() {
+        val singleClaim = accessPolicy<DocumentState> {
+            readWrite { caller -> DocumentStateAccess.DEPARTMENT eq caller.claim("roles") }
+        }
+        val multiClaim = accessPolicy<DocumentState> {
+            readWrite { caller -> DocumentStateAccess.DEPARTMENT isIn caller.claims("roles") }
+        }
+        listOf(bob, vouched).forEach { caller ->
+            assertThrownBy<IllegalArgumentException> { singleClaim.read(caller, Ownership.OWNER) }
+                .hasMessageContaining("hasRole")
+            assertThrownBy<IllegalArgumentException> { multiClaim.read(caller, Ownership.OWNER) }
+                .hasMessageContaining("hasRole")
+        }
     }
 
     @Test

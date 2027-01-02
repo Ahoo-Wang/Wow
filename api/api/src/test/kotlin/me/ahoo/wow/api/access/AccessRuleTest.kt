@@ -459,4 +459,18 @@ class AccessRuleTest {
             AccessValue.CallerApp,
         ).forEach { it.toString().assert().isNotBlank() }
     }
+
+    @Test
+    fun `reading roles as a declarative claim is refused at rule construction with a fix hint`() {
+        assertThrownBy<IllegalArgumentException> { AccessValue.CallerClaim("roles") }
+            .hasMessageContaining("callerHasRole")
+        assertThrownBy<IllegalArgumentException> { AccessValue.CallerClaims("roles") }
+            .hasMessageContaining("callerHasRole")
+        assertThrownBy<IllegalArgumentException> {
+            accessPolicy<DocumentState> { readWrite(DocumentStateAccess.DEPARTMENT eq callerClaim("roles")) }
+        }.hasMessageContaining("callerHasRole")
+        assertThrownBy<IllegalArgumentException> {
+            accessPolicy<DocumentState> { readWrite(DocumentStateAccess.DEPARTMENT isIn callerClaims("roles")) }
+        }.hasMessageContaining("callerHasRole")
+    }
 }

@@ -28,10 +28,14 @@ import me.ahoo.wow.api.caller.Caller
  * only where the policy compares them, so a policy that keeps the aggregates to their owner and space says so
  * ([AccessScope.ownerAndSpace]).
  *
- * It decides neither way ([AccessPredicate.Unknown]) by a role of a caller whose roles are not known
- * ([Caller.roles] is `null`, [Caller.hasRole] is `null`), whether written as a rule (`callerHasRole(role)`) or a
- * closure (`allowIf(caller.hasRole(role))`), so neither a positive nor a negated role check grants while the rest of
- * the policy still decides.
+ * A declarative `callerHasRole(role)` rule or a closure passing `caller.hasRole(role)` directly to
+ * `allowIf(caller.hasRole(role))` (and negating with `not(allowIf(caller.hasRole(role)))` or
+ * `allowIf(caller.hasRole(role)?.not())`) yields [AccessPredicate.Unknown] when the caller's roles are not known
+ * ([Caller.roles] is `null`, [Caller.hasRole] is `null`), so neither a positive nor a negated role predicate grants
+ * while the rest of the policy (such as `anyOf(..., ownerAndSpace(caller))`) still decides. Collapsing
+ * `caller.hasRole(role)` to a plain `Boolean` (`== true` / `?: false`) inside a closure loses the `null` state, so
+ * closures must keep role checks in `Boolean?` / `AccessPredicate` form or require `caller.hasRole(role) == false`
+ * when granting on a role's absence.
  */
 class AccessPolicy<S : Any> @InternalWowApi constructor(
     val stateType: Class<S>,
@@ -337,7 +341,9 @@ class AccessScope<S : Any> internal constructor(internal val ownership: Ownershi
 
     /**
      * Every aggregate when [condition] is `true`, none when `false`, and [AccessPredicate.Unknown] (which grants
-     * neither positively nor under [not]) when `null`: a condition on the caller alone, such as [Caller.hasRole].
+     * neither positively nor under [not]) when `null`: a condition on the caller alone, such as
+     * `allowIf(caller.hasRole("auditor"))` or `not(allowIf(caller.hasRole("suspended")))`. Pass `caller.hasRole(...)`
+     * directly rather than collapsing it with `== true` before negating.
      */
     fun allowIf(condition: Boolean?): AccessPredicate = when (condition) {
         true -> AccessPredicate.Allowed
@@ -351,10 +357,16 @@ class AccessScope<S : Any> internal constructor(internal val ownership: Ownershi
     /** No aggregate: `write { denyAll() }` for one no caller changes. */
     fun denyAll(): AccessPredicate = AccessPredicate.Denied
 
-    /** The first value of the caller's claim [name] that is not blank, or null when the caller holds none. */
+    /**
+     * The first value of the caller's claim [name] that is not blank, or null when the caller holds none. Refuses
+     * `"roles"` — use [Caller.hasRole] or [Caller.roles].
+     */
     fun Caller.claim(name: String): String? = claimsOf(this, name).firstOrNull()
 
-    /** The values of the caller's claim [name], a blank one left out: none when the caller does not hold it. */
+    /**
+     * The values of the caller's claim [name], a blank one left out: none when the caller does not hold it. Refuses
+     * `"roles"` — use [Caller.hasRole] or [Caller.roles].
+     */
     fun Caller.claims(name: String): List<String> = claimsOf(this, name)
 
     /**

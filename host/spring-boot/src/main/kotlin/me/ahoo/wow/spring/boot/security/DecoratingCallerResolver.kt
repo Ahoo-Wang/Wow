@@ -22,6 +22,10 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * A resolver that answers through another one, [decorated], narrowing or completing its callers (a service's reserved
  * scopes, its sign-in): the request's credentials are still [decorated]'s, so what the host declares of them, the
  * OpenAPI security schemes ([WowOpenApiSecurity.of]), is [decorated]'s too.
+ *
+ * Derive callers with [Caller.toBuilder] rather than rebuilding via [Caller.of] so untouched fields ([Caller.roles] —
+ * including `null` — [Caller.tenantLevel], [Caller.crossScope], [Caller.attributes], and any field added later) are
+ * never silently dropped.
  */
 interface DecoratingCallerResolver : CallerResolver {
     /**

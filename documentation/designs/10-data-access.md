@@ -4,7 +4,7 @@
 
 ## 数据权限
 
-访问属性是状态上标了 `@Access` 的成员，加上内置的归属与空间。服务给一种聚合至多一份 `AccessPolicy`，分读与写，拿它们与调用方的声明比。没给策略的用默认规则 `ScopeAccess`，它看来者的归属：作用域写了的，就比；没写而说了能碰整个租户的，不比；没写也没说的，只够得着不记归属的。以服务身份行事的，与没写归属的 `crossScope`，都算说了。空间写了才比；归租户所有的聚合不记归属，只比空间。没写也没说的，也读不到没盖过归属的事件，与没有归属列、也没绑定访问来源的数据集。给了策略，默认规则就不再比，要留着得自己写上 `ownerAndSpace`；标了 `@Access` 却没给策略，拒绝启动。缺的声明与缺的值，比出来两头都不成立，取反也不放行；由不含角色的事实重建的调用方（`Wow-Call`、`Command.recordedCaller`）的 `roles` 为 `null`（`hasRole` 答 `null`），声明式 `callerHasRole` 与 `allowIf(caller.hasRole(...))` 均判 `Unknown`，取反亦不放行；只有 `isNull()` 对空值成立，记录里没盖过这个属性的，它也不成立。
+访问属性是状态上标了 `@Access` 的成员，加上内置的归属与空间。服务给一种聚合至多一份 `AccessPolicy`，分读与写，拿它们与调用方的声明比。没给策略的用默认规则 `ScopeAccess`，它看来者的归属：作用域写了的，就比；没写而说了能碰整个租户的，不比；没写也没说的，只够得着不记归属的。以服务身份行事的，与没写归属的 `crossScope`，都算说了。空间写了才比；归租户所有的聚合不记归属，只比空间。没写也没说的，也读不到没盖过归属的事件，与没有归属列、也没绑定访问来源的数据集。给了策略，默认规则就不再比，要留着得自己写上 `ownerAndSpace`；标了 `@Access` 却没给策略，拒绝启动。缺的声明与缺的值，比出来两头都不成立，取反也不放行；由不含角色的事实重建的调用方（`Wow-Call`、`Command.recordedCaller`）的 `roles` 为 `null`（`hasRole` 答 `null`），声明式 `callerHasRole` 与 `allowIf(caller.hasRole(...))` 均判 `Unknown`，取反亦不放行；`"roles"` 不得作为属性或声明读取（`Caller`、`claim`/`claims` 与 `callerClaim`/`callerClaims` 均拒绝，声明式规则只通过 `callerHasRole` 检查角色，不支持直接拿聚合属性与 `caller.roles` 比较）；只有 `isNull()` 对空值成立，记录里没盖过这个属性的，它也不成立。
 
 | 入口 | 拿什么比 | 不放行时 |
 |---|---|---|

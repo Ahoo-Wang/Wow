@@ -62,14 +62,9 @@ class PublicCallersParityTest {
     ) : DecoratingCallerResolver {
         override suspend fun resolve(request: ServerRequest): Caller? {
             val base = decorated.resolve(request) ?: return null
-            return Caller(
-                tenantId = base.tenantId,
-                scope = base.scope,
-                subject = base.subject,
-                crossScope = base.crossScope,
-                attributes = base.attributes + ("decorated" to listOf(tag)),
-                service = base.service,
-            )
+            return base.toBuilder()
+                .attributes(base.attributes + ("decorated" to listOf(tag)))
+                .build()
         }
     }
 
