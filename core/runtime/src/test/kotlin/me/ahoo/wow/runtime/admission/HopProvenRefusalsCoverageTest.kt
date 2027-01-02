@@ -64,6 +64,7 @@ import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.command.CommandIntake
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.schedule.ShardedJobs
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.ExecutionDeadline
 import me.ahoo.wow.runtime.wait.KnownAnswer
@@ -172,7 +173,7 @@ class HopProvenRefusalsCoverageTest {
             ),
             committed = CommittedRequests.of(log),
             policies = WritePolicies.NONE,
-            shardedJobs = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to 2)),
+            fanOut = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to 2)),
         )
         try {
             // Unsharded invalid job name: own call proves at COMMITTED; external caller stays ACCEPTED.

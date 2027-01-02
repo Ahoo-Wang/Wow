@@ -24,6 +24,7 @@ import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.runtime.FanOutExecution
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.CommandRelay
 import me.ahoo.wow.runtime.wait.KnownAnswer
@@ -144,8 +145,8 @@ internal sealed interface Admission {
         val transformedFrom: TransformedFrom?,
         /** The synchronous call the command came with, from a service identity. */
         val call: CallContext? = null,
-        /** Per-partition commands when [command] addresses a sharded job by its name; empty otherwise. */
-        val shards: List<Command<*>> = emptyList(),
+        /** Expanded fan-out execution when [command] fans out through [me.ahoo.wow.runtime.CommandFanOut]; null otherwise. */
+        val fanOut: FanOutExecution? = null,
         /** The answer to [command], which then does not run: its request committed before ([TransformedRetries]). */
         val known: KnownAnswer? = null,
     ) : Admission, Transformed

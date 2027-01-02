@@ -29,7 +29,6 @@ import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.admission.PeerCommands
-import me.ahoo.wow.runtime.admission.ShardedJobs
 import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.CommandRouter
@@ -56,6 +55,7 @@ import me.ahoo.wow.runtime.ledger.LedgerPublisher
 import me.ahoo.wow.runtime.ledger.LedgerPublishing
 import me.ahoo.wow.runtime.manifest.ManifestCheck
 import me.ahoo.wow.runtime.schedule.ScheduleJobRuntime
+import me.ahoo.wow.runtime.schedule.ShardedJobs
 import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.snapshot.SnapshotStatus
 import me.ahoo.wow.runtime.source.TopicSubscriptions
@@ -420,7 +420,7 @@ internal class NodeAssembly(
         detachedContext = wiring.contextOf(Component.NODE, "gateway"),
         // Its ports may be up before it starts, the internal one first: nothing is admitted until the start (#7310).
         started = false,
-        shardedJobs = ShardedJobs.of(jobs, contexts.mapValues { it.value.log.partitions }),
+        fanOut = ShardedJobs.of(jobs, contexts.mapValues { it.value.log.partitions }),
     )
 
     /**

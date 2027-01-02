@@ -21,10 +21,8 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
-import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.AggregateOwnFailure
@@ -202,32 +200,6 @@ internal class RefusalProofs(
             ref.isAssigned ||
             (creation != Creation.NONE && !model.idFromBody(type.type) && model.idSource != AggregateIdSource.OWNER)
         return if (locatable) admit(model, type, drafted, error, facts, call) else refused
-    }
-
-    /** Refuses or proves an invalid job name / sharded job problem at step 7 of [CommandGateway]. */
-    suspend fun jobRefusal(
-        job: Boolean,
-        sharded: ShardedJobs.Entry?,
-        request: ServerCommandRequest,
-        command: Resolved,
-        drafted: Command<*>,
-        facts: Facts,
-        call: CallContext?,
-    ): Admission? {
-        if (job && !ScheduleJobs.isJobName(facts.ref.id)) {
-            val refused = facts.refuse(
-                FrameworkCodes.SCHEDULE_JOB_INVALID,
-                "A job command addresses a job by its name, not ${facts.ref.id}.",
-            )
-            return if (request.derived && facts.transformedFrom == null) {
-                admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
-            } else {
-                refused
-            }
-        }
-        // Sharded jobs commit under per-shard refs/requestIds, so parent-ref lane proof cannot settle them.
-        return sharded?.let { ShardedJobs.problemOf(facts.ref, command.body, request.expectedVersion, it) }
-            ?.let { (code, message) -> facts.refuse(code, message) }
     }
 
     private fun knownRefusal(

@@ -84,8 +84,6 @@ object SwallowerRules {
     /** The functions that take a lambda and do not throw what it failed with, by path and name: where it goes. */
     val SWALLOWERS: Map<Pair<String, String>, String> = mapOf(
         ("$RUNTIME/access/WalkFailures.kt" to "attempt") to "kept, and thrown once the other types are done",
-        ("$RUNTIME/admission/ShardedJobs.kt" to "runShards") to
-            "returned per shard in the caller's manual job run result",
         ("$RUNTIME/binding/DetailedRemoteSends.kt" to "publishBatch") to
             "records remote send failures in the caller's DetailedExecuted report",
         ("$RUNTIME/binding/DetailedRemoteSends.kt" to "sendContextBatch") to
@@ -116,6 +114,8 @@ object SwallowerRules {
             "warned of as it starts and told as it ends; the sample names what it could not read",
         ("$RUNTIME/freshness/ReadFreshnessSampler.kt" to "read") to
             "warned of as it starts and told as it ends; affected query models answer Wow-Freshness: unknown",
+        ("$RUNTIME/schedule/ShardedJobs.kt" to "runShards") to
+            "returned per shard in the caller's manual job run result",
         ("$RUNTIME/snapshot/SnapshotRefreshes.kt" to "refreshed") to "reported, for the node's `loops` health to name",
         ("$RUNTIME/source/TopicIncarnations.kt" to "unadoptedAtStart") to
             "judged again before the topic is first read, and refused then",

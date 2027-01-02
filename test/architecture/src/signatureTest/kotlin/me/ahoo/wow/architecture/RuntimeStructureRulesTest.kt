@@ -47,6 +47,12 @@ class RuntimeStructureRulesTest {
     }
 
     @Test
+    fun `runtime admission package should not reference ScheduleJobs`() {
+        runtimeClasses.isEmpty().assert().isFalse()
+        RuntimeStructureRules.admissionDoesNotReferenceScheduleJobsRule().check(runtimeClasses)
+    }
+
+    @Test
     fun `packageCyclesRule should catch a synthetic package cycle`() {
         val classes = ClassFileImporter().importClasses(Alpha::class.java, Beta::class.java)
         RuntimeStructureRules.packageCyclesRule("me.ahoo.wow.runtime.archfixture.(*)..")

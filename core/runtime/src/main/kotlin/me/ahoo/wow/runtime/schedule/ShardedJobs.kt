@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.runtime.admission
+package me.ahoo.wow.runtime.schedule
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.async
@@ -20,6 +20,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
@@ -32,41 +33,70 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.RescheduleJob
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
-import me.ahoo.wow.runtime.wait.ResultCodes
-import me.ahoo.wow.runtime.wait.StreamedWait
-import me.ahoo.wow.runtime.wait.WaitCoordinator
-import me.ahoo.wow.runtime.wait.admissionRejected
-import me.ahoo.wow.runtime.wait.commandFunction
+import me.ahoo.wow.runtime.CommandFanOut
+import me.ahoo.wow.runtime.FanOutExecution
+import me.ahoo.wow.runtime.FanOutRefusal
 import me.ahoo.wow.runtime.wait.correlationId
 import me.ahoo.wow.runtime.wait.failedAfterAcceptance
-import me.ahoo.wow.runtime.wait.reachedResult
 import me.ahoo.wow.spi.Fatals
-import me.ahoo.wow.spi.observation.ObservedEvent
-import me.ahoo.wow.spi.observation.Observer
 import java.security.MessageDigest
 import java.time.Clock
 import java.util.HexFormat
 
 /**
- * The [JobScope.SHARDED] jobs of a node's contexts and the partition counts of their logs, so [CommandGateway] can map
- * a public job command addressed by the job's name to every partition's internal shard instance
- * ([ScheduleJobModel.shardRef]) without exposing partitions on the public surface; and the scope of every job of those
- * contexts ([scopeOf]), so that a port tells a job of the whole service from a tenant's own.
+ * The [JobScope.SHARDED] jobs of a node's contexts and the partition counts of their logs, implementing [CommandFanOut]
+ * so admission can map a public job command addressed by the job's name to every partition's internal shard instance
+ * ([ScheduleJobModel.shardRef]) without importing `ScheduleJobs` or exposing partitions on the public surface; and the
+ * scope of every job of those contexts ([jobScopeOf]), so that a port tells a job of the whole service from a tenant's
+ * own.
  */
 @InternalWowApi
 class ShardedJobs private constructor(
     private val jobs: Map<Pair<String, String>, Entry>,
     private val scopes: Map<Pair<String, String>, JobScope>,
-) {
+) : CommandFanOut {
     internal class Entry(val job: ScheduleJob, val partitions: Int)
 
     internal fun find(context: String, job: String): Entry? = jobs[context to job]
 
     /** Whom [job] of [context] runs for, or null for a name none of the context's jobs has. */
-    internal fun scopeOf(context: String, job: String): JobScope? = scopes[context to job]
+    override fun jobScopeOf(context: String, job: String): JobScope? = scopes[context to job]
+
+    override fun fansOut(type: AggregateType, id: String, commandName: String?): Boolean =
+        isJobCommand(type, commandName) && find(type.context, id) != null
+
+    override fun validate(
+        ref: AggregateRef,
+        commandName: String,
+        body: Any,
+        expectedVersion: Int?,
+    ): FanOutRefusal? {
+        if (!isJobCommand(ref.type, commandName)) return null
+        if (!ScheduleJobs.isJobName(ref.id)) {
+            return FanOutRefusal(
+                FrameworkCodes.SCHEDULE_JOB_INVALID,
+                "A job command addresses a job by its name, not ${ref.id}.",
+                provable = true,
+            )
+        }
+        val entry = find(ref.type.context, ref.id) ?: return null
+        val (code, message) = problemOf(ref, body, expectedVersion, entry) ?: return null
+        return FanOutRefusal(code, message, provable = false)
+    }
+
+    override fun expand(parent: Command<*>, commandName: String, nextId: () -> String): FanOutExecution? {
+        if (!isJobCommand(parent.ref.type, commandName)) return null
+        val entry = find(parent.ref.type.context, parent.ref.id) ?: return null
+        val shards = shardCommands(parent, entry, nextId)
+        return FanOutExecution { function, clock, fallbackHop, execute ->
+            val results = runShards(parent, shards, function, clock, fallbackHop, execute)
+            aggregate(parent, shards, function, results, clock.millis(), fallbackHop)
+        }
+    }
 
     @InternalWowApi
     companion object {
@@ -91,6 +121,9 @@ class ShardedJobs private constructor(
             val scopes = jobs.flatMap { (context, contextJobs) -> contextJobs.map { (context to it.name) to it.scope } }
             return ShardedJobs(entries, scopes.toMap())
         }
+
+        private fun isJobCommand(type: AggregateType, commandName: String?): Boolean =
+            type.name == ScheduleJobs.AGGREGATE && commandName != ScheduleJobs.TICK_JOB
 
         /**
          * Why a public job command cannot act on the sharded job [entry] before fanning out; null when it can.
@@ -223,45 +256,6 @@ class ShardedJobs private constructor(
                     )
                 }
             }
-        }
-
-        /**
-         * Dispatches [admission], a sharded job command addressed by the job's name, to all its per-partition shard
-         * instances through [execute] and emits the aggregated result back on the job's ref. Any non-fatal failure
-         * from a shard becomes that shard's FAILED result before results are combined (#6817, #10419).
-         */
-        internal suspend fun dispatch(
-            coordinator: WaitCoordinator,
-            admission: Admission.Admitted,
-            accepted: CommandResult?,
-            streaming: Boolean,
-            observer: Observer,
-            clock: Clock,
-            execute: suspend (Command<*>) -> CommandResult,
-            emit: suspend (CommandResult) -> Unit,
-        ) {
-            val parent = admission.command
-            val function = commandFunction(admission.model, parent)
-            if (accepted != null) {
-                emit(accepted)
-                return
-            }
-            if (admission.call != null) {
-                val results = runShards(parent, admission.shards, function, clock, execute = execute)
-                emit(aggregate(parent, admission.shards, function, results, clock.millis()))
-                return
-            }
-            coordinator.validatePlan(parent)?.let { reason ->
-                observer.observed(ObservedEvent.Refused(parent.ref.type, ResultCodes.WAIT_INVALID))
-                emit(admissionRejected(parent, function, ResultCodes.WAIT_INVALID, reason, clock.millis()))
-                return
-            }
-            if (streaming) {
-                currentCoroutineContext()[StreamedWait]?.accepted?.invoke()
-                emit(reachedResult(parent, function, Hop.accepted(parent.ref.type.context), clock.millis()))
-            }
-            val results = runShards(parent, admission.shards, function, clock, execute = execute)
-            emit(aggregate(parent, admission.shards, function, results, clock.millis()))
         }
 
         /**

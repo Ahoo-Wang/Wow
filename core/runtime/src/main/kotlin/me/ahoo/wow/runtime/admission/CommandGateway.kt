@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -40,7 +41,6 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.JobScope
-import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
@@ -48,6 +48,8 @@ import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.RejectionLog
 import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.kernel.WritePolicies
+import me.ahoo.wow.runtime.CommandFanOut
+import me.ahoo.wow.runtime.FanOutExecution
 import me.ahoo.wow.runtime.ZeroAwaitingCounter
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.BodyId
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.OwnId
@@ -60,9 +62,13 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.operatorOf
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.ownId
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.wait.KnownAnswer
+import me.ahoo.wow.runtime.wait.ResultCodes
+import me.ahoo.wow.runtime.wait.StreamedWait
 import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.runtime.wait.admissionRejected
 import me.ahoo.wow.runtime.wait.commandFunction
 import me.ahoo.wow.runtime.wait.isAcceptedOnly
+import me.ahoo.wow.runtime.wait.reachedResult
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -200,8 +206,8 @@ class CommandGateway @InternalWowApi constructor(
     private val peers: PeerCommands? = null,
     /** Whether it admits commands from the start; a node's gateway does not until the node is ready to join. */
     started: Boolean = true,
-    /** The jobs per context, the sharded ones with their log partition counts, so job routes address a job by name. */
-    private val shardedJobs: ShardedJobs = ShardedJobs.NONE,
+    /** Boundary port for commands that fan out to multiple child instances under one public address. */
+    private val fanOut: CommandFanOut = CommandFanOut.NONE,
 ) {
     /**
      * Whether one of the node's authorizers decides Wow's operational commands
@@ -220,7 +226,7 @@ class CommandGateway @InternalWowApi constructor(
      * command to a job of the whole service from a caller confined to one tenant, before an authorizer is asked.
      */
     @InternalWowApi
-    fun jobScopeOf(context: String, job: String): JobScope? = shardedJobs.scopeOf(context, job)
+    fun jobScopeOf(context: String, job: String): JobScope? = fanOut.jobScopeOf(context, job)
 
     private val creations = CreationIds(ids, committed)
     private val refusalResolver = RefusalResolver(creations)
@@ -245,7 +251,7 @@ class CommandGateway @InternalWowApi constructor(
 
     private val callRetries = CallRetries(
         registry, transformations.transformers.keys, tenants, this.authorizer, policies, refusalResolver,
-        this.coordinators, transformedRetries, refusalProofs, shardedJobs,
+        this.coordinators, transformedRetries, refusalProofs, fanOut,
     )
 
     /** Whether the node admits commands now, by its state; the node's lifecycle opens it once the node can join. */
@@ -313,11 +319,12 @@ class CommandGateway @InternalWowApi constructor(
                 val tagged: suspend (CommandResult) -> Unit = {
                     emit(if (from == null) it else it.copyWith(transformedFrom = from))
                 }
-                if (admission.shards.isNotEmpty()) {
-                    val run: suspend (Command<*>) -> CommandResult = { shard ->
-                        traced(trace) { executeAdmitted(coordinator, admission.model, shard, admission.call) }
+                val expanded = admission.fanOut
+                if (expanded != null) {
+                    val run: suspend (Command<*>) -> CommandResult = { child ->
+                        traced(trace) { executeAdmitted(coordinator, admission.model, child, admission.call) }
                     }
-                    ShardedJobs.dispatch(coordinator, admission, accepted, streaming, observer, clock, run, tagged)
+                    dispatchFanOut(coordinator, admission, expanded, accepted, streaming, run, tagged)
                     return
                 }
                 val call = admission.call
@@ -338,6 +345,39 @@ class CommandGateway @InternalWowApi constructor(
         }
     }
 
+    /** Dispatches a fanning-out command to all child instances and emits the aggregated result on the parent ref. */
+    private suspend fun dispatchFanOut(
+        coordinator: WaitCoordinator,
+        admission: Admission.Admitted,
+        expanded: FanOutExecution,
+        accepted: CommandResult?,
+        streaming: Boolean,
+        execute: suspend (Command<*>) -> CommandResult,
+        emit: suspend (CommandResult) -> Unit,
+    ) {
+        val parent = admission.command
+        val function = commandFunction(admission.model, parent)
+        val committedHop = Hop.committed(parent.ref.type.context)
+        if (accepted != null) {
+            emit(accepted)
+            return
+        }
+        if (admission.call != null) {
+            emit(expanded.run(function, clock, committedHop, execute))
+            return
+        }
+        coordinator.validatePlan(parent)?.let { reason ->
+            observer.observed(ObservedEvent.Refused(parent.ref.type, ResultCodes.WAIT_INVALID))
+            emit(admissionRejected(parent, function, ResultCodes.WAIT_INVALID, reason, clock.millis()))
+            return
+        }
+        if (streaming) {
+            currentCoroutineContext()[StreamedWait]?.accepted?.invoke()
+            emit(reachedResult(parent, function, Hop.accepted(parent.ref.type.context), clock.millis()))
+        }
+        emit(expanded.run(function, clock, committedHop, execute))
+    }
+
     /** The results of [admission]'s command as its wait reaches them: executed, or answered as it is known. */
     private fun streamed(coordinator: WaitCoordinator, admission: Admission.Admitted): Flow<CommandResult> =
         admission.known?.let { coordinator.answer(admission.model, admission.command, it) }
@@ -355,15 +395,13 @@ class CommandGateway @InternalWowApi constructor(
             it.call == null && it.known == null && it.command.wait.isAcceptedOnly
         }?.let {
             val coordinator = coordinators.getValue(it.command.ref.type.context)
-            if (it.shards.isEmpty()) {
+            val expanded = it.fanOut
+            if (expanded == null) {
                 coordinator.accept(it.model, it.command, detached)
             } else {
                 val function = commandFunction(it.model, it.command)
                 val acceptedHop = Hop.accepted(it.command.ref.type.context)
-                val results = ShardedJobs.runShards(it.command, it.shards, function, clock, acceptedHop) { shard ->
-                    coordinator.accept(it.model, shard, detached)
-                }
-                ShardedJobs.aggregate(it.command, it.shards, function, results, clock.millis(), acceptedHop)
+                expanded.run(function, clock, acceptedHop) { child -> coordinator.accept(it.model, child, detached) }
             }
         }
         is Admission.Relayed -> admission.takeIf { it.command.wait.isAcceptedOnly }?.let { (command, function, relay) ->
@@ -647,14 +685,13 @@ class CommandGateway @InternalWowApi constructor(
         val caller = callerOf(request, sender, facts.ref, scope)
         val targetCoordinator = coordinators.getValue(facts.ref.type.context)
         val drafted = commandOf(request, facts, command, scope, operator, caller, targetCoordinator.options)
-        val job = command.model.type.name == ScheduleJobs.AGGREGATE && command.type.name != ScheduleJobs.TICK_JOB
-        val sharded = if (job) shardedJobs.find(facts.ref.type.context, facts.ref.id) else null
+        val fansOut = fanOut.fansOut(facts.ref.type, facts.ref.id, command.type.name)
         val violations = validators.violationsOf { candidateOf(command, facts.ref, scope, operator, caller) }
         if (violations.isNotEmpty()) {
             val invalid = "${command.type.name} is invalid."
             val refused = facts.refuse(FrameworkCodes.COMMAND_INVALID, invalid, violations = violations)
-            // Sharded jobs commit under per-shard refs/requestIds, never under the parent job ref (#11185).
-            if (!facts.sentBefore || sharded != null || facts.withheld) return refused
+            // Fanning-out commands commit under per-child refs/requestIds, never under the parent ref (#11185).
+            if (!facts.sentBefore || fansOut || facts.withheld) return refused
             if (request.derived && facts.transformedFrom == null) {
                 return refusalProofs.admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
             }
@@ -669,12 +706,19 @@ class CommandGateway @InternalWowApi constructor(
         }
         if (facts.withheld) return facts.refuseWithheld()
         // 7. The command. Only now is a claim written, for the id of a creation that names none.
-        refusalProofs.jobRefusal(job, sharded, request, command, drafted, facts, call)?.let { return it }
+        fanOut.validate(facts.ref, command.type.name, command.body, request.expectedVersion)?.let { problem ->
+            val refused = facts.refuse(problem.code, problem.message)
+            return if (problem.provable && request.derived && facts.transformedFrom == null) {
+                refusalProofs.admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
+            } else {
+                refused
+            }
+        }
         val admitted = creations.assign(command.model, drafted)
             ?: return CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
         facts.ref = admitted.ref
-        val shards = sharded?.let { ShardedJobs.shardCommands(admitted, it, ids.global::next) }.orEmpty()
-        return Admission.Admitted(command.model, admitted, facts.transformedFrom, call, shards)
+        val expanded = fanOut.expand(admitted, command.type.name, ids.global::next)
+        return Admission.Admitted(command.model, admitted, facts.transformedFrom, call, expanded)
     }
 
     @InternalWowApi
