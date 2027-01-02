@@ -268,6 +268,20 @@ class StateEventJsonTest {
                 )
             }.message().contains("schemaFingerprint")
         }
+        listOf("\"{}\"", "\"$canary\"", "[]", "[1]", "123", "1.5", "true", "false").forEach { nonObject ->
+            assertThrownBy<MismatchedInputException> {
+                WowJson.mapper.readValue(
+                    """{"name":"shop.order.Placed","revision":1,"body":$nonObject}""",
+                    StateEventPayload::class.java,
+                )
+            }.message().contains("body").doesNotContain(canary)
+            assertThrownBy<MismatchedInputException> {
+                WowJson.mapper.readValue(
+                    """{"version":1,"schemaFingerprint":"f","state":$nonObject}""",
+                    PublishedState::class.java,
+                )
+            }.message().contains("state").doesNotContain(canary)
+        }
     }
 
     @Test

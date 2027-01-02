@@ -33,7 +33,8 @@ import tools.jackson.databind.node.ObjectNode
  * refused, as one missing a field is. An event whose stored position is not its place in the record's events, as an
  * earlier one of its commit was retired, holds it in `index`, after `body`: an integer from 0, else it is refused;
  * absent or null otherwise. Each field is read as the kind it is written in, never coerced ([StrictReads]): a
- * `revision` of `1.9` or `"2"` is refused, naming the field and quoting no value.
+ * `revision` of `1.9` or `"2"` is refused, and so is a `body` or a `state` that is no JSON object, naming the field and
+ * quoting no value.
  *
  * One made from its JSON text ([StateEventPayload.ofText], [PublishedState.ofText]) is written with that text as it is
  * ([JsonGenerator.writeRawValue]) when the generator writes JSON text to an output ([JsonGeneratorBase]): the codec's
@@ -95,6 +96,10 @@ internal object StateEventJson {
     private fun intOf(p: JsonParser, value: JsonNode, owner: Class<*>, field: String): Int =
         StrictReads.intOf(value) { kind -> throw mismatch(p, owner, field, Int::class.java, kind) }
 
+    /** The JSON object [value], the [field] of an [owner], is. */
+    private fun objectFieldOf(p: JsonParser, value: JsonNode, owner: Class<*>, field: String): ObjectNode =
+        StrictReads.objectOf(value) { kind -> throw mismatch(p, owner, field, ObjectNode::class.java, kind) }
+
     /** The failure of an [owner]'s [field], read as [target], that holds a value of [kind]: it quotes no value. */
     private fun mismatch(
         p: JsonParser,
@@ -127,7 +132,7 @@ internal object StateEventJson {
             return StateEventPayload(
                 stringOf(p, required(ctxt, node, NAME, type), type, NAME),
                 intOf(p, required(ctxt, node, REVISION, type), type, REVISION),
-                required(ctxt, node, BODY, type),
+                objectFieldOf(p, required(ctxt, node, BODY, type), type, BODY),
                 indexOf(p, ctxt, node),
             )
         }
@@ -161,7 +166,7 @@ internal object StateEventJson {
             return PublishedState(
                 intOf(p, required(ctxt, node, VERSION, type), type, VERSION),
                 stringOf(p, required(ctxt, node, SCHEMA_FINGERPRINT, type), type, SCHEMA_FINGERPRINT),
-                required(ctxt, node, STATE, type),
+                objectFieldOf(p, required(ctxt, node, STATE, type), type, STATE),
             )
         }
     }
