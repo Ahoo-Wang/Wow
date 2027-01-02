@@ -11,9 +11,23 @@
  * limitations under the License.
  */
 
-import { classifyThrownSubmit } from './submitErrorClassifier.js';
+import {
+  type CommandFailedError,
+  type CommandRejectedError,
+  FrameworkErrorCodes,
+  isCommandFailedError,
+  isCommandRejectedError,
+  isWowProblemError,
+  mayHaveCommitted,
+  readProblem,
+  WowProblemError,
+} from '@ahoo-wang/wow-client/errors';
+import { isActionInputError } from '@ahoo-wang/wow-view-engine';
 import { CHECK_UNKNOWN_HINT, isRecordObject } from './text.js';
 import type { FormSubmitResult } from './types.js';
+
+type FailedSubmitResult = Extract<FormSubmitResult, { readonly ok: false }>;
+type WowError = WowProblemError | CommandRejectedError | CommandFailedError;
 
 /** What to do next, by the code a submission was refused with. */
 const SUBMIT_RESULT_HINTS: Readonly<Record<string, string>> = {
@@ -45,11 +59,49 @@ const NOT_STARTED_HINT =
   'The records in data.notStarted were not started, and the open form does not cover them: run the action again for them only if the user asks.';
 
 const ABORT_SETTLE_GRACE_MS = 50;
+const MAX_CAUSE_DEPTH = 8;
+const UNANSWERED_NAMES = new Set([
+  'AbortError',
+  'TimeoutError',
+  'FetchTimeoutError',
+]);
+const FOREIGN_KEYS = [
+  'problem',
+  'result',
+  'response',
+  'exchange',
+  'errors',
+] as const;
+const REFUSAL_CODES: Readonly<Record<number, FailedSubmitResult['code']>> = {
+  400: 'validation_failed',
+  401: 'forbidden',
+  403: 'forbidden',
+  404: 'not_found',
+  409: 'conflict',
+  412: 'conflict',
+};
+const GENERIC_REFUSED_MESSAGES: Readonly<Record<string, string>> = {
+  validation_failed: 'The form submission was rejected due to invalid input.',
+  forbidden: 'The form submission was forbidden.',
+  not_found: 'The target resource for this form submission was not found.',
+  conflict: 'The form submission conflicted with the current state.',
+  rejected: 'The form submission was rejected.',
+  failed: 'The form submission failed.',
+};
+const UNKNOWN_RESULT: FailedSubmitResult = {
+  ok: false,
+  code: 'outcome_unknown',
+  message:
+    'The form submission did not receive a definitive answer: whether it was applied is unknown.',
+};
+const UNSENT_RESULT: FailedSubmitResult = {
+  ok: false,
+  code: 'failed',
+  message: 'The form submission failed before it was sent.',
+};
 
 /** What to do next after a submission that did not go through whole. */
-export function submitHintOf(
-  result: Extract<FormSubmitResult, { readonly ok: false }>,
-): string {
+export function submitHintOf(result: FailedSubmitResult): string {
   const data = isRecordObject(result.data) ? result.data : undefined;
   if (data?.returnedKeys !== undefined) {
     return [
@@ -66,13 +118,220 @@ export function submitHintOf(
   return SUBMIT_RESULT_HINTS[result.code] ?? SUBMIT_RESULT_HINTS.failed;
 }
 
+function isObjectLike(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isHttpErrorStatus(status: unknown): status is number {
+  return (
+    typeof status === 'number' &&
+    Number.isInteger(status) &&
+    status >= 400 &&
+    status <= 599
+  );
+}
+
+function isWowError(value: unknown): value is WowError {
+  return (
+    isWowProblemError(value) ||
+    isCommandRejectedError(value) ||
+    isCommandFailedError(value)
+  );
+}
+
+function statusOf(error: WowError): number | undefined {
+  return isWowProblemError(error) ? error.status : error.problem?.status;
+}
+
+function refusedResult(code: FailedSubmitResult['code']): FailedSubmitResult {
+  return {
+    ok: false,
+    code,
+    message: GENERIC_REFUSED_MESSAGES[code] ?? GENERIC_REFUSED_MESSAGES.failed,
+  };
+}
+
+function isUnsentRequestError(value: unknown, signal: AbortSignal): boolean {
+  return (
+    value !== signal.reason &&
+    value instanceof Error &&
+    value.name === 'WowRequestError' &&
+    (value as { response?: unknown }).response == null &&
+    (!isObjectLike((value as { exchange?: unknown }).exchange) ||
+      (value as { exchange?: Record<string, unknown> }).exchange?.response ==
+        null)
+  );
+}
+
+function isOpenWowError(error: WowError): boolean {
+  if (
+    mayHaveCommitted(error) ||
+    error.code === FrameworkErrorCodes.STORAGE_UNAVAILABLE
+  ) {
+    return true;
+  }
+  if (isWowProblemError(error) && !isHttpErrorStatus(error.status)) {
+    return true;
+  }
+  // A command result decides the outcome; extensions on it are domain data.
+  if (error.result !== undefined) return false;
+  const ext = error.problem?.extensions;
+  return (
+    statusOf(error) === 408 ||
+    ['problem', 'cause', 'exchange'].some(key => isRecordObject(ext?.[key]))
+  );
+}
+
+async function hasUnreadableResult(error: WowError): Promise<boolean> {
+  if (error.result === undefined) return false;
+  const status = isHttpErrorStatus(statusOf(error))
+    ? statusOf(error)!
+    : isCommandFailedError(error)
+      ? 500
+      : 409;
+  let json: string;
+  try {
+    json = JSON.stringify({
+      status,
+      ...(error.code === undefined ? {} : { code: error.code }),
+      result: error.result,
+    });
+  } catch {
+    return true;
+  }
+  const problem = await readProblem(
+    new Response(json, { status }) as unknown as Parameters<
+      typeof readProblem
+    >[0],
+  );
+  return problem.resultUnreadable === true;
+}
+
+async function causesAgree(
+  error: WowError,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const seen = new Set<object>([error]);
+  let status = statusOf(error);
+  let next: unknown = error.cause;
+  for (let depth = 0; next !== undefined; depth += 1) {
+    const cause = next;
+    if (
+      depth === MAX_CAUSE_DEPTH ||
+      !(cause instanceof Error) ||
+      seen.has(cause) ||
+      (signal.aborted && cause === signal.reason)
+    ) {
+      return false;
+    }
+    seen.add(cause);
+    if (isWowError(cause)) {
+      if (isOpenWowError(cause) || (await hasUnreadableResult(cause))) {
+        return false;
+      }
+      status = statusOf(cause);
+    } else {
+      const own = (cause as { status?: unknown }).status;
+      if (
+        UNANSWERED_NAMES.has(cause.name) ||
+        FOREIGN_KEYS.some(key => key in cause)
+      ) {
+        return false;
+      }
+      if (own !== undefined && own !== status) return false;
+    }
+    next = (cause as { cause?: unknown }).cause;
+  }
+  return true;
+}
+
+function classifyDefinitiveWowError(error: WowError): FailedSubmitResult {
+  if (isCommandRejectedError(error)) return refusedResult('rejected');
+  if (isCommandFailedError(error)) return refusedResult('failed');
+  if (!isHttpErrorStatus(error.status)) return UNKNOWN_RESULT;
+  return error.status < 500
+    ? refusedResult(REFUSAL_CODES[error.status] ?? 'rejected')
+    : refusedResult('failed');
+}
+
+async function classifyThrownSubmit(
+  error: unknown,
+  signal: AbortSignal,
+): Promise<FailedSubmitResult> {
+  try {
+    if (
+      (signal.aborted && error === signal.reason) ||
+      (isObjectLike(error) && error.name === 'AbortError')
+    ) {
+      return UNKNOWN_RESULT;
+    }
+    // Proven pre-dispatch failures at the top level only (never via arbitrary
+    // wrappers, because wow-client wraps post-send WowRequestError in Error).
+    if (isUnsentRequestError(error, signal)) return UNSENT_RESULT;
+    if (
+      error instanceof Error &&
+      error.name === 'ViewStoreError' &&
+      (error as { storage?: unknown }).storage === true &&
+      (error as { cause?: unknown }).cause === undefined
+    ) {
+      return UNSENT_RESULT;
+    }
+    if (
+      isObjectLike(error) &&
+      isObjectLike(error.exchange) &&
+      error.exchange.response == null &&
+      error.response == null &&
+      isUnsentRequestError(error.cause, signal)
+    ) {
+      return UNSENT_RESULT;
+    }
+    if (
+      isActionInputError(error) ||
+      (error instanceof Error && error.name === 'ActionRefusedError')
+    ) {
+      const rec = error as unknown as Record<string, unknown>;
+      if (
+        rec.cause !== undefined ||
+        rec.response !== undefined ||
+        rec.exchange !== undefined ||
+        rec.problem !== undefined
+      ) {
+        return UNKNOWN_RESULT;
+      }
+      return refusedResult(
+        isActionInputError(error) ? 'validation_failed' : 'rejected',
+      );
+    }
+    if (isWowError(error)) {
+      // Preserve client-marked unsent problems (e.g. Manifest 503) before cause checks.
+      if (
+        isWowProblemError(error) &&
+        !mayHaveCommitted(error) &&
+        mayHaveCommitted(new WowProblemError(error.problem))
+      ) {
+        return classifyDefinitiveWowError(error);
+      }
+      if (
+        isOpenWowError(error) ||
+        (await hasUnreadableResult(error)) ||
+        !(await causesAgree(error, signal))
+      ) {
+        return UNKNOWN_RESULT;
+      }
+      return classifyDefinitiveWowError(error);
+    }
+    return UNKNOWN_RESULT;
+  } catch {
+    return UNKNOWN_RESULT;
+  }
+}
+
 /**
  * Invokes `FormToolHandle.submit` inside `form_submit`'s protected boundary:
- * refuses pre-dispatch aborts, bounds submission, synchronous throws, and
- * asynchronous rejection classification under the abort grace window, enforces
- * canonical Wow outcome checks across the cause chain before refusal shortcuts,
- * never discloses raw or nested sensitive values, and maps uncertain outcomes
- * to `outcome_unknown`.
+ * refuses pre-dispatch aborts, bounds submission and synchronous throws under
+ * the abort grace window, classifies only canonical Wow/view-engine refusal and
+ * pre-dispatch errors, never discloses raw or sensitive error text, and fails
+ * closed to `outcome_unknown` for all other errors.
  */
 export async function runSubmitSafely(
   invoke: (options: { signal: AbortSignal }) => Promise<FormSubmitResult>,
@@ -85,6 +344,7 @@ export async function runSubmitSafely(
       message: 'Form submission was aborted.',
     };
   }
+  let expired = false;
   let attempt: Promise<FormSubmitResult>;
   try {
     attempt = Promise.resolve(invoke({ signal }));
@@ -92,7 +352,7 @@ export async function runSubmitSafely(
     attempt = Promise.reject(syncError);
   }
   const settledAttempt = attempt.catch(error =>
-    classifyThrownSubmit(error, signal),
+    expired ? UNKNOWN_RESULT : classifyThrownSubmit(error, signal),
   );
   let timer: ReturnType<typeof setTimeout> | null = null;
   let onAbort = () => {};
@@ -100,6 +360,7 @@ export async function runSubmitSafely(
     const startGrace = () => {
       if (timer !== null) return;
       timer = setTimeout(() => {
+        expired = true;
         resolve({
           ok: false,
           code: 'outcome_unknown',

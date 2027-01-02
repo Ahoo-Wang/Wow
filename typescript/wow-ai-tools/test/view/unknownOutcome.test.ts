@@ -22,6 +22,7 @@ import {
   CommandFailedError,
   CommandRejectedError,
   type Manifest,
+  readProblem,
   WowProblemError,
   WowRequestError,
 } from '@ahoo-wang/wow-client';
@@ -1335,12 +1336,33 @@ describe('form_submit of a custom registered FormToolHandle', () => {
     result: completeRefusedResult(overrides),
   });
 
-  it('control: a complete root-command rejection (correlationId === commandId) stays conflict across wrapper shapes', async () => {
+  it('control: a canonical root-command WowProblemError (correlationId === commandId) stays conflict while non-canonical wrappers fail closed to outcome_unknown', async () => {
     const rootProblem = derivedConflictProblem({
       commandId: 'c-1',
       correlationId: 'c-1',
     });
-    const cases: Array<() => Promise<never>> = [
+    const canonicalRun = await (async () => {
+      const { tool, tick } = registerCustomForm(() =>
+        Promise.reject(new WowProblemError(rootProblem as never)),
+      );
+      return runWowToolWithApproval(
+        tool,
+        { formId: 'custom-order-form' },
+        {
+          callId: 'custom-root-canonical',
+          signal: new AbortController().signal,
+        },
+        { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
+      );
+    })();
+    expect(canonicalRun).toMatchObject({
+      status: 'executed',
+      ok: false,
+      errorCode: 'conflict',
+      output: { ok: false, code: 'conflict' },
+    });
+
+    const nonCanonicalCases: Array<() => Promise<never>> = [
       () =>
         Promise.reject(
           Object.assign(new Error('Root wrapper'), {
@@ -1362,19 +1384,19 @@ describe('form_submit of a custom registered FormToolHandle', () => {
         ),
     ];
 
-    for (const onSubmit of cases) {
+    for (const onSubmit of nonCanonicalCases) {
       const { tool, tick } = registerCustomForm(() => onSubmit());
       const run = await runWowToolWithApproval(
         tool,
         { formId: 'custom-order-form' },
-        { callId: 'custom-root-control', signal: new AbortController().signal },
+        { callId: 'custom-root-wrapper', signal: new AbortController().signal },
         { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
       );
       expect(run).toMatchObject({
         status: 'executed',
         ok: false,
-        errorCode: 'conflict',
-        output: { ok: false, code: 'conflict' },
+        errorCode: 'outcome_unknown',
+        output: { ok: false, code: 'outcome_unknown' },
       });
     }
   });
@@ -1679,7 +1701,7 @@ describe('form_submit of a custom registered FormToolHandle', () => {
     });
   });
 
-  it('classifies a clean directly thrown 409 Response and a clean 409 Response from extractResult as conflict', async () => {
+  it('fails closed to outcome_unknown for raw Response, extractResult, and attached error.response objects (canonical errors only)', async () => {
     const cleanBody = JSON.stringify({
       type: 'urn:wow:error:orders.conflict',
       title: 'Conflict',
@@ -1687,77 +1709,33 @@ describe('form_submit of a custom registered FormToolHandle', () => {
       code: 'orders.conflict',
       detail: 'Version mismatch',
     });
-    const cases: Array<() => Promise<never>> = [
-      () => Promise.reject(new Response(cleanBody, { status: 409 })),
-      () =>
-        Promise.reject(
-          Object.assign(new Error('Clean 409'), {
-            exchange: {
-              extractResult: () =>
-                Promise.resolve(new Response(cleanBody, { status: 409 })),
-            },
-          }),
-        ),
-    ];
-
-    for (const onSubmit of cases) {
-      const { tool, tick } = registerCustomForm(() => onSubmit());
-      const run = await runWowToolWithApproval(
-        tool,
-        { formId: 'custom-order-form' },
-        { callId: 'custom-clean-409', signal: new AbortController().signal },
-        {
-          mode: 'review',
-          now: tick,
-          requestApproval: () => 'confirmed',
-        },
-      );
-
-      expect(run).toMatchObject({
-        status: 'executed',
-        ok: false,
-        errorCode: 'conflict',
-        output: {
-          ok: false,
-          code: 'conflict',
-        },
-      });
-    }
-  });
-
-  it('classifies attached error.response cleanly (clean 409 -> conflict; derived/truncated/consumed/non-Response -> outcome_unknown)', async () => {
-    const cleanBody = JSON.stringify({
-      type: 'urn:wow:error:orders.conflict',
-      title: 'Conflict',
-      status: 409,
-    });
-    const cleanRun = await (async () => {
-      const { tool, tick } = registerCustomForm(() =>
-        Promise.reject(
-          Object.assign(new Error('HTTP 409'), {
-            status: 409,
-            response: new Response(cleanBody, { status: 409 }),
-          }),
-        ),
-      );
-      return runWowToolWithApproval(
-        tool,
-        { formId: 'custom-order-form' },
-        {
-          callId: 'custom-attached-clean',
-          signal: new AbortController().signal,
-        },
-        { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
-      );
-    })();
-    expect(cleanRun).toMatchObject({
-      status: 'executed',
-      ok: false,
-      errorCode: 'conflict',
-      output: { ok: false, code: 'conflict' },
-    });
-
-    const unknownCases: Array<[string, () => Promise<never>]> = [
+    const rawCases: Array<[string, () => Promise<never>]> = [
+      [
+        'directly thrown 409 Response',
+        () => Promise.reject(new Response(cleanBody, { status: 409 })),
+      ],
+      [
+        'exchange with extractResult returning 409 Response',
+        () =>
+          Promise.reject(
+            Object.assign(new Error('Clean 409'), {
+              exchange: {
+                extractResult: () =>
+                  Promise.resolve(new Response(cleanBody, { status: 409 })),
+              },
+            }),
+          ),
+      ],
+      [
+        'Error with attached 409 Response',
+        () =>
+          Promise.reject(
+            Object.assign(new Error('HTTP 409'), {
+              status: 409,
+              response: new Response(cleanBody, { status: 409 }),
+            }),
+          ),
+      ],
       [
         'attached 409 Response with derived command rejection',
         () =>
@@ -1848,7 +1826,7 @@ describe('form_submit of a custom registered FormToolHandle', () => {
       ],
     ];
 
-    for (const [label, onSubmit] of unknownCases) {
+    for (const [label, onSubmit] of rawCases) {
       const { tool, tick } = registerCustomForm(() => onSubmit());
       const run = await runWowToolWithApproval(
         tool,
@@ -2092,64 +2070,295 @@ describe('form_submit of a custom registered FormToolHandle', () => {
       });
     }
 
-    // Controls: transport 409 supplies missing embedded problem status -> conflict,
-    // and empty exchange with canonical exchange.error preserves forbidden refusal.
-    const nestedWithoutStatus = await (async () => {
-      const { tool, tick } = registerCustomForm(() =>
-        Promise.reject(
-          Object.assign(new Error('Nested without status'), {
+    // Non-canonical extracted envelopes and non-canonical exchange.error wrappers fail closed to outcome_unknown.
+    for (const [label, onSubmit] of [
+      [
+        'extracted nested problem without status',
+        () =>
+          Promise.reject(
+            Object.assign(new Error('Nested without status'), {
+              exchange: {
+                response: { status: 409 },
+                extractResult: () =>
+                  Promise.resolve({
+                    problem: {
+                      type: 'urn:wow:error:orders.conflict',
+                      title: 'Conflict',
+                    },
+                  }),
+              },
+            }),
+          ),
+      ],
+      [
+        'empty exchange with exchange.error',
+        () =>
+          Promise.reject({
             exchange: {
-              response: { status: 409 },
-              extractResult: () =>
-                Promise.resolve({
-                  problem: {
-                    type: 'urn:wow:error:orders.conflict',
-                    title: 'Conflict',
-                  },
-                }),
+              error: new WowProblemError({
+                type: 'about:blank',
+                title: 'Forbidden',
+                status: 403,
+              }),
             },
           }),
-        ),
-      );
-      return runWowToolWithApproval(
+      ],
+      [
+        'plain Error carrying ViewStoreError({ storage: true }) as cause',
+        () =>
+          Promise.reject(
+            Object.assign(new Error('Post-submit snapshot save failed'), {
+              cause: new ViewStoreError('UNAVAILABLE', 'quota', {
+                storage: true,
+              }),
+            }),
+          ),
+      ],
+      [
+        'ActionInputError carrying a TimeoutError cause',
+        () =>
+          Promise.reject(
+            Object.assign(new ActionInputError('Invalid'), {
+              cause: Object.assign(new Error('Timed out'), {
+                name: 'TimeoutError',
+              }),
+            }),
+          ),
+      ],
+      [
+        'ActionInputError carrying a FetchTimeoutError cause',
+        () =>
+          Promise.reject(
+            Object.assign(new ActionInputError('Invalid'), {
+              cause: Object.assign(new Error('Timed out'), {
+                name: 'FetchTimeoutError',
+              }),
+            }),
+          ),
+      ],
+      [
+        'WowProblemError 409 produced by readProblem with a derived rejection in its problem extension',
+        async () => {
+          const problem = await readProblem(
+            new Response(
+              JSON.stringify({
+                status: 409,
+                problem: derivedConflictProblem(),
+              }),
+              { status: 409 },
+            ),
+          );
+          throw new WowProblemError(problem);
+        },
+      ],
+      [
+        'WowProblemError 409 carrying a raw derived command result as cause',
+        () =>
+          Promise.reject(
+            new WowProblemError(
+              { type: 'about:blank', title: 'Conflict', status: 409 },
+              { cause: completeRefusedResult() },
+            ),
+          ),
+      ],
+    ] as Array<[string, () => Promise<never>]>) {
+      const { tool, tick } = registerCustomForm(() => onSubmit());
+      const run = await runWowToolWithApproval(
         tool,
         { formId: 'custom-order-form' },
-        { callId: 'custom-nested-409', signal: new AbortController().signal },
+        {
+          callId: 'custom-allowlist-unknown',
+          signal: new AbortController().signal,
+        },
         { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
       );
-    })();
-    expect(nestedWithoutStatus).toMatchObject({
+      expect(run, label).toMatchObject({
+        status: 'executed',
+        ok: false,
+        errorCode: 'outcome_unknown',
+        output: { ok: false, code: 'outcome_unknown' },
+      });
+    }
+  });
+
+  it('never reads a response body rejected after grace expiry, keeps abort-reason WowRequestError unknown, preserves domain string extensions, and preserves real CommandClient refusals', async () => {
+    // 1. Response-like 409 rejected after grace expiry: text() is never called.
+    const lateText = vi.fn(() => Promise.resolve('{}'));
+    let rejectLate: (err: unknown) => void = () => {};
+    const abortAfterGrace = new AbortController();
+    const { tool: lateTool, tick: lateTick } = registerCustomForm(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          rejectLate = reject;
+          queueMicrotask(() => abortAfterGrace.abort(new Error('cancelled')));
+        }),
+    );
+    const lateRun = await runWowToolWithApproval(
+      lateTool,
+      { formId: 'custom-order-form' },
+      { callId: 'custom-late-resp', signal: abortAfterGrace.signal },
+      { mode: 'review', now: lateTick, requestApproval: () => 'confirmed' },
+    );
+    rejectLate({ status: 409, text: lateText });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(lateRun).toMatchObject({
       status: 'executed',
       ok: false,
-      errorCode: 'conflict',
-      output: { ok: false, code: 'conflict' },
+      errorCode: 'outcome_unknown',
+    });
+    expect(lateText).not.toHaveBeenCalled();
+
+    // 2. Exchange wrapper whose WowRequestError cause IS the abort reason stays outcome_unknown.
+    const abortWithReq = new AbortController();
+    const abortReqErr = new WowRequestError('Aborted');
+    const { tool: abortReqTool, tick: abortReqTick } = registerCustomForm(
+      () => {
+        abortWithReq.abort(abortReqErr);
+        return Promise.reject(
+          Object.assign(new Error('Aborted exchange'), {
+            cause: abortReqErr,
+            exchange: { response: undefined },
+          }),
+        );
+      },
+    );
+    const abortReqRun = await runWowToolWithApproval(
+      abortReqTool,
+      { formId: 'custom-order-form' },
+      { callId: 'custom-abort-req-cause', signal: abortWithReq.signal },
+      { mode: 'review', now: abortReqTick, requestApproval: () => 'confirmed' },
+    );
+    expect(abortReqRun).toMatchObject({
+      status: 'executed',
+      ok: false,
+      errorCode: 'outcome_unknown',
     });
 
-    const emptyExchangeError = await (async () => {
-      const { tool, tick } = registerCustomForm(() =>
-        Promise.reject({
-          exchange: {
-            error: new WowProblemError({
-              type: 'about:blank',
-              title: 'Forbidden',
-              status: 403,
-            }),
-          },
-        }),
-      );
-      return runWowToolWithApproval(
-        tool,
-        { formId: 'custom-order-form' },
-        { callId: 'custom-empty-ex', signal: new AbortController().signal },
-        { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
-      );
-    })();
-    expect(emptyExchangeError).toMatchObject({
+    // 3. CommandRejectedError with domain string extension { cause: 'OUT_OF_STOCK' } stays rejected.
+    const domainExtRejected = new CommandRejectedError(
+      completeRefusedResult({
+        commandId: 'c-1',
+        correlationId: 'c-1',
+      }) as never,
+      {
+        problem: {
+          ...derivedConflictProblem({
+            commandId: 'c-1',
+            correlationId: 'c-1',
+          }),
+          extensions: { cause: 'OUT_OF_STOCK' },
+        } as never,
+      },
+    );
+    const { tool: extTool, tick: extTick } = registerCustomForm(() =>
+      Promise.reject(domainExtRejected),
+    );
+    const extRun = await runWowToolWithApproval(
+      extTool,
+      { formId: 'custom-order-form' },
+      { callId: 'custom-domain-ext', signal: new AbortController().signal },
+      { mode: 'review', now: extTick, requestApproval: () => 'confirmed' },
+    );
+    expect(extRun).toMatchObject({
       status: 'executed',
       ok: false,
-      errorCode: 'forbidden',
-      output: { ok: false, code: 'forbidden' },
+      errorCode: 'rejected',
+      output: { ok: false, code: 'rejected' },
     });
+
+    // 4. Real CommandClient refusals (409 rejected result, 500 wow.command.failed, Manifest 403)
+    // keep their exact refusal codes even though wow-client attaches WowProblemError / sanitized causes.
+    const cmdCases: Array<[string, () => Response, string, boolean]> = [
+      [
+        'real CommandClient 409 rejected result',
+        () =>
+          new Response(
+            JSON.stringify(
+              derivedConflictProblem({
+                commandId: 'c-1',
+                correlationId: 'c-1',
+              }),
+            ),
+            {
+              status: 409,
+              headers: { 'content-type': 'application/problem+json' },
+            },
+          ),
+        'rejected',
+        true,
+      ],
+      [
+        'real CommandClient 500 wow.command.failed',
+        () =>
+          new Response(
+            JSON.stringify({
+              type: 'urn:wow:error:wow.command.failed',
+              title: 'Command Failed',
+              status: 500,
+              code: 'wow.command.failed',
+              detail: 'Decide threw',
+            }),
+            {
+              status: 500,
+              headers: { 'content-type': 'application/problem+json' },
+            },
+          ),
+        'failed',
+        true,
+      ],
+      [
+        'real CommandClient Manifest 403',
+        () =>
+          new Response(
+            JSON.stringify({
+              type: 'urn:wow:error:wow.command.forbidden',
+              title: 'Forbidden',
+              status: 403,
+              code: 'wow.command.forbidden',
+            }),
+            {
+              status: 403,
+              headers: { 'content-type': 'application/problem+json' },
+            },
+          ),
+        'forbidden',
+        false,
+      ],
+    ];
+    for (const [label, respond, expectedCode, withManifest] of cmdCases) {
+      const stub = stubFetch(() => respond());
+      try {
+        const client = new CommandClient(
+          { fetcher: testFetcher() },
+          withManifest
+            ? { manifest: TEST_MANIFEST as unknown as Manifest }
+            : undefined,
+        );
+        const { tool, tick } = registerCustomForm(async ({ signal }) => {
+          await client.wait({
+            command: 'crm.customer.UpdateCustomer',
+            aggregateId: 'cust-1',
+            body: { name: 'Acme' },
+            signal,
+          });
+          throw new Error('expected rejection');
+        });
+        const run = await runWowToolWithApproval(
+          tool,
+          { formId: 'custom-order-form' },
+          { callId: 'custom-real-cmd', signal: new AbortController().signal },
+          { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
+        );
+        expect(run, label).toMatchObject({
+          status: 'executed',
+          ok: false,
+          errorCode: expectedCode,
+          output: { ok: false, code: expectedCode },
+        });
+      } finally {
+        stub.fetchMock.mockRestore();
+      }
+    }
   });
 
   it('handles real ServiceRoutes.call post-204 observer WowRequestError as outcome_unknown and real CommandClient manifest-503 markUnsent as failed', async () => {
