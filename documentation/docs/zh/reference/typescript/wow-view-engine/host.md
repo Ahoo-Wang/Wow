@@ -61,7 +61,7 @@ export function AppHost({ engine, children }: { engine: ViewEngine; children: Re
 |---|---|
 | `engine` | 应用的引擎，建一次。没有它的内层宿主用外层的 |
 | `bindings` | 每个资源在这个宿主里的行为（`bind`）——路由、记录的读法、记录上的命令；内层宿主按 id 覆盖 |
-| `router` | 路由端口：`/react-router` 的 `useReactRouter()`，或在别的路由上写两个成员。有了它引擎管地址：离开仪表盘或视图的每条路都走目标资源的路由；工作台打开地址里的 `?view=` 并写回；绑定资源的记录详情跟随 `?idOf=` 写着自己定义的 `?id=`（没有 `?idOf=` 的只在页面上只有一个定义的工作台时读），工作台经地址换视图时两者一起去掉；交接的视图、仪表盘的筛选与页签作为历史条目的 state 旅行 |
+| `router` | 路由端口：`/react-router` 的 `useReactRouter()`，或在别的路由上写三个成员。有了它引擎管地址：离开仪表盘或视图的每条路都走目标资源的路由；工作台打开地址里的 `?view=` 并写回；绑定资源的记录详情跟随 `?idOf=` 写着自己定义的 `?id=`（没有 `?idOf=` 的只在页面上只有一个定义的工作台时读），工作台经地址换视图时两者一起去掉；交接的视图、仪表盘的筛选与页签作为历史条目的 state 旅行 |
 | `boardsInAddress` | 仪表盘的筛选与页签是否也写进地址的查询串（`?boards=`），让链接在同样的筛选上打开仪表盘：当链接发出的日报。缺省关，因为写进查询串的筛选很长；不写时取外层宿主的；没有 `router` 时无效 |
 | `characterKeys` | 三个单字符键是否起作用：`/` 把键盘移到视图的搜索框，J 与 K 在记录详情里逐条走，都只在键盘位于视图或详情之内、且不在输入框里时起作用。缺省开；用户用语音下命令、或页面有自己按键的宿主把它们关掉，界面随后既不响应也不宣告它们（WCAG 2.1.4）。不写时取外层宿主的 |
 | `navigate` | 每条离开的路交给宿主自己处理，而不是交给路由器：经目标资源的路由解析后交出（`ViewRoute`）；URL 与没有路由的资源原样交出 |
@@ -121,13 +121,14 @@ export interface ViewBinding extends ViewBindingOptions {
 
 ## 路由端口 {#api-ViewRouter}
 
-`ViewRouter` 是宿主的路由器在引擎眼里的样子，不管用的是哪个库。它的合同在对象的身份上：**`location` 变了就是一个新的 `ViewRouter` 对象，没变就是同一个。** `ViewHost` 经 context 把它往下传，读地址的一切——打开的视图、打开的记录、仪表盘的筛选与页签——在且仅在对象换新时重读。原地修改的路由器永远看不到移动；每次渲染都新建的会每次都重读地址。用 `useMemo` 按 location 的各部分建它，`useReactRouter` 就是这样做的。`go` 在调用那一刻读取，所以每次都可以是新函数。
+`ViewRouter` 是宿主的路由器在引擎眼里的样子，不管用的是哪个库。它的合同在对象的身份上：**`location` 变了就是一个新的 `ViewRouter` 对象，没变就是同一个。** `ViewHost` 经 context 把它往下传，读地址的一切——打开的视图、打开的记录、仪表盘的筛选与页签——在且仅在对象换新时重读。原地修改的路由器永远看不到移动；每次渲染都新建的会每次都重读地址。用 `useMemo` 按 location 的各部分建它，`useReactRouter` 就是这样做的。`go` 与 `href` 在调用那一刻读取，所以每次都可以是新函数。
 
 `useReactRouter()`（`/react-router` 入口）把 React Router 交给 `ViewHost` 的 `router`，要放在它的 `RouterProvider`（或任何路由组件）里面：路径相对于它的 `basename`，和它自己的链接一样。React Router 是可选的 peer，只有这个入口加载它。
 
 ```ts
 export interface ViewRouter {
   go(path: string, options?: { state?: unknown; replace?: boolean }): void;
+  href(path: string): string;
   readonly location: ViewLocation;
 }
 export declare function useReactRouter(): ViewRouter;

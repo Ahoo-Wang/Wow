@@ -3080,10 +3080,12 @@ export type RecordPagingMode = 'paged' | 'cursor';
 
 // @public
 export interface RecordProjection {
+    askedAt?: number;
     card: RecordCardView;
     // (undocumented)
     columns: RecordColumnView[];
     lanes?: RecordLaneView[];
+    pageFreshness?: ReadFreshness;
     paging: RecordPaging;
     rows: RecordRow[];
 }
@@ -4020,6 +4022,7 @@ export interface ViewRouter {
         state?: unknown;
         replace?: boolean;
     }): void;
+    href(path: string): string;
     readonly location: ViewLocation;
 }
 

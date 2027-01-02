@@ -151,6 +151,7 @@ describe('view_explore', () => {
       router: {
         location: { pathname: '/orders', search: '', state: null },
         go: routerGoSpy,
+        href: path => path,
       },
     });
     registry.registerSurface({

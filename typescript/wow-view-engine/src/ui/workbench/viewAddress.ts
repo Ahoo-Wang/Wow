@@ -366,8 +366,7 @@ export function useAddressedViewState({
       setStatus(current =>
         current.omittedFromAddress ||
         current.droppedAddressInput ||
-        current.pendingAddressSync ||
-        current.expectedPath !== null
+        current.pendingAddressSync
           ? CLEAN_ADDRESS_SYNC
           : current,
       );
@@ -378,8 +377,7 @@ export function useAddressedViewState({
       setStatus(current =>
         current.omittedFromAddress === next.omittedFromAddress &&
         current.droppedAddressInput === next.droppedAddressInput &&
-        current.pendingAddressSync === next.pendingAddressSync &&
-        current.expectedPath === next.expectedPath
+        current.pendingAddressSync === next.pendingAddressSync
           ? current
           : next,
       );
@@ -457,7 +455,6 @@ export function useAddressedViewState({
         omittedFromAddress,
         droppedAddressInput: keepDropped,
         pendingAddressSync,
-        expectedPath: written.path,
       });
       if (
         written.search === activePending.targetSearch &&
@@ -486,7 +483,6 @@ export function useAddressedViewState({
         omittedFromAddress,
         droppedAddressInput: keepDropped,
         pendingAddressSync: false,
-        expectedPath: written.path,
       });
       return;
     }
@@ -495,7 +491,6 @@ export function useAddressedViewState({
       omittedFromAddress,
       droppedAddressInput: keepDropped,
       pendingAddressSync,
-      expectedPath: written.path,
     });
     pendingWrite.current = {
       targetSearch: written.search,
@@ -583,6 +578,5 @@ function hydrateFromAddress({
     omittedFromAddress: hasOmittedAddressState(location, viewKey),
     droppedAddressInput,
     pendingAddressSync: false,
-    expectedPath: `${location.pathname}${location.search}`,
   };
 }

@@ -20,6 +20,7 @@ export interface ViewRouter {
         state?: unknown;
         replace?: boolean;
     }): void;
+    href(path: string): string;
     readonly location: ViewLocation;
 }
 

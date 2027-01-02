@@ -15,11 +15,16 @@
  * `@ahoo-wang/wow-view-engine/react-router`: the router port's adapter for
  * React Router (host-integration.md 4.2), the one the package ships —
  * React Router is an optional peer only this entry loads. A host on
- * another router writes the port's two members itself (`ViewRouter`).
+ * another router writes the port's three members itself (`ViewRouter`).
  */
 
-import { useMemo } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useContext, useMemo } from 'react';
+import {
+  resolvePath,
+  UNSAFE_NavigationContext,
+  useLocation,
+  useNavigate,
+} from 'react-router';
 import type { ViewRouter } from '../runtime/routes.js';
 
 export type { ViewLocation, ViewRouter } from '../runtime/routes.js';
@@ -36,6 +41,7 @@ export type { ViewLocation, ViewRouter } from '../runtime/routes.js';
 export function useReactRouter(): ViewRouter {
   const { pathname, search, state } = useLocation();
   const navigate = useNavigate();
+  const { basename, navigator } = useContext(UNSAFE_NavigationContext);
   return useMemo(
     () => ({
       location: { pathname, search, state },
@@ -45,7 +51,21 @@ export function useReactRouter(): ViewRouter {
           replace: options?.replace,
         });
       },
+      href: path => {
+        const resolved = resolvePath(path, pathname);
+        const joinedPathname =
+          basename === '/'
+            ? resolved.pathname
+            : resolved.pathname === '/'
+              ? basename
+              : `${basename}/${resolved.pathname}`.replace(/\/\/+/g, '/');
+        return navigator.createHref({
+          pathname: joinedPathname,
+          search: resolved.search,
+          hash: resolved.hash,
+        });
+      },
     }),
-    [pathname, search, state, navigate],
+    [pathname, search, state, navigate, basename, navigator],
   );
 }

@@ -13,7 +13,6 @@
 
 import { issue } from '../filter/index.js';
 import type { Issue } from '../model/index.js';
-import type { RecordProjection } from '../record/index.js';
 import type { ProjectedView, ReadFreshness, SourceOptions } from './source.js';
 
 /** Precedence across queries in one view: behind > rebuilding > unknown > current. */
@@ -30,37 +29,6 @@ export const FRESHNESS_ISSUE_CODES: readonly string[] = [
   'runtime.freshness.rebuilding',
   'runtime.freshness.unknown',
 ];
-
-/**
- * The page query's own freshness, kept beside its projection so a quiet
- * summaries-only refresh (`executeSummaries`) merges the new summary query
- * against the rows on screen rather than against an older summary query's
- * warning.
- */
-const pageFreshness = new WeakMap<RecordProjection, ReadFreshness>();
-
-/** Remembers the freshness of the page query that produced `view`. */
-export function rememberPageFreshness(
-  view: RecordProjection,
-  freshness: ReadFreshness,
-): void {
-  pageFreshness.set(view, freshness);
-}
-
-/** Reads the remembered page freshness of `view`, or `null` if unknown. */
-export function pageFreshnessOf(view: RecordProjection): ReadFreshness | null {
-  return pageFreshness.get(view) ?? null;
-}
-
-/** Carries a record projection's page freshness across a drawn-only redraw. */
-export function carryPageFreshness(
-  from: RecordProjection,
-  to: RecordProjection,
-): RecordProjection {
-  const held = pageFreshness.get(from);
-  if (held !== undefined) pageFreshness.set(to, held);
-  return to;
-}
 
 function normalizeFreshness(value: unknown): ReadFreshness {
   return value === 'current' ||
@@ -117,7 +85,7 @@ export function shownFreshness(
 ): ReadFreshness | undefined {
   if (data?.kind === 'analysis') return freshnessFromIssues(data.issues);
   if (data?.kind !== 'record') return undefined;
-  return pageFreshnessOf(data.view) ?? freshnessFromIssues(data.issues);
+  return data.view.pageFreshness ?? freshnessFromIssues(data.issues);
 }
 
 /** Converts a merged freshness level to its single warning issue, or `null` for `current`. */

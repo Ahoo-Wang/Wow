@@ -38,8 +38,8 @@
       "reason": "Raised 2026-12-27 to 175,000 B, about 17% over the 149,284 B measured after adding fail-closed persisted view `requires` validation (filter/requires.ts, reached by admit() in ./testing) on top of 149,000 B set on 2026-12-14. mingo is still external, an optional peer the host installs."
     },
     "./react-router": {
-      "gzip": 500,
-      "reason": "Set 2026-09-28 with the router port's adapter (host-integration.md 4.2, H2b), about 19% over the 419 B measured then: one hook over React Router, which stays external, an optional peer the host installs."
+      "gzip": 800,
+      "reason": "Raised 2027-01-02 to 800 B, about 19% over the 674 B measured after adding `ViewRouter.href(path)` resolution (basename and hash router support via `resolvePath` and `UNSAFE_NavigationContext`) on top of the 500 B set on 2026-09-28 (host-integration.md 4.2, H2b); React Router stays external as an optional peer."
     },
     "echarts chunk": {
       "gzip": 620,

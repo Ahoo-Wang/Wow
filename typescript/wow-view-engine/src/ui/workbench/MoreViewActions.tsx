@@ -115,24 +115,32 @@ export function MoreViewActions({
         );
     });
   };
-  const copyLink = () => {
+  const copyLink = (activeRouter: NonNullable<typeof router>) => {
     say(null);
     if (
       addressSync.omittedFromAddress ||
-      (router !== undefined && hasOmittedAddressState(router.location))
+      hasOmittedAddressState(activeRouter.location)
     ) {
       say(messages.label('label.header.link-filters-omitted'));
       return;
     }
-    if (
-      addressSync.pendingAddressSync ||
-      (addressSync.expectedPath !== null &&
-        !copiedAddressMatches(window.location.href, addressSync.expectedPath))
-    ) {
+    if (addressSync.pendingAddressSync) {
       say(messages.label('label.header.link-failed'));
       return;
     }
-    const written = navigator.clipboard?.writeText(window.location.href);
+    let shareUrl: string;
+    try {
+      shareUrl = new URL(
+        activeRouter.href(
+          `${activeRouter.location.pathname}${activeRouter.location.search}`,
+        ),
+        window.location.href,
+      ).href;
+    } catch {
+      say(messages.label('label.header.link-failed'));
+      return;
+    }
+    const written = navigator.clipboard?.writeText(shareUrl);
     void (written ?? Promise.reject(new Error('no clipboard'))).then(
       () => say(messages.label('label.header.link-copied')),
       () => say(messages.label('label.header.link-failed')),
@@ -192,11 +200,11 @@ export function MoreViewActions({
                 {messages.label('label.header.add-to-board')}
               </DropdownMenuItem>
             )}
-            {linkable && (
+            {linkable && router && (
               <DropdownMenuItem
                 className="fve:whitespace-nowrap"
                 data-slot="copy-link"
-                onClick={copyLink}
+                onClick={() => copyLink(router)}
               >
                 <LinkIcon />
                 {messages.label('label.header.copy-link')}
@@ -228,30 +236,4 @@ export function MoreViewActions({
       )}
     </>
   );
-}
-
-/**
- * Whether `href` matches the synced router path and query string, supporting
- * path routers (including mounted basenames) and hash routers even when the
- * outer document URL carries its own query string.
- */
-function copiedAddressMatches(href: string, expectedPath: string): boolean {
-  const q = expectedPath.indexOf('?');
-  const expectedPathname = q < 0 ? expectedPath : expectedPath.slice(0, q);
-  const expectedSearch = q < 0 ? '' : expectedPath.slice(q);
-  const url = new URL(href);
-  let pathname = url.pathname;
-  let search = url.search;
-  if (url.hash.startsWith('#/')) {
-    const hashRoute = url.hash.slice(1);
-    const hq = hashRoute.indexOf('?');
-    pathname = hq < 0 ? hashRoute : hashRoute.slice(0, hq);
-    search = hq < 0 ? '' : hashRoute.slice(hq);
-  }
-  const pathMatches =
-    pathname === expectedPathname ||
-    (expectedPathname.length > 1 &&
-      expectedPathname.startsWith('/') &&
-      pathname.endsWith(expectedPathname));
-  return pathMatches && search === expectedSearch;
 }

@@ -81,7 +81,11 @@ async function boardTools(
     router
       ? {
           engine,
-          router: { location: { pathname: '/', search: '', state: null }, go },
+          router: {
+            location: { pathname: '/', search: '', state: null },
+            go,
+            href: path => path,
+          },
         }
       : { engine },
   );

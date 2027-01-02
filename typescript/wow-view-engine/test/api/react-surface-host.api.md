@@ -2656,10 +2656,12 @@ type RecordPagingMode = 'paged' | 'cursor';
 
 // @public
 interface RecordProjection {
+    askedAt?: number;
     card: RecordCardView;
     // (undocumented)
     columns: RecordColumnView[];
     lanes?: RecordLaneView[];
+    pageFreshness?: ReadFreshness;
     paging: RecordPaging;
     rows: RecordRow[];
 }
@@ -3505,6 +3507,7 @@ interface ViewRouter {
         state?: unknown;
         replace?: boolean;
     }): void;
+    href(path: string): string;
     readonly location: ViewLocation;
 }
 

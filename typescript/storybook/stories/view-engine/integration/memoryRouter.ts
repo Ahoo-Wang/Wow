@@ -14,10 +14,10 @@
 import { useMemo, useState } from 'react';
 import type { ViewLocation, ViewRouter } from '@ahoo-wang/wow-view-engine/ui';
 
-// Step 3, a router of your own: the port is two members, `location` and
-// `go`. This one keeps the address in memory — what the example runs on,
-// inside Storybook's frame; over your router, `location` is where it is and
-// `go` is its navigate.
+// Step 3, a router of your own: the port is three members, `location`,
+// `go` and `href`. This one keeps the address in memory — what the example
+// runs on, inside Storybook's frame; over your router, `location` is where
+// it is, `go` is its navigate and `href` is its link address.
 export function useMemoryRouter(start: string): ViewRouter {
   const [location, setLocation] = useState<ViewLocation>(() => at(start));
   // A new object when the location moves, the same one while it does not:
@@ -26,6 +26,7 @@ export function useMemoryRouter(start: string): ViewRouter {
     () => ({
       location,
       go: (path, options) => setLocation(at(path, options?.state)),
+      href: path => path,
     }),
     [location],
   );

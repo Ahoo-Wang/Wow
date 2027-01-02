@@ -21,13 +21,17 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  builtinFieldKindRegistry,
+  DEFAULT_RUNTIME_LIMITS,
   MemoryViewStore,
   ViewEngine,
   type RecordSummary,
   type RecordViewRuntime,
   type ViewSource,
 } from '../src/index.js';
-import { pageSummaries } from '../src/record/index.js';
+import { pageSummaries, projectRecord } from '../src/record/index.js';
+import { executeSummaries } from '../src/runtime/execute.js';
+import { recordSource } from '../src/runtime/source.js';
 import { memorySource } from '../src/testing/source.js';
 import { useOpenView, useRecordTable } from '../src/react/index.js';
 import { restyledOnly } from '../src/runtime/restyle.js';
@@ -590,6 +594,38 @@ describe('a summary over a field the page did not ask for', () => {
     expect(paged).toHaveBeenCalledTimes(1);
     expect(aggregate).toHaveBeenCalledTimes(1);
     expect(aggregate.mock.calls[0][0].filter).toEqual(day1Filter);
+
+    const resultData = runtime.getSnapshot().result?.data;
+    expect(resultData?.kind).toBe('record');
+    if (resultData?.kind === 'record') {
+      const cloned = { ...resultData.view };
+      expect(cloned.pageFreshness).toBe('current');
+      expect(cloned.askedAt).toBe(new Date('2026-04-01T23:59:59Z').getTime());
+    }
+
+    // Calling executeSummaries on a bare kernel projection without askedAt
+    // falls back cleanly to environment.now().
+    const bareView = projectRecord(definition, runtime.getSnapshot().applied, {
+      total: 1,
+      exact: true,
+      list: [{ id: 'o-1', amount: 100 }],
+    });
+    const bareSummary = await executeSummaries(
+      {
+        definition,
+        kinds: builtinFieldKindRegistry,
+        limits: DEFAULT_RUNTIME_LIMITS,
+        environment: runtime.environment,
+        source: recordSource(testSource({ paged, aggregate })),
+        queryFailed: () => Promise.resolve(),
+      },
+      runtime.getSnapshot().applied,
+      bareView,
+      new AbortController(),
+    );
+    expect(bareSummary.kind).toBe('record');
+    expect(aggregate).toHaveBeenCalledTimes(2);
+    expect(aggregate.mock.calls[1][0].filter).not.toEqual(day1Filter);
     engine.dispose();
   });
 });

@@ -29,9 +29,10 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import {
   createMemoryRouter,
+  HashRouter,
   RouterProvider,
   type InitialEntry,
 } from 'react-router';
@@ -317,7 +318,9 @@ describe('the address: `?view=`, a new entry per view', () => {
         await screen.findByRole('menuitem', { name: 'Copy link' }),
       );
       expect(await screen.findByText('Link copied')).toBeTruthy();
-      expect(written).toEqual([window.location.href]);
+      expect(written).toEqual([
+        new URL('/orders?view=orders-1', window.location.href).href,
+      ]);
       // A page with no clipboard to write to says so.
       Reflect.deleteProperty(navigator, 'clipboard');
       fireEvent.click(
@@ -627,6 +630,7 @@ describe('the address: `?id=`, the record a bound resource’s detail holds', ()
   ): ViewRouter => ({
     location: { pathname: '/orders', search, state: { s: 1 } },
     go,
+    href: path => path,
   });
 
   it('moves nowhere for the record already open, and only replaces from one record to the next', () => {
@@ -1158,23 +1162,42 @@ describe('the navigation as data (4.3)', () => {
 });
 
 describe('the adapter itself', () => {
-  it('is the router where it stands, and goes where it is told', async () => {
+  it('is the router where it stands, resolves hrefs under basename and hash routers, preserves object identity while still, and goes where it is told', async () => {
     const port = lastOf<ViewRouter>();
     function Probe() {
+      const [, setTick] = useState(0);
       port.told(useReactRouter());
-      return null;
+      return (
+        <button type="button" onClick={() => setTick(n => n + 1)}>
+          rerender
+        </button>
+      );
     }
     const router = createMemoryRouter([{ path: '*', element: <Probe /> }], {
-      initialEntries: [{ pathname: '/a', search: '?x=1', state: { s: 1 } }],
+      basename: '/console',
+      initialEntries: [
+        { pathname: '/console/a', search: '?x=1', state: { s: 1 } },
+      ],
     });
     render(<RouterProvider router={router} />);
-    expect(port.value.location).toEqual({
+    const initialRouter = port.value;
+    expect(initialRouter.location).toEqual({
       pathname: '/a',
       search: '?x=1',
       state: { s: 1 },
     });
+    expect(initialRouter.href('/orders?view=v1')).toBe(
+      '/console/orders?view=v1',
+    );
+    expect(initialRouter.href('/')).toBe('/console');
+
+    // Re-rendering without moving location must preserve ViewRouter object identity.
+    fireEvent.click(screen.getByRole('button', { name: 'rerender' }));
+    expect(port.value).toBe(initialRouter);
+
     act(() => port.value.go('/b?y=2', { state: { t: 2 } }));
     await waitFor(() => expect(port.value.location.pathname).toBe('/b'));
+    expect(port.value).not.toBe(initialRouter);
     expect(router.state.historyAction).toBe('PUSH');
     expect(port.value.location).toEqual({
       pathname: '/b',
@@ -1184,5 +1207,21 @@ describe('the adapter itself', () => {
     act(() => port.value.go('/c', { replace: true }));
     await waitFor(() => expect(port.value.location.pathname).toBe('/c'));
     expect(router.state.historyAction).toBe('REPLACE');
+
+    cleanup();
+    const previousHash = window.location.hash;
+    window.location.hash = '#/console/a';
+    try {
+      render(
+        <HashRouter basename="/console">
+          <Probe />
+        </HashRouter>,
+      );
+      expect(port.value.href('/orders?view=v1')).toBe(
+        '#/console/orders?view=v1',
+      );
+    } finally {
+      window.location.hash = previousHash;
+    }
   });
 });

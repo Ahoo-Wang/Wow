@@ -22,6 +22,7 @@ import {
 import { useState } from 'react';
 import {
   createMemoryRouter,
+  HashRouter,
   RouterProvider,
   type InitialEntry,
 } from 'react-router';
@@ -95,6 +96,7 @@ function renderRouted(
   start: InitialEntry,
   options: {
     viewsInAddress?: boolean;
+    basename?: string;
     loader?: () => Promise<null> | null;
   } = {},
 ) {
@@ -123,7 +125,10 @@ function renderRouted(
         element: <Shell />,
       },
     ],
-    { initialEntries: [start] },
+    {
+      ...(options.basename ? { basename: options.basename } : {}),
+      initialEntries: [start],
+    },
   );
   const view = render(<RouterProvider router={router} />);
   return { router, view };
@@ -216,6 +221,7 @@ describe('shared URL filter warnings and copy-link safety', () => {
               state: options?.state,
             });
           },
+          href: path => path,
         };
         return (
           <ViewHost
@@ -353,7 +359,7 @@ describe('shared URL filter warnings and copy-link safety', () => {
     engine.dispose();
   });
 
-  it('refuses Copy link while a deferred router loader has not yet committed or browser address disagrees', async () => {
+  it('refuses Copy link while a deferred router loader has not yet committed, then copies router.href under basename and hash routers', async () => {
     const { engine, liveRecord } = createEngine();
     const copied: string[] = [];
     const originalHref = window.location.href;
@@ -369,7 +375,8 @@ describe('shared URL filter warnings and copy-link safety', () => {
     try {
       let gate: ReturnType<typeof deferred<null>> | null = null;
       const loader = () => (gate ? gate.promise : null);
-      const { router } = renderRouted(engine, '/orders', {
+      const { router } = renderRouted(engine, '/console/orders', {
+        basename: '/console',
         viewsInAddress: true,
         loader,
       });
@@ -390,7 +397,7 @@ describe('shared URL filter warnings and copy-link safety', () => {
       });
       expect(router.state.location.search).toBe('');
 
-      // Held back in deferred loader: Copy link refuses to copy `/orders`.
+      // Held back in deferred loader: Copy link refuses to copy stale unfiltered location.
       fireEvent.click(
         screen.getByRole('button', { name: 'More view actions' }),
       );
@@ -404,8 +411,8 @@ describe('shared URL filter warnings and copy-link safety', () => {
       );
       expect(writeText).not.toHaveBeenCalled();
 
-      // Release loader: MemoryRouter has `?views=...`, but window.location.href
-      // still has no search (just like an uncommitted browser navigation).
+      // Release loader: router.href('/orders?views=...') resolves directly with
+      // the mounted `/console` basename even while window.location.href is at `/`.
       const release = gate;
       gate = null;
       await act(async () => {
@@ -418,62 +425,6 @@ describe('shared URL filter warnings and copy-link safety', () => {
         ).toEqual(paidFilter),
       );
 
-      // Because window.location.href disagrees with router.location.search, Copy link still refuses!
-      fireEvent.click(
-        screen.getByRole('button', { name: 'More view actions' }),
-      );
-      fireEvent.click(
-        await screen.findByRole('menuitem', { name: 'Copy link' }),
-      );
-      await waitFor(() =>
-        expect(
-          document.querySelector('[data-slot="more-said"]')?.textContent,
-        ).toMatch(/could not be copied/i),
-      );
-      expect(writeText).not.toHaveBeenCalled();
-
-      // Even with the SAME query string on a DIFFERENT pathname, Copy link refuses!
-      window.history.replaceState(
-        null,
-        '',
-        `/customers${router.state.location.search}`,
-      );
-      fireEvent.click(
-        screen.getByRole('button', { name: 'More view actions' }),
-      );
-      fireEvent.click(
-        await screen.findByRole('menuitem', { name: 'Copy link' }),
-      );
-      await waitFor(() =>
-        expect(
-          document.querySelector('[data-slot="more-said"]')?.textContent,
-        ).toMatch(/could not be copied/i),
-      );
-      expect(writeText).not.toHaveBeenCalled();
-
-      // Under a hash router with an outer document query string, matching hash route succeeds!
-      window.history.replaceState(
-        null,
-        '',
-        `/app?lang=en#/orders${router.state.location.search}`,
-      );
-      fireEvent.click(
-        screen.getByRole('button', { name: 'More view actions' }),
-      );
-      fireEvent.click(
-        await screen.findByRole('menuitem', { name: 'Copy link' }),
-      );
-      await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
-      expect(copied).toHaveLength(1);
-      expect(copied[0]).toContain('#/orders?views=');
-      copied.length = 0;
-
-      // Once browser URL matches router location, Copy link copies the exact filtered URL.
-      window.history.replaceState(
-        null,
-        '',
-        `/orders${router.state.location.search}`,
-      );
       fireEvent.click(
         screen.getByRole('button', { name: 'More view actions' }),
       );
@@ -483,23 +434,103 @@ describe('shared URL filter warnings and copy-link safety', () => {
       await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
       expect(copied).toHaveLength(1);
       const parsed = new URL(copied[0]!);
+      expect(parsed.pathname).toBe('/console/orders');
       expect(readAddressViews(parsed.search)['orders-1']?.filter).toEqual(
         paidFilter,
       );
 
-      // Reopening the copied link in a fresh tab reproduces the filtered rows.
+      // Reopening the copied basename link in a fresh router reproduces the filtered rows.
       cleanup();
       engine.dispose();
       const fresh = createEngine();
       renderRouted(
         fresh.engine,
         { pathname: parsed.pathname, search: parsed.search },
-        { viewsInAddress: true },
+        { basename: '/console', viewsInAddress: true },
       );
       await waitFor(() => {
         expect(screen.getAllByRole('row')).toHaveLength(3);
       });
+      cleanup();
       fresh.engine.dispose();
+
+      // Under a HashRouter with basename and an outer document query string,
+      // router.href resolves `#/console/orders?views=...` preserving `?lang=en`.
+      copied.length = 0;
+      window.history.replaceState(null, '', '/portal?lang=en#/console/orders');
+      const hashed = createEngine();
+      function HashShell() {
+        const hashRouter = useReactRouter();
+        return (
+          <ViewHost
+            engine={hashed.engine}
+            router={hashRouter}
+            colorMode="host"
+            viewsInAddress
+          >
+            <DataWorkbench definitionId="orders" />
+          </ViewHost>
+        );
+      }
+      render(
+        <HashRouter basename="/console">
+          <HashShell />
+        </HashRouter>,
+      );
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      act(() => {
+        const rt = hashed.liveRecord();
+        rt.edit({ filter: paidFilter });
+        rt.apply();
+      });
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+      await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
+      expect(copied).toHaveLength(1);
+      const hashedUrl = new URL(copied[0]!);
+      expect(hashedUrl.pathname).toBe('/portal');
+      expect(hashedUrl.search).toBe('?lang=en');
+      expect(hashedUrl.hash.startsWith('#/console/orders?views=')).toBe(true);
+      const hashSearch = hashedUrl.hash.slice(hashedUrl.hash.indexOf('?'));
+      expect(readAddressViews(hashSearch)['orders-1']?.filter).toEqual(
+        paidFilter,
+      );
+      cleanup();
+      hashed.engine.dispose();
+
+      // A custom router returning a malformed URL fails gracefully without throwing.
+      const broken = createEngine();
+      const brokenRouter: ViewRouter = {
+        location: { pathname: '/orders', search: '', state: null },
+        go: () => {},
+        href: () => 'http://[invalid',
+      };
+      render(
+        <ViewHost engine={broken.engine} router={brokenRouter} colorMode="host">
+          <DataWorkbench definitionId="orders" />
+        </ViewHost>,
+      );
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      copied.length = 0;
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-slot="more-said"]')?.textContent,
+        ).toMatch(/could not be copied/i),
+      );
+      expect(copied).toHaveLength(0);
+      broken.engine.dispose();
     } finally {
       window.history.replaceState(null, '', originalHref);
     }

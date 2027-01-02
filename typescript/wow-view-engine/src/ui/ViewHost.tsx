@@ -74,7 +74,7 @@ export interface ViewHostProps {
   messages?: ViewMessages;
   /**
    * The router port (4.2): the host's router — `useReactRouter()` from
-   * `/react-router`, or two members over another.
+   * `/react-router`, or three members over another.
    */
   router?: ViewRouter;
   /** Whether a board's filters and tab are kept in the address's search (`?boards=`). */

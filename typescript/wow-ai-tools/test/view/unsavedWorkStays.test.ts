@@ -203,7 +203,11 @@ async function exploreSetup() {
   const registry = createViewToolRegistry();
   registry.setHostContext({
     engine,
-    router: { location: { pathname: '/', search: '', state: null }, go },
+    router: {
+      location: { pathname: '/', search: '', state: null },
+      go,
+      href: path => path,
+    },
   });
   registry.registerSurface({
     kind: 'analysis',
@@ -430,7 +434,11 @@ describe('dashboard_control keeps the user’s unsaved dashboard', () => {
     const rec = await recordSurface();
     const go = vi.fn();
     rec.registry.setHostContext({
-      router: { location: { pathname: '/', search: '', state: null }, go },
+      router: {
+        location: { pathname: '/', search: '', state: null },
+        go,
+        href: path => path,
+      },
     });
     rec.registry.updateSurface({
       ...bindingOf(rec.registry, 'orders'),
