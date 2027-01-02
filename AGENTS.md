@@ -15,13 +15,13 @@ These win over this file:
 
 **Judge results, not methods; guard the merge, not exploration.** Rules state what must hold, why and how it is judged; what none forbids is allowed. Delegate the same way: goal, limits and done criteria, not steps.
 
-**Engineering standards** (mandatory on every design, fix and tooling change):
+**Engineering standards** (mandatory on every design and fix; #4 also on tooling):
 1. **First principles & systemic root-cause design**: solve defects from first principles and root causes with general, orthogonal designs; **strictly forbid band-aid patching individual bugs or adding special-case hacks** (except mending lost data or crossed access at once, with the root-cause home following per [RULES.md](.github/RULES.md)). A second finding of the same kind against one mechanism reopens "would not supported do?" instead of adding another branch.
 2. **High cohesion, low coupling, clear boundaries**: keep module responsibilities and abstraction layers sharp, minimal and orthogonal; separate file moves from behaviour changes; never introduce `ThreadLocal` or `WeakMap` side tables merely to avoid changing a signature.
 3. **External benchmarking**: on non-trivial architecture or design trade-offs, actively inspect mature top-tier open-source projects on GitHub to borrow proven industry designs and avoid local optima.
 4. **Verify & reuse mature wheels before building**: whenever a mature capability or off-the-shelf wheel exists for a problem—first in the repository's own dependencies, runtime, compiler/AST or test/lint toolchain, or else in an established open-source library (proposed via [Ask the owner first](#ask-the-owner-first))—**verify fit immediately (compatibility, correctness, cost) and reuse it once verified**, rather than hand-rolling or maintaining fragile custom wheels (parsers, lexers, scanners, codecs, matchers, state machines, or bespoke infrastructure).
 
-Design, fix and tooling PR descriptions (excluding pure moves and dependency updates) state: (a) which convention-following user hits the case, (b) what code/complexity was removed, (c) which existing dependency/toolchain or open-source wheel was verified for reuse (or why none fit) and, for non-trivial design trade-offs, which open-source implementation was inspected and what was learned, and (d) if commit-path cost is added, which benchmark exercises it.
+Design and fix PR descriptions (and tooling PRs for (c)'s reuse check; excluding pure moves and dependency updates) state: (a) which convention-following user hits the case, (b) what code/complexity was removed, (c) which existing dependency/toolchain or open-source wheel was verified for reuse (or why none fit) and, for non-trivial design trade-offs, which open-source implementation was inspected and what was learned, and (d) if commit-path cost is added, which benchmark exercises it.
 
 **Who decides** (by reversibility):
 
@@ -97,24 +97,24 @@ Use issue form "Ask the owner": impact (a number measured in real services), cos
 Run Gradle on JDK 21 (detekt fails on 25); `-Pwow.test.java=25` tests on 25 like CI. Module names follow directories (`core/kernel` → `:kernel`, published `wow-kernel`); exceptions in `settings.gradle.kts`.
 
 ```bash
-./gradlew :kernel:check  # module unit tests, detekt, ABI
+./gradlew :kernel:check  # unit tests, detekt, ABI
 ./gradlew :kernel:test --tests '*KernelTest'  # one test class
 ./gradlew :mongo:integrationTest  # needs Docker; never part of check
 ./gradlew :architecture:test  # repo-wide module boundaries & source rules
 ./gradlew :kernel:detekt -Pwow.detekt.autoCorrect  # auto-format in place; inspect diff
 ./gradlew :kernel:updateKotlinAbi  # after public signature change; commit dump
-./gradlew :check  # all modules; :integrationTest runs all container suites
+./gradlew :check  # all modules; :integrationTest runs container suites
 node scripts/patch-coverage-local.mjs kernel  # merge-gate patch coverage on committed lines (89%)
 
 pnpm install  # at the root only: one workspace, one lockfile
 pnpm build:typescript  # packages import peer dist; build before testing
 pnpm --filter @ahoo-wang/wow-client test  # one package; pnpm lint & pnpm typecheck cover all
 pnpm exec prettier --check <files>  # never npx (downloads unpinned version)
-pnpm --filter 'wow-ops-console^...' build  # app dependencies before app test/lint/build
+pnpm --filter 'wow-ops-console^...' build  # upstream deps before app test/lint/build
 pnpm --filter wow-ops-console test
 
 pnpm check:docs-layout && pnpm check:docs-samples && pnpm check:docs-consistency && pnpm check:docs-reference && pnpm check:hygiene
-pnpm docs:reference  # regenerates code-derived reference pages
+pnpm docs:reference  # regenerates reference pages from code
 pnpm --filter documentation docs:build  # the site; fails on a dead link
 pnpm test:ci-scripts  # after changing .github/ or scripts/
 ```
@@ -125,7 +125,7 @@ pnpm test:ci-scripts  # after changing .github/ or scripts/
 
 ## Read this first
 
-Each number means all `documentation/designs/` pages with that prefix; their opening lines distinguish them:
+A number means all `documentation/designs/` pages with that prefix; opening lines distinguish them:
 00 overview · 01 programming model, event evolution, unique keys, schedules · 02 admission, routing, cluster channel, leases · 03 log, snapshots, stores · 04 subscriptions, parking, sinks, other contexts, waits · 05 queries, Manifest, REST · 06 modules, dependency rules · 07 import from 9.x · 08 stored and wire formats, ClickHouse tables · 10 security, data access · 11 datasets, platform, AI tools.
 
 Longest matching path wins and covers its subtree. If a source comment names a page, follow it.
@@ -138,7 +138,7 @@ Longest matching path wins and covers its subtree. If a source comment names a p
 | `api/annotations` | 06, `documentation/docs/en/reference/api-levels.md` |
 | `api/api` | 01; `result` `wire` `problem`: 08; `ledger`: 04; `read` `index`: 05; `access` `caller`: 10 |
 | `api/manifest`, `api/query-api` | 05 |
-| `compiler/compiler`, `compiler/manifest-tools` | 05 (with the shapes the build supports), 01 |
+| `compiler/compiler`, `compiler/manifest-tools` | 05 (with build-supported shapes), 01 |
 | `compiler/gradle-plugin`, `build-logic` | 05, 06 |
 | `core/spi` | `log` `state`: 03, 08; `snapshot` `store`: 03; `subscription`: 04, 02; `ledger` `sink` `wait` `call` `peer`: 04; `reservation` `timer`: 01; `transport` `wire` `json`: 08; `read`: 05; `access` `auth` `tenant`: 10; `id`: 02; the rest: 06 |
 | `core/kernel` | 01, 02, 03; processors, sagas and receipts: 04 |
