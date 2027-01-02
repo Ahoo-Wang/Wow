@@ -185,8 +185,11 @@ class PostgresLogRowsJsonTest {
         val invalidEvents = listOf(
             "",
             "{}",
+            "[1]",
             "[] trailing",
+            "[] []",
             """[{"revision":1,"body":{}}]""",
+            """[{"name":123,"revision":1,"body":{}}]""",
             """[{"name":"a","body":{}}]""",
             """[{"name":"a","revision":1}]""",
             """[{"name":"unterminated,"revision":1,"body":{}}]""",
@@ -195,6 +198,7 @@ class PostgresLogRowsJsonTest {
             """[{"name":"bad\u12","revision":1,"body":{}}]""",
             """[{"name":"bad\u123g","revision":1,"body":{}}]""",
             """[{"name":"a","revision":"not-int","body":{}}]""",
+            """[{"name":"a","revision":1.5,"body":{}}]""",
             """[{"name":"a","revision":999999999999,"body":{}}]""",
             """[{"name":"a","revision":2147483648,"body":{}}]""",
             """[{"name":"a","revision":1,"body":}]""",
@@ -215,6 +219,8 @@ class PostgresLogRowsJsonTest {
         val invalidHeaders = listOf(
             "[]",
             """{"a":"1"} extra""",
+            """{"a":"1"} {}""",
+            """{"a":1}""",
             """{"a":""",
             """{"a":"unterminated""",
         )

@@ -269,16 +269,16 @@ internal class PostgresLogRows(private val context: String) {
         /** A JSON object of strings, such as the headers, decoded in one pass without building a tree. */
         fun decodeStrings(text: String): Map<String, String> {
             if (text == "{}") return emptyMap()
-            return LogJsonScanner(text).readStringMap()
+            return PostgresLogJson.readStringMap(text)
         }
 
         /**
-         * Decodes the `events` JSON array in one pass, slicing each event's raw `body` JSON directly out of [text]
-         * without building a `JsonNode` tree or re-serializing it; numbers keep their exact representation as stored.
+         * Decodes the `events` JSON array in one pass, streaming each event's raw `body` JSON directly without
+         * building a `JsonNode` tree; numbers keep their exact lexemes as stored.
          */
         fun decodeEvents(text: String): List<EventRecord> {
             if (text == "[]") return emptyList()
-            return LogJsonScanner(text).readEvents()
+            return PostgresLogJson.readEvents(text)
         }
     }
 }
