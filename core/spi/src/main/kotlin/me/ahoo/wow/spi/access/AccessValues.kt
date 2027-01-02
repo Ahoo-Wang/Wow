@@ -16,12 +16,15 @@ package me.ahoo.wow.spi.access
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
 import tools.jackson.core.JsonToken
+import tools.jackson.core.ObjectReadContext
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.io.StringWriter
+import java.math.BigInteger
 
 /**
  * An aggregate's access attributes as every record stores them (a stream, a snapshot, a published state event): by
@@ -68,10 +71,7 @@ object AccessValues {
         if (node == null || node.isNull || node.isMissingNode) {
             return null
         }
-        require(node.isObject) { "Access attributes are a JSON object, not ${node.nodeType}." }
-        val values = LinkedHashMap<String, Any?>(node.size() * 2)
-        node.properties().forEach { (name, value) -> values[name] = valueOf(name, value) }
-        return values
+        return node.traverse(ObjectReadContext.empty()).use(::readRoot)
     }
 
     /**
@@ -98,37 +98,12 @@ object AccessValues {
         if (text == "{}") {
             return emptyMap()
         }
-        WowJson.mapper.createParser(text).use { parser ->
-            val first = parser.nextToken() ?: return null
-            if (first == JsonToken.VALUE_NULL) {
-                return null
-            }
-            require(first == JsonToken.START_OBJECT) {
-                "Access attributes are a JSON object, not ${tokenKind(first)}."
-            }
-            val values = LinkedHashMap<String, Any?>()
-            while (parser.nextToken() != JsonToken.END_OBJECT) {
-                val name = parser.currentName()
-                val token = parser.nextToken()
-                values[name] = readValue(name, parser, token)
-            }
-            return values
-        }
+        return WowJson.mapper.createParser(text).use(::readRoot)
     }
 
     /** [access] as a JSON object. */
-    fun json(access: Map<String, Any?>): ObjectNode = WowJson.mapper.createObjectNode().also { node ->
-        access.forEach { (name, value) ->
-            when (value) {
-                null -> node.putNull(name)
-                is String -> node.put(name, value)
-                is Long -> node.put(name, value)
-                is Boolean -> node.put(name, value)
-                is List<*> -> node.putArray(name).also { array -> value.forEach { array.add(it) } }
-                else -> node.set(name, WowJson.mapper.valueToTree<JsonNode>(value))
-            }
-        }
-    }
+    fun json(access: Map<String, Any?>): ObjectNode =
+        WowJson.mapper.createObjectNode().also { writeEntries(access, NodeSink(it)) }
 
     /** [access] as JSON text, streamed directly without building an intermediate [ObjectNode] tree. */
     fun text(access: Map<String, Any?>): String {
@@ -138,40 +113,91 @@ object AccessValues {
         val writer = StringWriter(access.size * ENTRY_ESTIMATE_CHARS)
         WowJson.mapper.createGenerator(writer).use { gen ->
             gen.writeStartObject()
-            access.forEach { (name, value) -> writeEntry(gen, name, value) }
+            writeEntries(access, GeneratorSink(gen))
             gen.writeEndObject()
         }
         return writer.toString()
     }
 
-    private fun writeEntry(gen: tools.jackson.core.JsonGenerator, name: String, value: Any?) {
-        when (value) {
-            null -> gen.writeNullProperty(name)
-            is String -> gen.writeStringProperty(name, value)
-            is Long -> gen.writeNumberProperty(name, value)
-            is Boolean -> gen.writeBooleanProperty(name, value)
-            is Int -> gen.writeNumberProperty(name, value)
-            is Short -> gen.writeNumberProperty(name, value)
-            is Byte -> gen.writeNumberProperty(name, value.toInt())
-            is List<*> -> writeList(gen, name, value)
-            else -> gen.writePOJOProperty(name, value)
+    private fun writeEntries(access: Map<String, Any?>, sink: EntrySink) {
+        access.forEach { (name, value) ->
+            when (value) {
+                null -> sink.writeNull(name)
+                is String -> sink.writeString(name, value)
+                is Long -> sink.writeLong(name, value)
+                is Boolean -> sink.writeBoolean(name, value)
+                is Int -> sink.writeLong(name, value.toLong())
+                is Short -> sink.writeLong(name, value.toLong())
+                is Byte -> sink.writeLong(name, value.toLong())
+                is BigInteger -> sink.writeBigInteger(name, value)
+                is List<*> -> sink.writeList(name, value)
+                else -> sink.writeOther(name, value)
+            }
         }
     }
 
-    private fun writeList(gen: tools.jackson.core.JsonGenerator, name: String, value: List<*>) {
-        gen.writeName(name)
-        gen.writeStartArray()
-        value.forEach { element ->
-            when (element) {
-                is String -> gen.writeString(element)
-                is Long -> gen.writeNumber(element)
-                is Boolean -> gen.writeBoolean(element)
-                else -> throw IllegalArgumentException(
-                    "An access value is a String, a Long or a Boolean, not ${element?.javaClass?.name}.",
-                )
+    private interface EntrySink {
+        fun writeNull(name: String)
+        fun writeString(name: String, value: String)
+        fun writeLong(name: String, value: Long)
+        fun writeBoolean(name: String, value: Boolean)
+        fun writeBigInteger(name: String, value: BigInteger)
+        fun writeOther(name: String, value: Any)
+        fun startArray(name: String)
+        fun addString(value: String)
+        fun addLong(value: Long)
+        fun addBoolean(value: Boolean)
+        fun endArray()
+
+        fun writeList(name: String, values: List<*>) {
+            startArray(name)
+            values.forEach { element ->
+                when (element) {
+                    is String -> addString(element)
+                    is Long -> addLong(element)
+                    is Boolean -> addBoolean(element)
+                    else -> throw IllegalArgumentException(
+                        "An access value is a String, a Long or a Boolean, not ${element?.javaClass?.name}.",
+                    )
+                }
             }
+            endArray()
         }
-        gen.writeEndArray()
+    }
+
+    private class NodeSink(private val node: ObjectNode) : EntrySink {
+        private var array: ArrayNode? = null
+
+        override fun writeNull(name: String) { node.putNull(name) }
+        override fun writeString(name: String, value: String) { node.put(name, value) }
+        override fun writeLong(name: String, value: Long) { node.put(name, value) }
+        override fun writeBoolean(name: String, value: Boolean) { node.put(name, value) }
+        override fun writeBigInteger(name: String, value: BigInteger) { node.put(name, value) }
+        override fun writeOther(name: String, value: Any) {
+            node.set(name, WowJson.mapper.valueToTree<JsonNode>(value))
+        }
+        override fun startArray(name: String) { array = node.putArray(name) }
+        override fun addString(value: String) { array!!.add(value) }
+        override fun addLong(value: Long) { array!!.add(value) }
+        override fun addBoolean(value: Boolean) { array!!.add(value) }
+        override fun endArray() { array = null }
+    }
+
+    private class GeneratorSink(private val gen: JsonGenerator) : EntrySink {
+        override fun writeNull(name: String) { gen.writeNullProperty(name) }
+        override fun writeString(name: String, value: String) { gen.writeStringProperty(name, value) }
+        override fun writeLong(name: String, value: Long) { gen.writeNumberProperty(name, value) }
+        override fun writeBoolean(name: String, value: Boolean) { gen.writeBooleanProperty(name, value) }
+        override fun writeBigInteger(name: String, value: BigInteger) { gen.writeNumberProperty(name, value) }
+        override fun writeOther(name: String, value: Any) { gen.writePOJOProperty(name, value) }
+        override fun startArray(name: String) {
+            gen.writeName(name)
+            gen.writeStartArray()
+        }
+        override fun addString(value: String) { gen.writeString(value) }
+        override fun addLong(value: Long) { gen.writeNumber(value) }
+        override fun addBoolean(value: Boolean) { gen.writeBoolean(value) }
+        override fun endArray() { gen.writeEndArray() }
     }
 
     /**
@@ -252,6 +278,23 @@ object AccessValues {
 
     private const val ENTRY_ESTIMATE_CHARS = 32
 
+    private fun readRoot(parser: JsonParser): Map<String, Any?>? {
+        val first = parser.nextToken() ?: return null
+        if (first == JsonToken.VALUE_NULL) {
+            return null
+        }
+        require(first == JsonToken.START_OBJECT) {
+            "Access attributes are a JSON object, not ${tokenKind(first)}."
+        }
+        val values = LinkedHashMap<String, Any?>()
+        while (parser.nextToken() != JsonToken.END_OBJECT) {
+            val name = parser.currentName()
+            val token = parser.nextToken()
+            values[name] = readValue(name, parser, token)
+        }
+        return values
+    }
+
     private fun readValue(name: String, parser: JsonParser, token: JsonToken?): Any? = when (token) {
         JsonToken.VALUE_NULL -> null
         JsonToken.START_ARRAY -> readArray(name, parser)
@@ -288,7 +331,11 @@ object AccessValues {
         JsonToken.VALUE_STRING -> parser.string
         JsonToken.VALUE_NUMBER_INT ->
             if (parser.numberType == JsonParser.NumberType.BIG_INTEGER) {
-                throw outsideLong(name)
+                try {
+                    parser.bigIntegerValue.longValueExact()
+                } catch (_: ArithmeticException) {
+                    throw outsideLong(name)
+                }
             } else {
                 parser.longValue
             }
@@ -304,39 +351,9 @@ object AccessValues {
         JsonToken.START_OBJECT -> "OBJECT"
         JsonToken.START_ARRAY -> "ARRAY"
         JsonToken.VALUE_NUMBER_FLOAT -> "NUMBER"
+        JsonToken.VALUE_STRING -> "STRING"
+        JsonToken.VALUE_TRUE, JsonToken.VALUE_FALSE -> "BOOLEAN"
         else -> token?.name ?: "MISSING"
-    }
-
-    private fun ArrayNode.add(value: Any?) {
-        when (value) {
-            is String -> add(value)
-            is Long -> add(value)
-            is Boolean -> add(value)
-            else -> throw IllegalArgumentException(
-                "An access value is a String, a Long or a Boolean, not ${value?.javaClass?.name}.",
-            )
-        }
-    }
-
-    private fun valueOf(name: String, value: JsonNode): Any? = when {
-        value.isNull -> null
-        value.isArray -> value.iterator().asSequence()
-            .filterNot { it.isNull }
-            .map { scalarOf(name, it) }
-            .distinct()
-            .sortedWith(ORDER)
-            .toList()
-
-        else -> scalarOf(name, value)
-    }
-
-    private fun scalarOf(name: String, value: JsonNode): Any = when {
-        value.isString -> value.asString()
-        value.isIntegralNumber -> if (value.canConvertToLong()) value.longValue() else throw outsideLong(name)
-        value.isBoolean -> value.booleanValue()
-        else -> throw IllegalArgumentException(
-            "The access attribute $name holds a JSON ${value.nodeType}: a string, an integer or a boolean is required.",
-        )
     }
 
     private fun scalarOf(name: String, value: Any): Any = when (value) {

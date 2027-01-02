@@ -15,11 +15,9 @@ package me.ahoo.wow.spi.json
 
 import com.fasterxml.jackson.annotation.JsonIdentityInfo
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.annotation.JsonMerge
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
-import com.fasterxml.jackson.annotation.OptBoolean
 import me.ahoo.wow.api.annotation.InternalWowApi
 import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.BeanDescription
@@ -38,7 +36,6 @@ import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
 import tools.jackson.databind.introspect.AnnotatedParameter
-import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.introspect.NopAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsontype.TypeSerializer
@@ -382,18 +379,10 @@ object CommandBodyJson {
             val included = config.getDefaultPropertyInclusions(description.beanClass, description.classInfo).included
             return description.findProperties()
                 .filter { property ->
-                    property.isRead() && !IgnorePropertiesUtil.shouldIgnore(property.name, ignored, included)
+                    property.isReadUnder(config) && !IgnorePropertiesUtil.shouldIgnore(property.name, ignored, included)
                 }
                 .mapTo(HashSet()) { it.name }
         }
-
-        /**
-         * Whether the class reads the property: into a field, through a setter, as a constructor's parameter, or by
-         * merging into what its getter gives.
-         */
-        private fun BeanPropertyDefinition.isRead(): Boolean =
-            hasField() || hasSetter() || hasConstructorParameter() ||
-                getter?.getAnnotation(JsonMerge::class.java)?.let { it.value != OptBoolean.FALSE } == true
 
         /**
          * Whether a reader of [description]'s class reads it otherwise than property by property, so the writer cannot

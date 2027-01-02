@@ -269,6 +269,7 @@ class ScheduleTick @InternalWowApi constructor(
     val skipped: Long = 0,
     val partition: Int? = null,
     val origin: TickOrigin = TickOrigin.LIVE,
+    @ExperimentalWowApi
     val aggregateIds: Set<String>? = null,
 ) {
     init {
@@ -328,6 +329,22 @@ class ScheduleTick @InternalWowApi constructor(
     fun isSameDay(zone: ZoneId, now: Long = System.currentTimeMillis()): Boolean =
         Instant.ofEpochMilli(due).atZone(zone).toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
 
+    /**
+     * A copy of this tick scoped to [aggregateIds] (non-empty, non-blank), defensively copied: for tests exercising
+     * `@OnSchedule` handlers that read [aggregateIds].
+     */
+    @ExperimentalWowApi
+    fun withAggregateIds(aggregateIds: Set<String>): ScheduleTick = ScheduleTick(
+        tenantId = tenantId,
+        job = job,
+        slot = slot,
+        due = due,
+        skipped = skipped,
+        partition = partition,
+        origin = origin,
+        aggregateIds = Collections.unmodifiableSet(LinkedHashSet(aggregateIds)),
+    )
+
     companion object {
         /**
          * The bound at which missed-slot counting stops for one tick: counts below it are exact, and a [skipped] value
@@ -346,7 +363,6 @@ class ScheduleTick @InternalWowApi constructor(
             skipped: Long = 0,
             partition: Int? = null,
             origin: TickOrigin = TickOrigin.LIVE,
-            aggregateIds: Set<String>? = null,
         ): ScheduleTick = ScheduleTick(
             tenantId,
             job,
@@ -355,7 +371,6 @@ class ScheduleTick @InternalWowApi constructor(
             skipped,
             partition,
             origin,
-            aggregateIds?.let { Collections.unmodifiableSet(LinkedHashSet(it)) },
         )
     }
 }

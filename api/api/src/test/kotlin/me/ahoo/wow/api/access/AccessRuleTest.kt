@@ -349,6 +349,70 @@ class AccessRuleTest {
     }
 
     @Test
+    fun `canonical JSON and SHA-256 digests match golden byte-identical vectors`() {
+        sha256Hex("").assert().isEqualTo("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        val tricky = "a\"b\\c\b\u000C\n\r\t\u0000\u0001\u000B\u000E\u000F" +
+            "\u001A\u001B\u001C\u001D\u001E\u001F\\u001F\\\u001F中文😀"
+        val json = canonicalAccessRuleJson(goldenComplexRule(tricky))
+        val expectedTricky = """a\"b\\c\b\f\n\r\t\u0000\u0001\u000b\u000e\u000f""" +
+            """\u001a\u001b\u001c\u001d\u001e\u001f\\u001F\\\u001f中文😀"""
+        val expectedJson =
+            """{"rules":[{"type":"allow"},{"type":"deny"},{"type":"owner-and-space"},""" +
+                """{"role":"$expectedTricky","type":"has-role"},""" +
+                """{"rule":{"rules":[""" +
+                """{"attribute":"owner","operator":"equal","type":"comparison","value":{"type":"caller-owner"},"valueType":"string"},""" +
+                """{"attribute":"space","operator":"equal","type":"comparison","value":{"type":"caller-space"},"valueType":"string"},""" +
+                """{"attribute":"sub","operator":"equal","type":"comparison","value":{"type":"caller-subject"},"valueType":"string"},""" +
+                """{"attribute":"ten","operator":"equal","type":"comparison","value":{"type":"caller-tenant"},"valueType":"string"},""" +
+                """{"attribute":"app","operator":"equal","type":"comparison","value":{"type":"caller-app"},"valueType":"string"},""" +
+                """{"attribute":"org","operator":"starts-with","type":"comparison","value":{"name":"org","type":"caller-claim"},"valueType":"string"},""" +
+                """{"attribute":"dept","operator":"in","type":"comparison","value":{"name":"depts","type":"caller-claims"},"valueType":"string"},""" +
+                """{"attribute":"note","operator":"equal","type":"comparison","value":{"type":"literal","value":"$expectedTricky"},"valueType":"string"},""" +
+                """{"attribute":"tier","operator":"equal","type":"comparison","value":{"type":"literal","value":3},"valueType":"int"},""" +
+                """{"attribute":"score","operator":"in","type":"comparison","value":{"type":"literals","values":[1,9000000000]},"valueType":"long"},""" +
+                """{"attribute":"pub","operator":"equal","type":"comparison","value":{"type":"literal","value":false},"valueType":"boolean"},""" +
+                """{"attribute":"dept","operator":"is-null","type":"comparison","valueType":"string"},""" +
+                """{"attribute":"tags","operator":"contains","type":"comparison","value":{"type":"literal","value":"v"},"valueType":"string"},""" +
+                """{"attribute":"tags","operator":"contains-any","type":"comparison","value":{"type":"literals","values":["x","y"]},"valueType":"string"},""" +
+                """{"attribute":"tags","operator":"is-empty","type":"comparison","valueType":"string"}""" +
+                """],"type":"any-of"},"type":"not"}],"type":"all-of"}"""
+        json.assert().isEqualTo(expectedJson)
+        sha256Hex(json).assert().isEqualTo("d54eae8b3882d3b80067606749a6c652a316d2bd8f998ba89dff59ec3b982d37")
+    }
+
+    private fun goldenComplexRule(tricky: String): AccessRule {
+        val str = AccessValueType.STRING
+        fun cmp(attr: String, type: AccessValueType, op: AccessOperator, value: AccessValue? = null) =
+            AccessRule.Comparison.of(attr, type, op, value)
+        val comparisons = listOf(
+            cmp("owner", str, AccessOperator.EQUAL, AccessValue.CallerOwner),
+            cmp("space", str, AccessOperator.EQUAL, AccessValue.CallerSpace),
+            cmp("sub", str, AccessOperator.EQUAL, AccessValue.CallerSubject),
+            cmp("ten", str, AccessOperator.EQUAL, AccessValue.CallerTenant),
+            cmp("app", str, AccessOperator.EQUAL, AccessValue.CallerApp),
+            cmp("org", str, AccessOperator.STARTS_WITH, AccessValue.CallerClaim.of("org")),
+            cmp("dept", str, AccessOperator.IN, AccessValue.CallerClaims.of("depts")),
+            cmp("note", str, AccessOperator.EQUAL, AccessValue.Literal.of(tricky)),
+            cmp("tier", AccessValueType.INT, AccessOperator.EQUAL, AccessValue.Literal.of(3)),
+            cmp("score", AccessValueType.LONG, AccessOperator.IN, AccessValue.Literals.of(listOf(1L, 9_000_000_000L))),
+            cmp("pub", AccessValueType.BOOLEAN, AccessOperator.EQUAL, AccessValue.Literal.of(false)),
+            cmp("dept", str, AccessOperator.IS_NULL),
+            cmp("tags", str, AccessOperator.CONTAINS, AccessValue.Literal.of("v")),
+            cmp("tags", str, AccessOperator.CONTAINS_ANY, AccessValue.Literals.of(listOf("x", "y"))),
+            cmp("tags", str, AccessOperator.IS_EMPTY),
+        )
+        return AccessRule.AllOf.of(
+            listOf(
+                AccessRule.Allow,
+                AccessRule.Deny,
+                AccessRule.OwnerAndSpace,
+                AccessRule.HasRole.of(tricky),
+                AccessRule.Not.of(AccessRule.AnyOf.of(comparisons)),
+            ),
+        )
+    }
+
+    @Test
     fun `AccessRule and AccessValue enforce structural invariants`() {
         assertThrownBy<IllegalArgumentException> { AccessRule.HasRole(" ") }
         assertThrownBy<IllegalArgumentException> { AccessValue.CallerClaim("") }
@@ -394,60 +458,64 @@ class AccessRuleTest {
 
     @Test
     fun `AccessRule and AccessValue preserve value semantics and defensive copies`() {
-        val claim = AccessValue.CallerClaim("dept")
-        claim.assert().isEqualTo(AccessValue.CallerClaim("dept")).isNotEqualTo(AccessValue.CallerClaim("org"))
-        claim.hashCode().assert().isEqualTo(AccessValue.CallerClaim("dept").hashCode())
+        val claim = AccessValue.CallerClaim.of("dept")
+        claim.assert().isEqualTo(AccessValue.CallerClaim.of("dept")).isNotEqualTo(AccessValue.CallerClaim.of("org"))
+        claim.hashCode().assert().isEqualTo(AccessValue.CallerClaim.of("dept").hashCode())
         claim.toString().assert().isNotBlank()
 
-        val claims = AccessValue.CallerClaims("depts")
-        claims.assert().isEqualTo(AccessValue.CallerClaims("depts")).isNotEqualTo(AccessValue.CallerClaims("other"))
-        claims.hashCode().assert().isEqualTo(AccessValue.CallerClaims("depts").hashCode())
+        val claims = AccessValue.CallerClaims.of("depts")
+        claims.assert().isEqualTo(AccessValue.CallerClaims.of("depts"))
+            .isNotEqualTo(AccessValue.CallerClaims.of("other"))
+        claims.hashCode().assert().isEqualTo(AccessValue.CallerClaims.of("depts").hashCode())
         claims.toString().assert().isNotBlank()
 
-        val lit = AccessValue.Literal("sales")
-        lit.assert().isEqualTo(AccessValue.Literal("sales")).isNotEqualTo(AccessValue.Literal("hr"))
-        lit.hashCode().assert().isEqualTo(AccessValue.Literal("sales").hashCode())
+        val lit = AccessValue.Literal.of("sales")
+        lit.assert().isEqualTo(AccessValue.Literal.of("sales")).isNotEqualTo(AccessValue.Literal.of("hr"))
+        lit.hashCode().assert().isEqualTo(AccessValue.Literal.of("sales").hashCode())
         lit.toString().assert().isNotBlank()
 
         val mutableValues = mutableListOf<Any>("a", "b")
-        val lits = AccessValue.Literals(mutableValues)
+        val lits = AccessValue.Literals.of(mutableValues)
         mutableValues.add("c")
         lits.values.assert().containsExactly("a", "b")
-        lits.assert().isEqualTo(AccessValue.Literals(listOf("a", "b")))
-        lits.hashCode().assert().isEqualTo(AccessValue.Literals(listOf("a", "b")).hashCode())
+        lits.assert().isEqualTo(AccessValue.Literals.of(listOf("a", "b")))
+        lits.hashCode().assert().isEqualTo(AccessValue.Literals.of(listOf("a", "b")).hashCode())
         lits.toString().assert().isNotBlank()
 
-        val role = AccessRule.HasRole("auditor")
-        role.assert().isEqualTo(AccessRule.HasRole("auditor")).isNotEqualTo(AccessRule.HasRole("admin"))
-        role.hashCode().assert().isEqualTo(AccessRule.HasRole("auditor").hashCode())
+        val role = AccessRule.HasRole.of("auditor")
+        role.assert().isEqualTo(AccessRule.HasRole.of("auditor")).isNotEqualTo(AccessRule.HasRole.of("admin"))
+        role.hashCode().assert().isEqualTo(AccessRule.HasRole.of("auditor").hashCode())
         role.toString().assert().isNotBlank()
 
-        val cmp = AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim)
-        cmp.assert().isEqualTo(AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim))
-        cmp.hashCode().assert().isEqualTo(
-            AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim).hashCode(),
-        )
+        val cmp = AccessRule.Comparison.of("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim)
+        val sameCmp = AccessRule.Comparison.of("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim)
+        cmp.assert().isEqualTo(sameCmp)
+        cmp.hashCode().assert().isEqualTo(sameCmp.hashCode())
         cmp.toString().assert().isNotBlank()
-        AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.IS_NULL).toString().assert().isNotBlank()
+        AccessRule.Comparison.of("dept", AccessValueType.STRING, AccessOperator.IS_NULL)
+            .toString().assert().isNotBlank()
 
-        val notRule = AccessRule.Not(cmp)
-        notRule.assert().isEqualTo(AccessRule.Not(cmp)).isNotEqualTo(AccessRule.Not(AccessRule.Allow))
-        notRule.hashCode().assert().isEqualTo(AccessRule.Not(cmp).hashCode())
+        val notRule = AccessRule.Not.of(cmp)
+        notRule.assert().isEqualTo(AccessRule.Not.of(cmp)).isNotEqualTo(AccessRule.Not.of(AccessRule.Allow))
+        notRule.hashCode().assert().isEqualTo(AccessRule.Not.of(cmp).hashCode())
         notRule.toString().assert().isNotBlank()
 
         val mutableRules = mutableListOf<AccessRule>(cmp)
-        val all = AccessRule.AllOf(mutableRules)
-        val any = AccessRule.AnyOf(mutableRules)
+        val all = AccessRule.AllOf.of(mutableRules)
+        val any = AccessRule.AnyOf.of(mutableRules)
         mutableRules.add(AccessRule.Allow)
         all.rules.assert().containsExactly(cmp)
         any.rules.assert().containsExactly(cmp)
-        all.assert().isEqualTo(AccessRule.AllOf(listOf(cmp)))
-        any.assert().isEqualTo(AccessRule.AnyOf(listOf(cmp)))
-        all.hashCode().assert().isEqualTo(AccessRule.AllOf(listOf(cmp)).hashCode())
-        any.hashCode().assert().isEqualTo(AccessRule.AnyOf(listOf(cmp)).hashCode())
+        all.assert().isEqualTo(AccessRule.AllOf.of(listOf(cmp)))
+        any.assert().isEqualTo(AccessRule.AnyOf.of(listOf(cmp)))
+        all.hashCode().assert().isEqualTo(AccessRule.AllOf.of(listOf(cmp)).hashCode())
+        any.hashCode().assert().isEqualTo(AccessRule.AnyOf.of(listOf(cmp)).hashCode())
         all.toString().assert().isNotBlank()
         any.toString().assert().isNotBlank()
+    }
 
+    @Test
+    fun `AccessRule singletons and AccessPredicate factories preserve text and defensive copies`() {
         listOf(
             AccessRule.Allow,
             AccessRule.Deny,
@@ -458,6 +526,20 @@ class AccessRuleTest {
             AccessValue.CallerSpace,
             AccessValue.CallerApp,
         ).forEach { it.toString().assert().isNotBlank() }
+
+        val mutableValues = mutableListOf<Any>("sales", "hr")
+        val cmp = Comparison.of(DocumentStateAccess.DEPARTMENT, AccessOperator.IN, mutableValues)
+        mutableValues.add("ops")
+        cmp.values.assert().containsExactly("sales", "hr")
+        Comparison.of(DocumentStateAccess.DEPARTMENT, AccessOperator.IS_NULL).values.assert().isEmpty()
+        Not.of(cmp).predicate.assert().isEqualTo(cmp)
+
+        val mutablePreds = mutableListOf<AccessPredicate>(cmp)
+        val all = AllOf.of(mutablePreds)
+        val any = AnyOf.of(mutablePreds)
+        mutablePreds.add(Allowed)
+        all.predicates.assert().containsExactly(cmp)
+        any.predicates.assert().containsExactly(cmp)
     }
 
     @Test

@@ -98,41 +98,29 @@ class ScheduleTickTest {
     }
 
     @Test
-    fun `aggregateIds defaults to null, copies defensively, participates in value semantics, and rejects empty or blank`() {
+    fun `aggregateIds defaults to null, copies defensively via withAggregateIds, participates in value semantics, and rejects empty or blank`() {
         val unscoped = ScheduleTick.of("acme", "daily", slot = 1, due = 1_000L)
         unscoped.aggregateIds.assert().isNull()
 
         val source = linkedSetOf("a-1", "a-2")
-        val scoped = ScheduleTick.of(
-            "acme",
-            "daily",
-            slot = 1,
-            due = 1_000L,
-            origin = TickOrigin.MANUAL,
-            aggregateIds = source,
-        )
+        val scoped = ScheduleTick.of("acme", "daily", slot = 1, due = 1_000L, origin = TickOrigin.MANUAL)
+            .withAggregateIds(source)
         source += "a-3"
         scoped.aggregateIds.assert().containsExactly("a-1", "a-2")
         scoped.assert().isNotEqualTo(
             ScheduleTick.of("acme", "daily", slot = 1, due = 1_000L, origin = TickOrigin.MANUAL),
         )
         scoped.assert().isEqualTo(
-            ScheduleTick.of(
-                "acme",
-                "daily",
-                slot = 1,
-                due = 1_000L,
-                origin = TickOrigin.MANUAL,
-                aggregateIds = setOf("a-1", "a-2"),
-            ),
+            ScheduleTick.of("acme", "daily", slot = 1, due = 1_000L, origin = TickOrigin.MANUAL)
+                .withAggregateIds(setOf("a-1", "a-2")),
         )
         scoped.toString().assert().contains("aggregateIds=[a-1, a-2]")
 
         assertThrownBy<IllegalArgumentException> {
-            ScheduleTick.of("acme", "daily", slot = 1, due = 1_000L, aggregateIds = emptySet())
+            unscoped.withAggregateIds(emptySet())
         }
         assertThrownBy<IllegalArgumentException> {
-            ScheduleTick.of("acme", "daily", slot = 1, due = 1_000L, aggregateIds = setOf("a-1", "  "))
+            unscoped.withAggregateIds(setOf("a-1", "  "))
         }
     }
 

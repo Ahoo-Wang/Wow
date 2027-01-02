@@ -17,7 +17,12 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.wire.WireNames
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
 import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.Locale
 
 /**
  * Evaluates a declarative [AccessRule] for [caller] and [ownership] into an [AccessPredicate] with strict fail-closed
@@ -66,26 +71,22 @@ fun accessValueTypeOf(type: Class<*>): AccessValueType = when (type) {
 /** Converts a typed policy literal value (including enums) to its pure-data IR scalar. */
 internal fun toRuleScalar(value: Any): Any = if (value is Enum<*>) value.name else value
 
+private val UPPER_CONTROL_ESCAPE = Regex("""\\(?:\\|u00[01][A-F])""")
+
 /** Deterministic, compact canonical JSON for [rule] with fixed alphabetical property order. */
 @InternalWowApi
-fun canonicalAccessRuleJson(rule: AccessRule): String = buildString {
-    appendRuleJson(rule)
+fun canonicalAccessRuleJson(rule: AccessRule): String {
+    val json = ruleNode(rule).toString()
+    if ("\\u00" !in json) return json
+    return UPPER_CONTROL_ESCAPE.replace(json) { match ->
+        if (match.value.length == 2) match.value else match.value.lowercase(Locale.ROOT)
+    }
 }
 
 /** Lowercase hexadecimal SHA-256 digest of [text] encoded as UTF-8. */
 @InternalWowApi
-fun sha256Hex(text: String): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-    return buildString(digest.size * 2) {
-        for (byte in digest) {
-            val value = byte.toInt() and 0xFF
-            append(HEX_CHARS[value ushr 4])
-            append(HEX_CHARS[value and 0x0F])
-        }
-    }
-}
-
-private const val HEX_CHARS = "0123456789abcdef"
+fun sha256Hex(text: String): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
 
 /**
  * The values of [caller]'s claim [name] a policy compares, by a rule and by a closure alike: none when the caller does
@@ -168,113 +169,77 @@ private fun coerceValue(value: Any, targetType: Class<*>): Any? {
     }
 }
 
-private fun StringBuilder.appendRuleJson(rule: AccessRule) {
-    when (rule) {
-        AccessRule.Allow -> append("{\"type\":\"allow\"}")
-        AccessRule.Deny -> append("{\"type\":\"deny\"}")
-        AccessRule.OwnerAndSpace -> append("{\"type\":\"owner-and-space\"}")
-        is AccessRule.HasRole -> {
-            append("{\"role\":")
-            appendJsonString(rule.role)
-            append(",\"type\":\"has-role\"}")
-        }
-        is AccessRule.Not -> {
-            append("{\"rule\":")
-            appendRuleJson(rule.rule)
-            append(",\"type\":\"not\"}")
-        }
-        is AccessRule.AllOf -> {
-            append("{\"rules\":[")
-            rule.rules.forEachIndexed { index, child ->
-                if (index > 0) append(',')
-                appendRuleJson(child)
-            }
-            append("],\"type\":\"all-of\"}")
-        }
-        is AccessRule.AnyOf -> {
-            append("{\"rules\":[")
-            rule.rules.forEachIndexed { index, child ->
-                if (index > 0) append(',')
-                appendRuleJson(child)
-            }
-            append("],\"type\":\"any-of\"}")
-        }
-        is AccessRule.Comparison -> {
-            append("{\"attribute\":")
-            appendJsonString(rule.attribute)
-            append(",\"operator\":\"")
-            append(WireNames.of(rule.operator))
-            append("\",\"type\":\"comparison\"")
-            rule.value?.let { value ->
-                append(",\"value\":")
-                appendValueJson(value)
-            }
-            append(",\"valueType\":\"")
-            append(WireNames.of(rule.valueType))
-            append("\"}")
-        }
+private fun ruleNode(rule: AccessRule): ObjectNode = when (rule) {
+    AccessRule.Allow -> typeNode("allow")
+    AccessRule.Deny -> typeNode("deny")
+    AccessRule.OwnerAndSpace -> typeNode("owner-and-space")
+    is AccessRule.HasRole -> JsonNodeFactory.instance.objectNode().apply {
+        put("role", rule.role)
+        put("type", "has-role")
+    }
+    is AccessRule.Not -> JsonNodeFactory.instance.objectNode().apply {
+        set("rule", ruleNode(rule.rule))
+        put("type", "not")
+    }
+    is AccessRule.AllOf -> compositeNode("all-of", rule.rules)
+    is AccessRule.AnyOf -> compositeNode("any-of", rule.rules)
+    is AccessRule.Comparison -> comparisonNode(rule)
+}
+
+private fun typeNode(type: String): ObjectNode = JsonNodeFactory.instance.objectNode().put("type", type)
+
+private fun compositeNode(type: String, rules: List<AccessRule>): ObjectNode =
+    JsonNodeFactory.instance.objectNode().apply {
+        putArray("rules").apply { rules.forEach { add(ruleNode(it)) } }
+        put("type", type)
+    }
+
+private fun comparisonNode(rule: AccessRule.Comparison): ObjectNode =
+    JsonNodeFactory.instance.objectNode().apply {
+        put("attribute", rule.attribute)
+        put("operator", WireNames.of(rule.operator))
+        put("type", "comparison")
+        rule.value?.let { set("value", valueNode(it)) }
+        put("valueType", WireNames.of(rule.valueType))
+    }
+
+private fun valueNode(value: AccessValue): ObjectNode = when (value) {
+    AccessValue.CallerSubject -> typeNode("caller-subject")
+    AccessValue.CallerTenant -> typeNode("caller-tenant")
+    AccessValue.CallerOwner -> typeNode("caller-owner")
+    AccessValue.CallerSpace -> typeNode("caller-space")
+    AccessValue.CallerApp -> typeNode("caller-app")
+    is AccessValue.CallerClaim -> namedValueNode("caller-claim", value.name)
+    is AccessValue.CallerClaims -> namedValueNode("caller-claims", value.name)
+    is AccessValue.Literal -> JsonNodeFactory.instance.objectNode().apply {
+        put("type", "literal")
+        putScalar("value", value.value)
+    }
+    is AccessValue.Literals -> JsonNodeFactory.instance.objectNode().apply {
+        put("type", "literals")
+        putArray("values").apply { value.values.forEach(::addScalar) }
     }
 }
 
-private fun StringBuilder.appendValueJson(value: AccessValue) {
-    when (value) {
-        AccessValue.CallerSubject -> append("{\"type\":\"caller-subject\"}")
-        AccessValue.CallerTenant -> append("{\"type\":\"caller-tenant\"}")
-        AccessValue.CallerOwner -> append("{\"type\":\"caller-owner\"}")
-        AccessValue.CallerSpace -> append("{\"type\":\"caller-space\"}")
-        AccessValue.CallerApp -> append("{\"type\":\"caller-app\"}")
-        is AccessValue.CallerClaim -> {
-            append("{\"name\":")
-            appendJsonString(value.name)
-            append(",\"type\":\"caller-claim\"}")
-        }
-        is AccessValue.CallerClaims -> {
-            append("{\"name\":")
-            appendJsonString(value.name)
-            append(",\"type\":\"caller-claims\"}")
-        }
-        is AccessValue.Literal -> {
-            append("{\"type\":\"literal\",\"value\":")
-            appendScalarJson(value.value)
-            append('}')
-        }
-        is AccessValue.Literals -> {
-            append("{\"type\":\"literals\",\"values\":[")
-            value.values.forEachIndexed { index, item ->
-                if (index > 0) append(',')
-                appendScalarJson(item)
-            }
-            append("]}")
-        }
-    }
-}
+private fun namedValueNode(type: String, name: String): ObjectNode =
+    JsonNodeFactory.instance.objectNode().put("name", name).put("type", type)
 
-private fun StringBuilder.appendScalarJson(value: Any) {
+private fun ObjectNode.putScalar(field: String, value: Any) {
     when (value) {
-        is String -> appendJsonString(value)
-        is Int, is Long, is Boolean -> append(value)
+        is String -> put(field, value)
+        is Int -> put(field, value)
+        is Long -> put(field, value)
+        is Boolean -> put(field, value)
         else -> throw IllegalArgumentException("Unsupported access rule scalar: ${value.javaClass.name}")
     }
 }
 
-private fun StringBuilder.appendJsonString(text: String) {
-    append('"')
-    for (ch in text) {
-        when (ch) {
-            '"' -> append("\\\"")
-            '\\' -> append("\\\\")
-            '\b' -> append("\\b")
-            '\u000C' -> append("\\f")
-            '\n' -> append("\\n")
-            '\r' -> append("\\r")
-            '\t' -> append("\\t")
-            else -> if (ch.code < 0x20) {
-                append("\\u")
-                append(ch.code.toString(16).padStart(4, '0'))
-            } else {
-                append(ch)
-            }
-        }
+private fun ArrayNode.addScalar(value: Any) {
+    when (value) {
+        is String -> add(value)
+        is Int -> add(value)
+        is Long -> add(value)
+        is Boolean -> add(value)
+        else -> throw IllegalArgumentException("Unsupported access rule scalar: ${value.javaClass.name}")
     }
-    append('"')
 }

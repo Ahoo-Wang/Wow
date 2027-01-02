@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.api.access
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 
@@ -87,9 +88,11 @@ sealed interface AccessValue {
      * The first value of the caller's claim [name] that is not blank; a caller without one holds no value of it.
      * `"roles"` is refused because roles live on [Caller.roles] rather than [Caller.attributes] — check roles with
      * [AccessRule.HasRole] (`callerHasRole(role)`).
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
     @Poko
-    class CallerClaim(val name: String) : Single {
+    class CallerClaim @InternalWowApi constructor(val name: String) : Single {
         init {
             require(name.isNotBlank()) { "A caller claim name is not blank." }
             require(name != Caller.ROLES_ATTRIBUTE) {
@@ -98,15 +101,23 @@ sealed interface AccessValue {
         }
 
         override fun toString(): String = "CallerClaim($name)"
+
+        companion object {
+            /** A CallerClaim of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(name: String): CallerClaim = CallerClaim(name)
+        }
     }
 
     /**
      * All values of the caller's claim [name] that are not blank. `"roles"` is refused because roles live on
      * [Caller.roles] rather than [Caller.attributes] — check roles with [AccessRule.HasRole] (`callerHasRole(role)`);
      * comparing an aggregate attribute directly against `caller.roles` is not supported in declarative rules.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
     @Poko
-    class CallerClaims(val name: String) : Multiple {
+    class CallerClaims @InternalWowApi constructor(val name: String) : Multiple {
         init {
             require(name.isNotBlank()) { "A caller claim name is not blank." }
             require(name != Caller.ROLES_ATTRIBUTE) {
@@ -115,11 +126,21 @@ sealed interface AccessValue {
         }
 
         override fun toString(): String = "CallerClaims($name)"
+
+        companion object {
+            /** A CallerClaims of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(name: String): CallerClaims = CallerClaims(name)
+        }
     }
 
-    /** A single policy literal scalar (`String`, `Int`, `Long` or `Boolean`). */
+    /**
+     * A single policy literal scalar (`String`, `Int`, `Long` or `Boolean`).
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
     @Poko
-    class Literal(val value: Any) : Single {
+    class Literal @InternalWowApi constructor(val value: Any) : Single {
         init {
             require(isScalar(value)) {
                 "An access rule literal must be a String, Int, Long or Boolean, not ${value.javaClass.name}."
@@ -127,10 +148,20 @@ sealed interface AccessValue {
         }
 
         override fun toString(): String = "Literal(${value.javaClass.simpleName})"
+
+        companion object {
+            /** A Literal of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(value: Any): Literal = Literal(value)
+        }
     }
 
-    /** Policy literal scalars (`String`, `Int`, `Long` or `Boolean`), possibly empty. */
-    class Literals(values: List<Any>) : Multiple {
+    /**
+     * Policy literal scalars (`String`, `Int`, `Long` or `Boolean`), possibly empty.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    class Literals @InternalWowApi constructor(values: List<Any>) : Multiple {
         val values: List<Any> = values.toList()
 
         init {
@@ -147,6 +178,12 @@ sealed interface AccessValue {
         override fun hashCode(): Int = values.hashCode()
 
         override fun toString(): String = "Literals(${values.size})"
+
+        companion object {
+            /** A Literals of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(values: List<Any>): Literals = Literals(values)
+        }
     }
 
     private companion object {
@@ -186,22 +223,32 @@ sealed interface AccessRule {
     /**
      * Grants every aggregate when the caller holds [role], denies when known not to, and yields
      * [AccessPredicate.Unknown] when the caller's roles are unknown (`allowIf(caller.hasRole(role))`).
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
     @Poko
-    class HasRole(val role: String) : AccessRule {
+    class HasRole @InternalWowApi constructor(val role: String) : AccessRule {
         init {
             require(role.isNotBlank()) { "A role name is not blank." }
         }
 
         override fun toString(): String = "HasRole($role)"
+
+        companion object {
+            /** A HasRole of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(role: String): HasRole = HasRole(role)
+        }
     }
 
     /**
      * Compares the aggregate's access attribute named [attribute] (of [valueType]) by [operator] against [value]
      * (required when [AccessOperator.compares] is true, null otherwise).
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
     @Poko
-    class Comparison(
+    class Comparison @InternalWowApi constructor(
         val attribute: String,
         val valueType: AccessValueType,
         val operator: AccessOperator,
@@ -255,8 +302,18 @@ sealed interface AccessRule {
         override fun toString(): String =
             if (value == null) "$attribute $operator" else "$attribute $operator $value"
 
-        private companion object {
-            fun matchesType(value: Any, valueType: AccessValueType): Boolean = when (valueType) {
+        companion object {
+            /** A Comparison of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            @JvmOverloads
+            fun of(
+                attribute: String,
+                valueType: AccessValueType,
+                operator: AccessOperator,
+                value: AccessValue? = null,
+            ): Comparison = Comparison(attribute, valueType, operator, value)
+
+            private fun matchesType(value: Any, valueType: AccessValueType): Boolean = when (valueType) {
                 AccessValueType.STRING -> value is String
                 AccessValueType.INT -> value is Int
                 AccessValueType.LONG -> value is Long
@@ -265,14 +322,28 @@ sealed interface AccessRule {
         }
     }
 
-    /** Holds when [rule] does not, under the same deny-by-default semantics as [AccessPredicate.Not]. */
+    /**
+     * Holds when [rule] does not, under the same deny-by-default semantics as [AccessPredicate.Not].
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
     @Poko
-    class Not(val rule: AccessRule) : AccessRule {
+    class Not @InternalWowApi constructor(val rule: AccessRule) : AccessRule {
         override fun toString(): String = "not($rule)"
+
+        companion object {
+            /** A Not of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(rule: AccessRule): Not = Not(rule)
+        }
     }
 
-    /** Holds when each of [rules] does; always when empty. */
-    class AllOf(rules: List<AccessRule>) : AccessRule {
+    /**
+     * Holds when each of [rules] does; always when empty.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    class AllOf @InternalWowApi constructor(rules: List<AccessRule>) : AccessRule {
         val rules: List<AccessRule> = rules.toList()
 
         override fun equals(other: Any?): Boolean =
@@ -281,10 +352,20 @@ sealed interface AccessRule {
         override fun hashCode(): Int = rules.hashCode()
 
         override fun toString(): String = "allOf$rules"
+
+        companion object {
+            /** An AllOf of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(rules: List<AccessRule>): AllOf = AllOf(rules)
+        }
     }
 
-    /** Holds when any of [rules] does; never when empty. */
-    class AnyOf(rules: List<AccessRule>) : AccessRule {
+    /**
+     * Holds when any of [rules] does; never when empty.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    class AnyOf @InternalWowApi constructor(rules: List<AccessRule>) : AccessRule {
         val rules: List<AccessRule> = rules.toList()
 
         override fun equals(other: Any?): Boolean =
@@ -293,5 +374,11 @@ sealed interface AccessRule {
         override fun hashCode(): Int = rules.hashCode()
 
         override fun toString(): String = "anyOf$rules"
+
+        companion object {
+            /** An AnyOf of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(rules: List<AccessRule>): AnyOf = AnyOf(rules)
+        }
     }
 }

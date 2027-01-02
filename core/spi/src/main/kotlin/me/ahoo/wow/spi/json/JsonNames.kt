@@ -20,6 +20,7 @@ import tools.jackson.databind.DeserializationConfig
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.MapperFeature
 import tools.jackson.databind.introspect.Annotated
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
@@ -165,7 +166,7 @@ internal class JsonNames(private val mapper: JsonMapper) {
                 reach((setter as? AnnotatedMethod)?.run { getParameterType(parameterCount - 1) } ?: setter.type)
             }
             described.findProperties()
-                .filter(::isRead)
+                .filter { it.isReadUnder(config) }
                 .forEach { property ->
                     val member = property.primaryMember
                     if (introspector.hasAnySetter(config, member) != true) {
@@ -180,15 +181,6 @@ internal class JsonNames(private val mapper: JsonMapper) {
                     reach(held)
                 }
         }
-
-        /**
-         * Whether [property] is read: by a constructor's parameter, a setter or a field, a private one beside its
-         * getter too, which `couldDeserialize()` does not count; or into the container or the merged value its getter
-         * gives.
-         */
-        private fun isRead(property: BeanPropertyDefinition): Boolean =
-            property.hasConstructorParameter() || property.hasSetter() || property.hasField() ||
-                property.hasGetter() && (property.primaryType.isContainerType || property.metadata.mergeInfo != null)
 
         /** The type id that [annotated], a class or a property, says a [base] has, and the subtypes it may tell. */
         private fun visitSubtypes(annotated: Annotated, base: JavaType) {
@@ -211,3 +203,19 @@ internal class JsonNames(private val mapper: JsonMapper) {
         const val MAX_WALK = 256
     }
 }
+
+/**
+ * Whether [this] property of a deserialization description is read under [config]: through a constructor parameter, a
+ * setter or a field (a private one beside its getter too, which `couldDeserialize()` does not count), by merging into
+ * what its getter gives (`@JsonMerge`), or—when [config] enables [MapperFeature.USE_GETTERS_AS_SETTERS]—into a
+ * getter-only `Collection` or `Map`.
+ */
+internal fun BeanPropertyDefinition.isReadUnder(config: DeserializationConfig): Boolean =
+    hasConstructorParameter() ||
+        hasSetter() ||
+        hasField() ||
+        hasGetter() && (
+            metadata.mergeInfo != null ||
+                config.isEnabled(MapperFeature.USE_GETTERS_AS_SETTERS) &&
+                (primaryType.isCollectionLikeType || primaryType.isMapLikeType)
+            )

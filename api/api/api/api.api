@@ -101,11 +101,16 @@ public abstract interface class me/ahoo/wow/api/access/AccessPredicate {
 }
 
 public final class me/ahoo/wow/api/access/AccessPredicate$AllOf : me/ahoo/wow/api/access/AccessPredicate {
-	public fun <init> (Ljava/util/List;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessPredicate$AllOf$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getPredicates ()Ljava/util/List;
 	public fun hashCode ()I
+	public static final fun of (Ljava/util/List;)Lme/ahoo/wow/api/access/AccessPredicate$AllOf;
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessPredicate$AllOf$Companion {
+	public final fun of (Ljava/util/List;)Lme/ahoo/wow/api/access/AccessPredicate$AllOf;
 }
 
 public final class me/ahoo/wow/api/access/AccessPredicate$Allowed : me/ahoo/wow/api/access/AccessPredicate {
@@ -114,22 +119,34 @@ public final class me/ahoo/wow/api/access/AccessPredicate$Allowed : me/ahoo/wow/
 }
 
 public final class me/ahoo/wow/api/access/AccessPredicate$AnyOf : me/ahoo/wow/api/access/AccessPredicate {
-	public fun <init> (Ljava/util/List;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessPredicate$AnyOf$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getPredicates ()Ljava/util/List;
 	public fun hashCode ()I
+	public static final fun of (Ljava/util/List;)Lme/ahoo/wow/api/access/AccessPredicate$AnyOf;
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/api/access/AccessPredicate$AnyOf$Companion {
+	public final fun of (Ljava/util/List;)Lme/ahoo/wow/api/access/AccessPredicate$AnyOf;
+}
+
 public final class me/ahoo/wow/api/access/AccessPredicate$Comparison : me/ahoo/wow/api/access/AccessPredicate {
-	public fun <init> (Lme/ahoo/wow/api/access/AccessAttribute;Lme/ahoo/wow/api/access/AccessOperator;Ljava/util/List;)V
-	public synthetic fun <init> (Lme/ahoo/wow/api/access/AccessAttribute;Lme/ahoo/wow/api/access/AccessOperator;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessPredicate$Comparison$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAttribute ()Lme/ahoo/wow/api/access/AccessAttribute;
 	public final fun getOperator ()Lme/ahoo/wow/api/access/AccessOperator;
 	public final fun getValues ()Ljava/util/List;
 	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/api/access/AccessAttribute;Lme/ahoo/wow/api/access/AccessOperator;)Lme/ahoo/wow/api/access/AccessPredicate$Comparison;
+	public static final fun of (Lme/ahoo/wow/api/access/AccessAttribute;Lme/ahoo/wow/api/access/AccessOperator;Ljava/util/List;)Lme/ahoo/wow/api/access/AccessPredicate$Comparison;
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessPredicate$Comparison$Companion {
+	public final fun of (Lme/ahoo/wow/api/access/AccessAttribute;Lme/ahoo/wow/api/access/AccessOperator;)Lme/ahoo/wow/api/access/AccessPredicate$Comparison;
+	public final fun of (Lme/ahoo/wow/api/access/AccessAttribute;Lme/ahoo/wow/api/access/AccessOperator;Ljava/util/List;)Lme/ahoo/wow/api/access/AccessPredicate$Comparison;
+	public static synthetic fun of$default (Lme/ahoo/wow/api/access/AccessPredicate$Comparison$Companion;Lme/ahoo/wow/api/access/AccessAttribute;Lme/ahoo/wow/api/access/AccessOperator;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/api/access/AccessPredicate$Comparison;
 }
 
 public final class me/ahoo/wow/api/access/AccessPredicate$Denied : me/ahoo/wow/api/access/AccessPredicate {
@@ -138,11 +155,16 @@ public final class me/ahoo/wow/api/access/AccessPredicate$Denied : me/ahoo/wow/a
 }
 
 public final class me/ahoo/wow/api/access/AccessPredicate$Not : me/ahoo/wow/api/access/AccessPredicate {
-	public fun <init> (Lme/ahoo/wow/api/access/AccessPredicate;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessPredicate$Not$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getPredicate ()Lme/ahoo/wow/api/access/AccessPredicate;
 	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/api/access/AccessPredicate;)Lme/ahoo/wow/api/access/AccessPredicate$Not;
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessPredicate$Not$Companion {
+	public final fun of (Lme/ahoo/wow/api/access/AccessPredicate;)Lme/ahoo/wow/api/access/AccessPredicate$Not;
 }
 
 public final class me/ahoo/wow/api/access/AccessPredicate$Unknown : me/ahoo/wow/api/access/AccessPredicate {
@@ -154,11 +176,16 @@ public abstract interface class me/ahoo/wow/api/access/AccessRule {
 }
 
 public final class me/ahoo/wow/api/access/AccessRule$AllOf : me/ahoo/wow/api/access/AccessRule {
-	public fun <init> (Ljava/util/List;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessRule$AllOf$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getRules ()Ljava/util/List;
 	public fun hashCode ()I
+	public static final fun of (Ljava/util/List;)Lme/ahoo/wow/api/access/AccessRule$AllOf;
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$AllOf$Companion {
+	public final fun of (Ljava/util/List;)Lme/ahoo/wow/api/access/AccessRule$AllOf;
 }
 
 public final class me/ahoo/wow/api/access/AccessRule$Allow : me/ahoo/wow/api/access/AccessRule {
@@ -167,23 +194,35 @@ public final class me/ahoo/wow/api/access/AccessRule$Allow : me/ahoo/wow/api/acc
 }
 
 public final class me/ahoo/wow/api/access/AccessRule$AnyOf : me/ahoo/wow/api/access/AccessRule {
-	public fun <init> (Ljava/util/List;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessRule$AnyOf$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getRules ()Ljava/util/List;
 	public fun hashCode ()I
+	public static final fun of (Ljava/util/List;)Lme/ahoo/wow/api/access/AccessRule$AnyOf;
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/api/access/AccessRule$AnyOf$Companion {
+	public final fun of (Ljava/util/List;)Lme/ahoo/wow/api/access/AccessRule$AnyOf;
+}
+
 public final class me/ahoo/wow/api/access/AccessRule$Comparison : me/ahoo/wow/api/access/AccessRule {
-	public fun <init> (Ljava/lang/String;Lme/ahoo/wow/api/access/AccessValueType;Lme/ahoo/wow/api/access/AccessOperator;Lme/ahoo/wow/api/access/AccessValue;)V
-	public synthetic fun <init> (Ljava/lang/String;Lme/ahoo/wow/api/access/AccessValueType;Lme/ahoo/wow/api/access/AccessOperator;Lme/ahoo/wow/api/access/AccessValue;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessRule$Comparison$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAttribute ()Ljava/lang/String;
 	public final fun getOperator ()Lme/ahoo/wow/api/access/AccessOperator;
 	public final fun getValue ()Lme/ahoo/wow/api/access/AccessValue;
 	public final fun getValueType ()Lme/ahoo/wow/api/access/AccessValueType;
 	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/access/AccessValueType;Lme/ahoo/wow/api/access/AccessOperator;)Lme/ahoo/wow/api/access/AccessRule$Comparison;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/access/AccessValueType;Lme/ahoo/wow/api/access/AccessOperator;Lme/ahoo/wow/api/access/AccessValue;)Lme/ahoo/wow/api/access/AccessRule$Comparison;
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$Comparison$Companion {
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/access/AccessValueType;Lme/ahoo/wow/api/access/AccessOperator;)Lme/ahoo/wow/api/access/AccessRule$Comparison;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/access/AccessValueType;Lme/ahoo/wow/api/access/AccessOperator;Lme/ahoo/wow/api/access/AccessValue;)Lme/ahoo/wow/api/access/AccessRule$Comparison;
+	public static synthetic fun of$default (Lme/ahoo/wow/api/access/AccessRule$Comparison$Companion;Ljava/lang/String;Lme/ahoo/wow/api/access/AccessValueType;Lme/ahoo/wow/api/access/AccessOperator;Lme/ahoo/wow/api/access/AccessValue;ILjava/lang/Object;)Lme/ahoo/wow/api/access/AccessRule$Comparison;
 }
 
 public final class me/ahoo/wow/api/access/AccessRule$Deny : me/ahoo/wow/api/access/AccessRule {
@@ -192,19 +231,29 @@ public final class me/ahoo/wow/api/access/AccessRule$Deny : me/ahoo/wow/api/acce
 }
 
 public final class me/ahoo/wow/api/access/AccessRule$HasRole : me/ahoo/wow/api/access/AccessRule {
-	public fun <init> (Ljava/lang/String;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessRule$HasRole$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getRole ()Ljava/lang/String;
 	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessRule$HasRole;
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/api/access/AccessRule$HasRole$Companion {
+	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessRule$HasRole;
+}
+
 public final class me/ahoo/wow/api/access/AccessRule$Not : me/ahoo/wow/api/access/AccessRule {
-	public fun <init> (Lme/ahoo/wow/api/access/AccessRule;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessRule$Not$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getRule ()Lme/ahoo/wow/api/access/AccessRule;
 	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/api/access/AccessRule;)Lme/ahoo/wow/api/access/AccessRule$Not;
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$Not$Companion {
+	public final fun of (Lme/ahoo/wow/api/access/AccessRule;)Lme/ahoo/wow/api/access/AccessRule$Not;
 }
 
 public final class me/ahoo/wow/api/access/AccessRule$OwnerAndSpace : me/ahoo/wow/api/access/AccessRule {
@@ -240,19 +289,29 @@ public final class me/ahoo/wow/api/access/AccessValue$CallerApp : me/ahoo/wow/ap
 }
 
 public final class me/ahoo/wow/api/access/AccessValue$CallerClaim : me/ahoo/wow/api/access/AccessValue$Single {
-	public fun <init> (Ljava/lang/String;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessValue$CallerClaim$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getName ()Ljava/lang/String;
 	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessValue$CallerClaim;
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/api/access/AccessValue$CallerClaim$Companion {
+	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessValue$CallerClaim;
+}
+
 public final class me/ahoo/wow/api/access/AccessValue$CallerClaims : me/ahoo/wow/api/access/AccessValue$Multiple {
-	public fun <init> (Ljava/lang/String;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessValue$CallerClaims$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getName ()Ljava/lang/String;
 	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessValue$CallerClaims;
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$CallerClaims$Companion {
+	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessValue$CallerClaims;
 }
 
 public final class me/ahoo/wow/api/access/AccessValue$CallerOwner : me/ahoo/wow/api/access/AccessValue$Single {
@@ -276,19 +335,29 @@ public final class me/ahoo/wow/api/access/AccessValue$CallerTenant : me/ahoo/wow
 }
 
 public final class me/ahoo/wow/api/access/AccessValue$Literal : me/ahoo/wow/api/access/AccessValue$Single {
-	public fun <init> (Ljava/lang/Object;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessValue$Literal$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getValue ()Ljava/lang/Object;
 	public fun hashCode ()I
+	public static final fun of (Ljava/lang/Object;)Lme/ahoo/wow/api/access/AccessValue$Literal;
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/api/access/AccessValue$Literal$Companion {
+	public final fun of (Ljava/lang/Object;)Lme/ahoo/wow/api/access/AccessValue$Literal;
+}
+
 public final class me/ahoo/wow/api/access/AccessValue$Literals : me/ahoo/wow/api/access/AccessValue$Multiple {
-	public fun <init> (Ljava/util/List;)V
+	public static final field Companion Lme/ahoo/wow/api/access/AccessValue$Literals$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getValues ()Ljava/util/List;
 	public fun hashCode ()I
+	public static final fun of (Ljava/util/List;)Lme/ahoo/wow/api/access/AccessValue$Literals;
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$Literals$Companion {
+	public final fun of (Ljava/util/List;)Lme/ahoo/wow/api/access/AccessValue$Literals;
 }
 
 public abstract interface class me/ahoo/wow/api/access/AccessValue$Multiple : me/ahoo/wow/api/access/AccessValue {
@@ -1973,14 +2042,12 @@ public abstract interface class me/ahoo/wow/api/schedule/ScheduleRule {
 	public static fun after-LRDsOJo (J)Lme/ahoo/wow/api/schedule/ScheduleRule;
 	public static fun at (Ljava/time/Instant;)Lme/ahoo/wow/api/schedule/ScheduleRule;
 	public static fun cron (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/schedule/Misfire;)Lme/ahoo/wow/api/schedule/ScheduleRule;
-	public abstract fun firstDue (J)Ljava/lang/Long;
 	public fun problem ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/schedule/ScheduleRule$After : me/ahoo/wow/api/schedule/ScheduleRule {
 	public static final field Companion Lme/ahoo/wow/api/schedule/ScheduleRule$After$Companion;
 	public fun equals (Ljava/lang/Object;)Z
-	public fun firstDue (J)Ljava/lang/Long;
 	public final fun getMillis ()J
 	public fun hashCode ()I
 	public static final fun of (J)Lme/ahoo/wow/api/schedule/ScheduleRule$After;
@@ -1994,7 +2061,6 @@ public final class me/ahoo/wow/api/schedule/ScheduleRule$After$Companion {
 public final class me/ahoo/wow/api/schedule/ScheduleRule$At : me/ahoo/wow/api/schedule/ScheduleRule {
 	public static final field Companion Lme/ahoo/wow/api/schedule/ScheduleRule$At$Companion;
 	public fun equals (Ljava/lang/Object;)Z
-	public fun firstDue (J)Ljava/lang/Long;
 	public final fun getEpochMillis ()J
 	public fun hashCode ()I
 	public static final fun of (J)Lme/ahoo/wow/api/schedule/ScheduleRule$At;
@@ -2016,7 +2082,6 @@ public final class me/ahoo/wow/api/schedule/ScheduleRule$Companion {
 public final class me/ahoo/wow/api/schedule/ScheduleRule$Cron : me/ahoo/wow/api/schedule/ScheduleRule {
 	public static final field Companion Lme/ahoo/wow/api/schedule/ScheduleRule$Cron$Companion;
 	public fun equals (Ljava/lang/Object;)Z
-	public fun firstDue (J)Ljava/lang/Long;
 	public final fun getExpression ()Ljava/lang/String;
 	public final fun getMisfire ()Lme/ahoo/wow/api/schedule/Misfire;
 	public final fun getTimeZone ()Ljava/lang/String;
@@ -2087,8 +2152,8 @@ public final class me/ahoo/wow/api/schedule/ScheduleTick {
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;JJJ)Lme/ahoo/wow/api/schedule/ScheduleTick;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;)Lme/ahoo/wow/api/schedule/ScheduleTick;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;)Lme/ahoo/wow/api/schedule/ScheduleTick;
-	public static final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;Ljava/util/Set;)Lme/ahoo/wow/api/schedule/ScheduleTick;
 	public fun toString ()Ljava/lang/String;
+	public final fun withAggregateIds (Ljava/util/Set;)Lme/ahoo/wow/api/schedule/ScheduleTick;
 }
 
 public final class me/ahoo/wow/api/schedule/ScheduleTick$Companion {
@@ -2096,8 +2161,7 @@ public final class me/ahoo/wow/api/schedule/ScheduleTick$Companion {
 	public final fun of (Ljava/lang/String;Ljava/lang/String;JJJ)Lme/ahoo/wow/api/schedule/ScheduleTick;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;)Lme/ahoo/wow/api/schedule/ScheduleTick;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;)Lme/ahoo/wow/api/schedule/ScheduleTick;
-	public final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;Ljava/util/Set;)Lme/ahoo/wow/api/schedule/ScheduleTick;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/schedule/ScheduleTick$Companion;Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;Ljava/util/Set;ILjava/lang/Object;)Lme/ahoo/wow/api/schedule/ScheduleTick;
+	public static synthetic fun of$default (Lme/ahoo/wow/api/schedule/ScheduleTick$Companion;Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;ILjava/lang/Object;)Lme/ahoo/wow/api/schedule/ScheduleTick;
 }
 
 public final class me/ahoo/wow/api/schedule/Schedules {

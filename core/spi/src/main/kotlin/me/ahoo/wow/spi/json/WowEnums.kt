@@ -100,35 +100,18 @@ object WowEnums {
     /** The name of [module]'s Jackson module, a reader's or a writer's. */
     const val MODULE_NAME: String = "wow-enums"
 
-    private val UNKNOWN_STAGE: Stage = Stage.entries.first { it.name == UNKNOWN }
-    private val UNKNOWN_STATUS: CommandResult.Status = CommandResult.Status.entries.first { it.name == UNKNOWN }
-    private val UNKNOWN_FUNCTION_KIND: FunctionKind = FunctionKind.entries.first { it.name == UNKNOWN }
+    private val TOLERANT_STAGE: Names<Stage> = Names(Stage::class.java, tolerant = true)
+    private val TOLERANT_STATUS: Names<CommandResult.Status> = Names(CommandResult.Status::class.java, tolerant = true)
+    private val TOLERANT_FUNCTION_KIND: Names<FunctionKind> = Names(FunctionKind::class.java, tolerant = true)
 
     /** Reads a [Stage] from its lower-kebab wire name, mapping unrecognized values to its `UNKNOWN` fallback. */
-    fun tolerantStage(wire: String): Stage = when (wire) {
-        "accepted" -> Stage.ACCEPTED
-        "committed" -> Stage.COMMITTED
-        "handled" -> Stage.HANDLED
-        else -> UNKNOWN_STAGE
-    }
+    fun tolerantStage(wire: String): Stage = checkNotNull(TOLERANT_STAGE.of(wire))
 
     /** Reads a [CommandResult.Status] from its lower-kebab wire name, mapping unrecognized values to `UNKNOWN`. */
-    fun tolerantStatus(wire: String): CommandResult.Status = when (wire) {
-        "succeeded" -> CommandResult.Status.SUCCEEDED
-        "rejected" -> CommandResult.Status.REJECTED
-        "failed" -> CommandResult.Status.FAILED
-        else -> UNKNOWN_STATUS
-    }
+    fun tolerantStatus(wire: String): CommandResult.Status = checkNotNull(TOLERANT_STATUS.of(wire))
 
     /** Reads a [FunctionKind] from its lower-kebab wire name, mapping unrecognized values to `UNKNOWN`. */
-    fun tolerantFunctionKind(wire: String): FunctionKind = when (wire) {
-        "command" -> FunctionKind.COMMAND
-        "project" -> FunctionKind.PROJECT
-        "react" -> FunctionKind.REACT
-        "saga" -> FunctionKind.SAGA
-        "system" -> FunctionKind.SYSTEM
-        else -> UNKNOWN_FUNCTION_KIND
-    }
+    fun tolerantFunctionKind(wire: String): FunctionKind = checkNotNull(TOLERANT_FUNCTION_KIND.of(wire))
 
     /** The Jackson module of [TYPES]; one that is [tolerant] reads an unknown value as `UNKNOWN` where there is one. */
     fun module(tolerant: Boolean): JacksonModule = SimpleModule(MODULE_NAME).apply {

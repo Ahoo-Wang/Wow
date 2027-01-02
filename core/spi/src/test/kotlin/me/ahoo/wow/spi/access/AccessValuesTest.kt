@@ -123,6 +123,8 @@ class AccessValuesTest {
     @Test
     fun `streaming text and parse handle empty, escaped, scalar variants, single-element arrays, and invalid shapes`() {
         AccessValues.text(emptyMap()).assert().isEqualTo("{}")
+        AccessValues.json(emptyMap()).size().assert().isEqualTo(0)
+        AccessValues.json(mapOf("level" to 3L)).get("level").isLong.assert().isTrue()
         AccessValues.parse("null").assert().isNull()
         AccessValues.parse("").assert().isNull()
         AccessValues.parse("   ").assert().isNull()
