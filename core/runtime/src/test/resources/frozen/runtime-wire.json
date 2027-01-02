@@ -192,6 +192,7 @@
       "id" : "c-3",
       "type" : "bank.account.Withdraw",
       "payload" : {
+        "outcome" : "committed",
         "commandId" : "c-3",
         "commandType" : "bank.account.Withdraw",
         "ref" : {
@@ -312,6 +313,7 @@
       "id" : "c-4",
       "type" : "bank.account.Withdraw",
       "payload" : {
+        "outcome" : "rejected",
         "commandId" : "c-4",
         "commandType" : "bank.account.Withdraw",
         "ref" : {
