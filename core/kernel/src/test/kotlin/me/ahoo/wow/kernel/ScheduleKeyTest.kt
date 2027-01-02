@@ -24,6 +24,7 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.timer.Timers
 import org.junit.jupiter.api.Test
@@ -36,8 +37,8 @@ import tools.jackson.databind.node.ObjectNode
  * text is a key of its own.
  */
 class ScheduleKeyTest {
-    /** Sets a schedule under each of [keys], of a command the desk decides unless [undecided]. */
-    data class Plan(val keys: List<String>, val undecided: Boolean = false)
+    /** Sets a schedule under each of [keys], of a command the desk decides unless [undecided]; or cancels when [cancel]. */
+    data class Plan(val keys: List<String>, val undecided: Boolean = false, val cancel: Boolean = false)
     data class Planned(val count: Int)
     data class Remind(val text: String)
     class Undecided
@@ -47,7 +48,11 @@ class ScheduleKeyTest {
         initial { Desk() }
         decide<Plan>(Creation.ALLOWED) { _, body ->
             body.keys.forEach { key ->
-                schedule(key, ScheduleRule.At(DUE), if (body.undecided) Undecided() else Remind("due"))
+                if (body.cancel) {
+                    cancelSchedule(key)
+                } else {
+                    schedule(key, ScheduleRule.At(DUE), if (body.undecided) Undecided() else Remind("due"))
+                }
             }
             Decision.events(Planned(body.keys.size))
         }
@@ -71,7 +76,12 @@ class ScheduleKeyTest {
         )
         unpaired.forEach { (case, key) ->
             // A command its target does not decide is refused when it is encoded: the key is, before that.
-            listOf(Plan(listOf(key)), Plan(listOf(key), undecided = true), Plan(listOf("pay", key))).forEach { body ->
+            listOf(
+                Plan(listOf(key)),
+                Plan(listOf(key), undecided = true),
+                Plan(listOf("pay", key)),
+                Plan(listOf(key), cancel = true),
+            ).forEach { body ->
                 assertThrows<Misuse.Argument> { kernel.execute(model, plan("r-$case", body)) }
                     .message.assert().describedAs(case)
                     .isEqualTo("A schedule's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8.")
@@ -84,6 +94,10 @@ class ScheduleKeyTest {
     fun `a blank key still fails as one that is missing`() = runTest {
         assertThrows<Misuse.Argument> { kernel.execute(model, plan("r-blank", Plan(listOf(" ")))) }
             .message.assert().isEqualTo("A schedule needs a key.")
+        val blankCancel = plan("r-blank-cancel", Plan(listOf(" "), cancel = true))
+        assertThrows<Misuse.Argument> { kernel.execute(model, blankCancel) }
+            .message.assert().isEqualTo("A schedule needs a key.")
+        ScheduleSlots.problemOf(" ", ScheduleRule.At(DUE)).assert().isEqualTo("A schedule needs a key.")
     }
 
     @Test

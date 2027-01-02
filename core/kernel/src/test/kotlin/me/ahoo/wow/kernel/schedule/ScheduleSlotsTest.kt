@@ -76,6 +76,20 @@ class ScheduleSlotsTest {
     }
 
     @Test
+    fun `a key that is blank or holds an unpaired surrogate is refused, whatever its rule`() {
+        val unpaired = "A schedule's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
+        mapOf("" to "A schedule needs a key.", " " to "A schedule needs a key.", "pay\uD800" to unpaired)
+            .forEach { (key, problem) ->
+                ScheduleSlots.keyProblemOf(key).assert().isEqualTo(problem)
+                ScheduleSlots.problemOf(key, ScheduleRule.At(1)).assert().isEqualTo(problem)
+                // The key's problem comes before its rule's.
+                ScheduleSlots.problemOf(key, ScheduleRule.Cron("nonsense")).assert().isEqualTo(problem)
+            }
+        ScheduleSlots.keyProblemOf("pay\uD83D\uDE00").assert().isNull()
+        ScheduleSlots.problemOf("pay", monthly).assert().isNull()
+    }
+
+    @Test
     fun `the parsed expressions cached should be bounded, the least recently used dropped first`() {
         // Review X-11: an expression may come from a command, so each distinct one must not stay forever.
         val kept = ScheduleRule.Cron("0 0 12 * * *")

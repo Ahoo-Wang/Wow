@@ -138,6 +138,11 @@ internal class AttemptScope(
 
     /** The hold this attempt reserves its keys by, once it reserves one: its own, which its commit names. */
     private var hold: ReservationHold? = null
+
+    /**
+     * The last schedule change of each key, a `ScheduleSet` or a `ScheduleCancelled`, whoever made it: the kernel's
+     * `SetSchedule` and `CancelSchedule`, a decide function or an after hook. The stream's only schedule events.
+     */
     private var scheduled: LinkedHashMap<String, Any>? = null
 
     /** Fixes the keys and schedules this decision's stream carries once deciding has ended (#11219, #11245). */
@@ -167,34 +172,26 @@ internal class AttemptScope(
 
     override fun schedule(key: String, rule: ScheduleRule, command: Any, target: AggregateRef) {
         synchronized(lock) { requireDeciding("schedule a command") }
-        keyProblemOf(key)?.let { throw Misuse.Argument(it) }
+        ScheduleSlots.keyProblemOf(key)?.let { throw Misuse.Argument(it) }
         ScheduleSlots.problemOf(key, rule)?.let { throw Misuse.Argument("$it ${ScheduleSlots.FROM_INPUT}") }
         val (type, body) = encode(target, command)
+        set(ScheduleSet(key, rule, target, type, body))
+    }
+
+    override fun set(event: ScheduleSet) {
         synchronized(lock) {
             requireDeciding("schedule a command")
             changes().apply {
-                remove(key)
-                put(key, ScheduleSet(key, rule, target, type, body))
+                remove(event.key)
+                put(event.key, event)
             }
         }
-    }
-
-    /**
-     * Why no schedule is set under [key]; null when one may be. An unpaired surrogate is refused here, not once the
-     * commit is made: no timer is made of it ([me.ahoo.wow.spi.timer.Timer.key]), so its schedule would never fire.
-     */
-    private fun keyProblemOf(key: String): String? = when {
-        key.isBlank() -> "A schedule needs a key."
-        AggregateIds.hasLoneSurrogate(key) ->
-            "A schedule's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
-
-        else -> null
     }
 
     override fun cancelSchedule(key: String) {
         synchronized(lock) {
             requireDeciding("cancel a schedule")
-            if (key.isBlank()) throw Misuse.Argument("A schedule needs a key.")
+            ScheduleSlots.keyProblemOf(key)?.let { throw Misuse.Argument(it) }
             changes().apply {
                 // Only a schedule the aggregate keeps is cancelled: a key set earlier in this decision and not kept
                 // before is undone, and a key it keeps no schedule of changes nothing, as `CancelSchedule` is a no-op.
