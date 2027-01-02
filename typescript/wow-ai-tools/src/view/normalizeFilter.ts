@@ -29,10 +29,10 @@ import {
   temporalOf,
 } from '@ahoo-wang/wow-view-engine/spi';
 import {
-  CALENDAR_OP_TO_PRESET,
   coerceDateBound,
   coerceDateTimeValue,
   isDateField,
+  periodToPreset,
   toReferenceValue,
 } from './normalizeDateValue.js';
 import { nullCondition } from './nullCondition.js';
@@ -108,19 +108,23 @@ function extractRawLeafValue(
   return null;
 }
 
-/** Converts `recentDays` or a calendar preset operator into a `between` leaf, or `null`. */
+/** Converts `period` or `recent-days` into a `between` leaf, or `null`. */
 function convertTemporalPreset(
   fieldName: string,
   op: string,
-  days: unknown,
+  raw: Readonly<Record<string, unknown>>,
 ): FilterLeaf | null {
-  const calendarPreset = CALENDAR_OP_TO_PRESET[op];
-  if (calendarPreset !== undefined) {
-    return makeLeaf(fieldName, FilterOperators.BETWEEN, {
-      type: 'preset',
-      preset: calendarPreset,
-    });
+  if (op === FilterOperators.PERIOD) {
+    const preset = periodToPreset(raw.unit, raw.offset);
+    if (preset !== undefined) {
+      return makeLeaf(fieldName, FilterOperators.BETWEEN, {
+        type: 'preset',
+        preset,
+      });
+    }
+    return null;
   }
+  const days = raw.days ?? raw.value;
   if (op === FilterOperators.RECENT_DAYS && typeof days === 'number') {
     return makeLeaf(fieldName, FilterOperators.BETWEEN, {
       type: 'relative',
@@ -291,7 +295,7 @@ function convertFieldExpression(
   ) {
     return [makeLeaf(fieldName, op as FilterOperatorName, null)];
   }
-  const presetLeaf = convertTemporalPreset(fieldName, op, expr.days);
+  const presetLeaf = convertTemporalPreset(fieldName, op, expr);
   if (presetLeaf) return [presetLeaf];
   if (op === FilterOperators.BETWEEN) {
     const tuple = [expr.lowerBound, expr.upperBound];
@@ -509,11 +513,7 @@ export function normalizeQueryCondition(
   if (typeof item.field === 'string' && typeof item.operator === 'string') {
     const fieldName = item.field;
     const operator = item.operator as FilterOperatorName;
-    const presetLeaf = convertTemporalPreset(
-      fieldName,
-      operator,
-      item.days ?? item.value,
-    );
+    const presetLeaf = convertTemporalPreset(fieldName, operator, item);
     if (presetLeaf) return [presetLeaf];
     const rawValue = extractRawLeafValue(item, operator);
     const blank = nullCondition(fieldName, operator, item);

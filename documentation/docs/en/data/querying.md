@@ -109,7 +109,7 @@ A filter on time is relative to the service's clock, read once per query, never 
 }
 ```
 
-Calendar filters (`today`, `this-week`, `last-month`, `recent-days` and the others) read their days in the `timeZone` the filter names, and in UTC without one. `before-now` and `after-now` compare with now plus an ISO-8601 offset. [Relative time](../reference/query-language#relative-time) lists them all.
+Calendar filters (`period` for days/weeks/months/years with an offset, `recent-days`, `earlier-days`, `before-today`) read their days in the `timeZone` the filter names, and in UTC without one. `before-now` and `after-now` compare with now plus an ISO-8601 offset. [Relative time](../reference/query-language#relative-time) lists them all.
 
 ## What happened, not what is
 

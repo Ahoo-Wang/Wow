@@ -40,7 +40,6 @@ Every name `@ahoo-wang/wow-client/dsl` exports, with its kind and the first sent
 | `BeforeTodayFilter` | type | Matches times earlier than today at the local time `time`. | — |
 | `BetweenFilter` | type | Inclusive range on a field: `lowerBound <= field <= upperBound`. | — |
 | `BinaryAggregationExpression` | interface | `left operator right`; `aggregation.add`, `aggregation.subtract`, `aggregation.multiply`, `aggregation.divide`. | — |
-| `CalendarFilter` | type | Matches times in a calendar window relative to now: `[start, end)` in the configured time zone. | — |
 | `CollectionFilter` | type | `IN`, `NOT_IN` or `CONTAINS_ALL` on a field against a non-empty list of non-null scalars. | — |
 | `ComparableFilterLiteral` | type | Non-null JSON scalar accepted by comparison, range and collection filters. | — |
 | `ComparisonFilter` | type | `GT`, `GTE`, `LT` or `LTE` on a field against a non-null scalar. | — |
@@ -124,6 +123,8 @@ Every name `@ahoo-wang/wow-client/dsl` exports, with its kind and the first sent
 | `PagingMode` | type, const | A `PagingMode` value. | — |
 | `PercentileAggregationMetric` | interface | A percentile of an expression; `aggregation.percentile`. | — |
 | `PercentileAggregationOptions` | interface | The options of `aggregation.percentile`. | — |
+| `PeriodFilter` | type | Matches times in a calendar period relative to today: `[start, end)` in the configured time zone. | — |
+| `PeriodUnit` | type, const | A `PeriodUnit` value. | — |
 | `PickPaths` | type | `T` with only the dotted paths `P` (and the objects that lead to them): an included path keeps its descendants, an array its items' paths, and a nullable or optional value stays so. | — |
 | `Projected` | type | The records of type `R` a query whose projection includes the paths `INCLUDE` returns: `R` narrowed to those paths (`PickPaths`), or `R` itself when they are not literal or empty. | — |
 | `Projection` | interface | Interface for field projection. | — |
@@ -139,7 +140,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports, with its kind and the first sent
 | `QueryModel` | type | A query model's name: one of `QueryModels`, or one a server added. | — |
 | `QueryModelDescriptor` | interface | How a query model can be queried over HTTP: the answer `GET` on a query route (`/{context}/{aggregate}/{snapshot\|events}/query`, `/wow/dataset/{context}/{dataset}/query`) gives. | — |
 | `QueryModels` | const | The query models Wow names in a descriptor's `model`. | — |
-| `QuerySemanticType` | type | What a field's value means beyond its type, sent as its `semantic`: one of the three temporal kinds, which the relative time filters (`TODAY`, `RECENT_DAYS`, …) and date histograms need; one of the two numeric formats, which say how a number is read and displayed; a duration; or a reference to an aggregate. | — |
+| `QuerySemanticType` | type | What a field's value means beyond its type, sent as its `semantic`: one of the three temporal kinds, which the relative time filters (`PERIOD`, `RECENT_DAYS`, …) and date histograms need; one of the two numeric formats, which say how a number is read and displayed; a duration; or a reference to an aggregate. | — |
 | `QuerySemanticTypes` | const | The semantics Wow names in a field's `semantic.type`, one per member of `QuerySemanticType`: read a descriptor's semantic by these rather than by its spelling. | — |
 | `QueryValueKind` | type, const | A `QueryValueKind` value. | — |
 | `QueryValueType` | type | A field's value type: one of `QueryValueTypes`, or one a server added. | — |

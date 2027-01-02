@@ -25,6 +25,7 @@ import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.PagingMode
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.SearchMode
@@ -64,6 +65,7 @@ class TypeScriptWireNamesTest {
             Stage::class.java,
             FunctionKind::class.java,
             FilterOperator::class.java,
+            PeriodUnit::class.java,
             StringComparison::class.java,
             SearchMode::class.java,
             DeletionState::class.java,

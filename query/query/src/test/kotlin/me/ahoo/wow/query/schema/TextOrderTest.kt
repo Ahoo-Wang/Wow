@@ -17,10 +17,11 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
-import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.descriptor.FieldSortDescriptor
@@ -85,7 +86,7 @@ class TextOrderTest {
     fun `the descriptor lists no range operator and no sort for them, and admission refuses both`() = runTest {
         val schema = schemaOf(ManifestQuerySchemaSource(manifest))
         val fields = schema.describe(null, null).fields.associateBy { it.path }
-        val ranges = listOf(FilterOperator.GT, FilterOperator.LT, FilterOperator.BETWEEN, FilterOperator.TODAY)
+        val ranges = listOf(FilterOperator.GT, FilterOperator.LT, FilterOperator.BETWEEN, FilterOperator.PERIOD)
         listOf("handlingTime", "issuedOn").forEach { name ->
             val field = fields.getValue("state.$name")
             field.filter.operators.assert().describedAs(name)
@@ -97,7 +98,7 @@ class TextOrderTest {
         fields.getValue("state.printedAt").sort.paged.assert().isTrue()
         listOf(
             ListQuery(sort = listOf(Sort(QueryField("state.handlingTime"), Sort.Direction.ASC))),
-            ListQuery(TodayFilter(QueryField("state.issuedOn"))),
+            ListQuery(PeriodFilter(QueryField("state.issuedOn"), PeriodUnit.DAY)),
         ).forEach { query ->
             assertThrows<QuerySchemaValidationException> { QueryAdmission.Trusted.list(query, schema) }
                 .violation?.code.assert().isEqualTo(QueryErrorCodes.UNSUPPORTED_CAPABILITY)

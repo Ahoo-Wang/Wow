@@ -36,7 +36,11 @@ import {
   NESTS,
 } from './filterInputShape.js';
 import { blankConditionRefusal } from './filterShape.js';
-import { CALENDAR_OP_TO_PRESET, isDateField } from './normalizeDateValue.js';
+import {
+  isDateField,
+  isPeriodUnit,
+  periodToPreset,
+} from './normalizeDateValue.js';
 import {
   LIST_VALUE_OPERATORS,
   METADATA_OP_TO_KIND,
@@ -69,8 +73,8 @@ const OPERANDS: Readonly<Record<string, readonly string[]>> = {
     FilterOperators.EXISTS,
     FilterOperators.NOT_EXISTS,
     ...NO_VALUE_OPERATORS,
-    ...Object.keys(CALENDAR_OP_TO_PRESET),
   ]),
+  [FilterOperators.PERIOD]: ['unit', 'offset'],
   ...each([FilterOperators.BEFORE_NOW, FilterOperators.AFTER_NOW], 'offset'),
   ...each(
     [FilterOperators.EQ, FilterOperators.NE, ...ORDER_OPERATORS],
@@ -98,6 +102,8 @@ const VALUE_NAMES: readonly string[] = [
   'lowerBound',
   'upperBound',
   'days',
+  'unit',
+  'offset',
 ];
 
 /** The kind of the view's field that an operator naming none is read on. */
@@ -248,12 +254,23 @@ function named(value: unknown): string {
 
 /** Why a member the view holds at one value alone is given another. */
 function otherRefusal(
+  op: string,
   given: Given,
   field: FieldDefinition | undefined,
   on: string,
 ): string | undefined {
-  if (!isNothing(given.offset) && !isZeroDuration(given.offset))
+  if (op === FilterOperators.PERIOD) {
+    if (periodToPreset(given.unit, given.offset) === undefined) {
+      const badMember = isPeriodUnit(given.unit) ? 'offset' : 'unit';
+      return unheld(
+        badMember,
+        on,
+        'a view calendar preset supports day, week, month or year with offset -1, 0 or 1 (and -2 for day)',
+      );
+    }
+  } else if (!isNothing(given.offset) && !isZeroDuration(given.offset)) {
     return unheld('offset', on, WHY.offset);
+  }
   if (!field) return undefined;
   for (const [member, ownOf] of Object.entries(OWN)) {
     const value = given[member] ?? undefined;
@@ -323,7 +340,7 @@ function conditionRefusal(
     ),
   ];
   const refused =
-    beyondRefusal(given, members, on) ?? otherRefusal(given, field, on);
+    beyondRefusal(given, members, on) ?? otherRefusal(op, given, field, on);
   // A field the view has not is validation's to refuse.
   if (refused || !field) return refused;
   if (op === FilterOperators.ELEMENT_MATCH)

@@ -39,14 +39,12 @@ import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.RelativeTimeFilter
 import me.ahoo.wow.api.query.Sort
-import me.ahoo.wow.api.query.ThisMonthFilter
-import me.ahoo.wow.api.query.ThisWeekFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -226,7 +224,7 @@ class PreviousAcrossTransitionsTest {
 
     @Test
     fun `TODAY in epoch days reads the whole day before across a spring transition`() {
-        val today = previousAlong(day, TodayFilter(at, NEW_YORK), period = null)
+        val today = previousAlong(day, PeriodFilter(at, PeriodUnit.DAY, 0, NEW_YORK), period = null)
         // March 8th in New York holds one midnight at UTC, day 20521, and the 7th holds day 20520.
         val answer = epochDayRecords.answer(today, Instant.parse("2026-03-08T16:00:00Z"))
         answer.ranges().assert().containsExactly(listOf(">= 20521", "< 20522"), listOf(">= 20520", "< 20521"))
@@ -239,7 +237,7 @@ class PreviousAcrossTransitionsTest {
     @Test
     fun `THIS_MONTH in epoch days reads the whole month before across a spring transition`() {
         for (period in listOf(null, AggregationDateUnit.MONTH)) {
-            val thisMonth = previousAlong(month, ThisMonthFilter(at, NEW_YORK), period)
+            val thisMonth = previousAlong(month, PeriodFilter(at, PeriodUnit.MONTH, 0, NEW_YORK), period)
             val answer = epochDayRecords.answer(thisMonth, Instant.parse("2026-04-15T16:00:00Z"))
             answer.ranges().assert().containsExactly(listOf(">= 20545", "< 20575"), listOf(">= 20514", "< 20545"))
             // All 31 days of March.
@@ -277,11 +275,11 @@ class PreviousAcrossTransitionsTest {
         listOf(-1L, 0L, 1L, 7L, 30L).map { LocalDate.parse(date).plusDays(it) }
 
     private fun windows(zone: String): List<Triple<RelativeTimeFilter, AggregationDateUnit, ChronoUnit>> = listOf(
-        Triple(TodayFilter(at, zone), AggregationDateUnit.DAY, ChronoUnit.DAYS),
+        Triple(PeriodFilter(at, PeriodUnit.DAY, 0, zone), AggregationDateUnit.DAY, ChronoUnit.DAYS),
         Triple(RecentDaysFilter(at, 7, zone), AggregationDateUnit.DAY, ChronoUnit.DAYS),
-        Triple(ThisWeekFilter(at, zone), AggregationDateUnit.WEEK, ChronoUnit.WEEKS),
-        Triple(ThisMonthFilter(at, zone), AggregationDateUnit.MONTH, ChronoUnit.MONTHS),
-        Triple(ThisYearFilter(at, zone), AggregationDateUnit.YEAR, ChronoUnit.YEARS),
+        Triple(PeriodFilter(at, PeriodUnit.WEEK, 0, zone), AggregationDateUnit.WEEK, ChronoUnit.WEEKS),
+        Triple(PeriodFilter(at, PeriodUnit.MONTH, 0, zone), AggregationDateUnit.MONTH, ChronoUnit.MONTHS),
+        Triple(PeriodFilter(at, PeriodUnit.YEAR, 0, zone), AggregationDateUnit.YEAR, ChronoUnit.YEARS),
     )
 
     @Test
@@ -289,7 +287,7 @@ class PreviousAcrossTransitionsTest {
         val now = Instant.parse("2026-03-08T16:00:00Z")
         val counted = previousAlong(day).copy(
             metrics = listOf(
-                AggregationMetric.Count("amount", TodayFilter(at, NEW_YORK)),
+                AggregationMetric.Count("amount", PeriodFilter(at, PeriodUnit.DAY, 0, NEW_YORK)),
                 AggregationMetric.Derived("previous", DerivedExpression.Previous("amount", "day")),
             ),
             limit = 200,
@@ -342,7 +340,7 @@ class PreviousAcrossTransitionsTest {
             .isEqualTo(AndFilter(listOf(from(20559L), until(20560L))))
         // A bound that equals the relative window's own is the caller's still, on either side of it.
         val now = Instant.parse("2026-03-08T16:00:00Z")
-        val today = TodayFilter(at, NEW_YORK)
+        val today = PeriodFilter(at, PeriodUnit.DAY, 0, NEW_YORK)
         refuse(previousAlong(day, AndFilter(listOf(today, from(20521L)))), now)
         refuse(previousAlong(day, AndFilter(listOf(from(20521L), today))), now)
     }
@@ -351,7 +349,7 @@ class PreviousAcrossTransitionsTest {
     fun `a relative window of another zone than the group's moves in epoch days as bounds the caller wrote`() {
         // March 9th at UTC is New York's from 20:00 EDT on the 8th, a day before which is 01:00 at UTC on the 8th: rounded
         // there, both of its ends would be day 20521, and the earlier period silently empty.
-        val today = previousAlong(day, TodayFilter(at))
+        val today = previousAlong(day, PeriodFilter(at, PeriodUnit.DAY))
         refuse(today, Instant.parse("2026-03-09T12:00:00Z"))
         epochDayRecords.answer(today, Instant.parse("2026-04-15T12:00:00Z")).ranges().assert()
             .containsExactly(listOf(">= 20558", "< 20559"), listOf(">= 20557", "< 20558"))
@@ -382,7 +380,7 @@ class PreviousAcrossTransitionsTest {
                     .isEqualTo(amounts)
             }
             for (date in listOf("2026-03-28", "2026-03-29", "2026-03-30", "2026-03-31")) {
-                previousOn(date, TodayFilter(at)).assert().describedAs("TODAY on $date in $unit")
+                previousOn(date, PeriodFilter(at, PeriodUnit.DAY)).assert().describedAs("PERIOD(DAY) on $date in $unit")
                     .isEqualTo(listOf(20512.0))
             }
         }
@@ -408,7 +406,11 @@ class PreviousAcrossTransitionsTest {
         rangeOn("2026-03-28", RecentDaysFilter(at, 7)).assert().containsExactly(">= 20506", "< 20513")
         rangeOn("2026-03-30", RecentDaysFilter(at, 7)).assert().containsExactly(">= 20508", "< 20513")
         rangeOn("2026-12-30", RecentDaysFilter(at, 7)).assert().containsExactly(">= 20781", "< 20788")
-        rangeOn("2026-03-30", TodayFilter(at, NEW_YORK), day).assert().containsExactly(">= 20513", "< 20514")
+        rangeOn(
+            "2026-03-30",
+            PeriodFilter(at, PeriodUnit.DAY, 0, NEW_YORK),
+            day
+        ).assert().containsExactly(">= 20513", "< 20514")
 
         // The same end as the caller writes it.
         val step = PreviousStep(utcDay, 1, AggregationDateUnit.MONTH)
@@ -476,7 +478,7 @@ class PreviousAcrossTransitionsTest {
     fun `a day the earlier month lacks moves to its last day, and a range within such days is refused`() {
         // TODAY in New York on March 30th, by month: February 28th.
         val answer = epochDayRecords.answer(
-            previousAlong(day, TodayFilter(at, NEW_YORK), AggregationDateUnit.MONTH),
+            previousAlong(day, PeriodFilter(at, PeriodUnit.DAY, 0, NEW_YORK), AggregationDateUnit.MONTH),
             Instant.parse("2026-03-30T16:00:00Z"),
         )
         answer.ranges().assert().containsExactly(listOf(">= 20543", "< 20544"), listOf(">= 20513", "< 20514"))
@@ -545,7 +547,7 @@ class PreviousAcrossTransitionsTest {
     fun `a relative window as a BETWEEN moves whole in an or, and is refused in a nor where its ends meet`() {
         val step = PreviousStep(utcDay, 1, AggregationDateUnit.MONTH)
         // March 30th: February 28th whole. A `nor` holds what lies past the window, so its end moves to the 28th too.
-        val window = TimeWindow.of(TodayFilter(at), noonOf("2026-03-30"))
+        val window = TimeWindow.of(PeriodFilter(at, PeriodUnit.DAY), noonOf("2026-03-30"))
         val lastDay = listOf<Pair<Temporal, BetweenFilter>>(
             epochDays to BetweenFilter(at, 20512L, 20512L),
             Temporal.Date to BetweenFilter(at, epoch("2026-02-28T00:00:00Z"), "2026-02-28T23:59:59.999999999Z"),

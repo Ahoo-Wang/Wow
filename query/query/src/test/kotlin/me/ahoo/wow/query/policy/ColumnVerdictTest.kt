@@ -56,23 +56,19 @@ import me.ahoo.wow.api.query.IsEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
-import me.ahoo.wow.api.query.LastMonthFilter
-import me.ahoo.wow.api.query.LastWeekFilter
-import me.ahoo.wow.api.query.LastYearFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
-import me.ahoo.wow.api.query.NextMonthFilter
-import me.ahoo.wow.api.query.NextWeekFilter
-import me.ahoo.wow.api.query.NextYearFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -82,12 +78,6 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.ThisMonthFilter
-import me.ahoo.wow.api.query.ThisWeekFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
-import me.ahoo.wow.api.query.TomorrowFilter
-import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
@@ -421,19 +411,8 @@ class ColumnVerdictTest {
             IsNotNullFilter(field),
             ExistsFilter(field),
             NotExistsFilter(field),
-            TodayFilter(field),
+            PeriodFilter(field, PeriodUnit.DAY),
             BeforeTodayFilter(field, "00:00:00"),
-            TomorrowFilter(field),
-            YesterdayFilter(field),
-            ThisWeekFilter(field),
-            NextWeekFilter(field),
-            LastWeekFilter(field),
-            ThisMonthFilter(field),
-            NextMonthFilter(field),
-            LastMonthFilter(field),
-            ThisYearFilter(field),
-            NextYearFilter(field),
-            LastYearFilter(field),
             RecentDaysFilter(field, 7),
             EarlierDaysFilter(field, 7),
             BeforeNowFilter(field),

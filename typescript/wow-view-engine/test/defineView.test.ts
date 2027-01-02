@@ -157,7 +157,7 @@ describe('defineView', () => {
       kind: QueryValueKind.SCALAR,
       nullable: true,
       ...(semantic ? { semantic } : {}),
-      filter: { operators: [FilterOperator.EQ, FilterOperator.TODAY] },
+      filter: { operators: [FilterOperator.EQ, FilterOperator.PERIOD] },
       sort: { paged: true, cursor: false },
     });
     const described = {

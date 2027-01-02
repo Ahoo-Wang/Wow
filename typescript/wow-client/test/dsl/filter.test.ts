@@ -58,8 +58,10 @@ describe('filter', () => {
           fields: ['state.name'],
         },
         {
-          op: FilterOperator.TODAY,
+          op: FilterOperator.PERIOD,
           field: 'state.createdAt',
+          unit: 'day',
+          offset: 0,
           timeZone: 'UTC',
         },
       ],

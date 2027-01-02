@@ -301,19 +301,32 @@
     "op": "search",
     "query": "event sourcing"
   },
+  "filter.period": {
+    "field": "state.createTime",
+    "offset": -2,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "month"
+  },
   "filter.today": {
     "field": "state.createTime",
-    "op": "today"
+    "offset": 0,
+    "op": "period",
+    "unit": "day"
   },
   "filter.today (zone)": {
     "field": "state.createTime",
-    "op": "today",
-    "timeZone": "Asia/Shanghai"
+    "offset": 0,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "day"
   },
   "filter.today (offset zone)": {
     "field": "state.date",
-    "op": "today",
-    "timeZone": "+08:00"
+    "offset": 0,
+    "op": "period",
+    "timeZone": "+08:00",
+    "unit": "day"
   },
   "filter.beforeToday": {
     "field": "state.createTime",
@@ -328,58 +341,80 @@
   },
   "filter.tomorrow": {
     "field": "state.dueTime",
-    "op": "tomorrow",
-    "timeZone": "Asia/Shanghai"
+    "offset": 1,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "day"
   },
   "filter.yesterday": {
     "field": "state.createTime",
-    "op": "yesterday",
-    "timeZone": "Asia/Shanghai"
+    "offset": -1,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "day"
   },
   "filter.thisWeek": {
     "field": "state.createTime",
-    "op": "this-week",
-    "timeZone": "Asia/Shanghai"
+    "offset": 0,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "week"
   },
   "filter.nextWeek": {
     "field": "state.createTime",
-    "op": "next-week",
-    "timeZone": "Asia/Shanghai"
+    "offset": 1,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "week"
   },
   "filter.lastWeek": {
     "field": "state.createTime",
-    "op": "last-week",
-    "timeZone": "Asia/Shanghai"
+    "offset": -1,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "week"
   },
   "filter.thisMonth": {
     "field": "state.createTime",
-    "op": "this-month",
-    "timeZone": "Asia/Shanghai"
+    "offset": 0,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "month"
   },
   "filter.nextMonth": {
     "field": "state.createTime",
-    "op": "next-month",
-    "timeZone": "Asia/Shanghai"
+    "offset": 1,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "month"
   },
   "filter.lastMonth": {
     "field": "state.createTime",
-    "op": "last-month",
-    "timeZone": "Asia/Shanghai"
+    "offset": -1,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "month"
   },
   "filter.thisYear": {
     "field": "state.createTime",
-    "op": "this-year",
-    "timeZone": "Asia/Shanghai"
+    "offset": 0,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "year"
   },
   "filter.nextYear": {
     "field": "state.createTime",
-    "op": "next-year",
-    "timeZone": "Asia/Shanghai"
+    "offset": 1,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "year"
   },
   "filter.lastYear": {
     "field": "state.createTime",
-    "op": "last-year",
-    "timeZone": "Asia/Shanghai"
+    "offset": -1,
+    "op": "period",
+    "timeZone": "Asia/Shanghai",
+    "unit": "year"
   },
   "filter.recentDays": {
     "days": 7,

@@ -255,12 +255,6 @@ export interface BinaryAggregationExpression<FIELDS extends string = string> {
 }
 
 // @public
-export type CalendarFilter<FIELDS extends string = string> = RelativeTimeFilterOptions & {
-    op: typeof FilterOperator.TODAY | typeof FilterOperator.TOMORROW | typeof FilterOperator.THIS_WEEK | typeof FilterOperator.NEXT_WEEK | typeof FilterOperator.LAST_WEEK | typeof FilterOperator.THIS_MONTH | typeof FilterOperator.LAST_MONTH | typeof FilterOperator.YESTERDAY | typeof FilterOperator.NEXT_MONTH | typeof FilterOperator.LAST_YEAR | typeof FilterOperator.THIS_YEAR | typeof FilterOperator.NEXT_YEAR;
-    field: QueryField<FIELDS>;
-};
-
-// @public
 export type CollectionFilter<FIELDS extends string = string> = {
     op: typeof FilterOperator.IN | typeof FilterOperator.NOT_IN | typeof FilterOperator.CONTAINS_ALL;
     field: QueryField<FIELDS>;
@@ -593,7 +587,7 @@ export interface ElementDescriptor {
 }
 
 // @public
-export type ElementFilterExpression<FIELDS extends string = string> = MatchFilter | ElementLogicalFilter<FIELDS> | EqualityFilter<FIELDS> | ComparisonFilter<FIELDS> | StringFilter<FIELDS> | CollectionFilter<FIELDS> | BetweenFilter<FIELDS> | FieldPresenceFilter<FIELDS> | ElementMatchFilter<FIELDS> | CalendarFilter<FIELDS> | BeforeTodayFilter<FIELDS> | DaysFilter<FIELDS> | NowFilter<FIELDS> | ElementSearchFilter<FIELDS>;
+export type ElementFilterExpression<FIELDS extends string = string> = MatchFilter | ElementLogicalFilter<FIELDS> | EqualityFilter<FIELDS> | ComparisonFilter<FIELDS> | StringFilter<FIELDS> | CollectionFilter<FIELDS> | BetweenFilter<FIELDS> | FieldPresenceFilter<FIELDS> | ElementMatchFilter<FIELDS> | PeriodFilter<FIELDS> | BeforeTodayFilter<FIELDS> | DaysFilter<FIELDS> | NowFilter<FIELDS> | ElementSearchFilter<FIELDS>;
 
 // @public
 export type ElementLogicalFilter<FIELDS extends string = string> = {
@@ -745,7 +739,7 @@ export interface FilterCapable<FIELDS extends string = string> {
 }
 
 // @public
-export type FilterExpression<FIELDS extends string = string> = MatchFilter | MetadataFilter | LogicalFilter<FIELDS> | EqualityFilter<FIELDS> | ComparisonFilter<FIELDS> | StringFilter<FIELDS> | CollectionFilter<FIELDS> | BetweenFilter<FIELDS> | FieldPresenceFilter<FIELDS> | DeletionFilter | ElementMatchFilter<FIELDS> | SearchFilter<FIELDS> | CalendarFilter<FIELDS> | BeforeTodayFilter<FIELDS> | DaysFilter<FIELDS> | NowFilter<FIELDS> | ExpressionFilter<FIELDS>;
+export type FilterExpression<FIELDS extends string = string> = MatchFilter | MetadataFilter | LogicalFilter<FIELDS> | EqualityFilter<FIELDS> | ComparisonFilter<FIELDS> | StringFilter<FIELDS> | CollectionFilter<FIELDS> | BetweenFilter<FIELDS> | FieldPresenceFilter<FIELDS> | DeletionFilter | ElementMatchFilter<FIELDS> | SearchFilter<FIELDS> | PeriodFilter<FIELDS> | BeforeTodayFilter<FIELDS> | DaysFilter<FIELDS> | NowFilter<FIELDS> | ExpressionFilter<FIELDS>;
 
 // @public
 export type FilterLiteral = null | string | number | boolean;
@@ -787,19 +781,8 @@ export const FilterOperator: {
     readonly DELETION: "deletion";
     readonly ELEMENT_MATCH: "element-match";
     readonly SEARCH: "search";
-    readonly TODAY: "today";
+    readonly PERIOD: "period";
     readonly BEFORE_TODAY: "before-today";
-    readonly TOMORROW: "tomorrow";
-    readonly THIS_WEEK: "this-week";
-    readonly NEXT_WEEK: "next-week";
-    readonly LAST_WEEK: "last-week";
-    readonly THIS_MONTH: "this-month";
-    readonly LAST_MONTH: "last-month";
-    readonly YESTERDAY: "yesterday";
-    readonly NEXT_MONTH: "next-month";
-    readonly LAST_YEAR: "last-year";
-    readonly THIS_YEAR: "this-year";
-    readonly NEXT_YEAR: "next-year";
     readonly RECENT_DAYS: "recent-days";
     readonly EARLIER_DAYS: "earlier-days";
     readonly BEFORE_NOW: "before-now";
@@ -1132,6 +1115,25 @@ export interface PercentileAggregationMetric<FIELDS extends string = string> {
 export interface PercentileAggregationOptions<FIELDS extends string = string> extends AggregationMetricOptions<FIELDS> {
     percentile: number;
 }
+
+// @public
+export type PeriodFilter<FIELDS extends string = string> = RelativeTimeFilterOptions & {
+    op: typeof FilterOperator.PERIOD;
+    field: QueryField<FIELDS>;
+    unit: PeriodUnit;
+    offset: number;
+};
+
+// @public
+export const PeriodUnit: {
+    readonly DAY: "day";
+    readonly WEEK: "week";
+    readonly MONTH: "month";
+    readonly YEAR: "year";
+};
+
+// @public
+export type PeriodUnit = (typeof PeriodUnit)[keyof typeof PeriodUnit];
 
 // @public
 export type PickPaths<T, P extends string> = T extends readonly (infer E)[] ? PickPaths<E, P>[] : T extends object ? {
@@ -1575,19 +1577,20 @@ export interface TermsAggregationOptions extends AggregationGroupScopeOptions {
 
 // @public
 const timeFilters: {
-    today<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
+    period<FIELDS extends string>(field: FIELDS, unit: PeriodUnit, offset?: number, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    today<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
     beforeToday<FIELDS extends string>(field: FIELDS, time: string, options?: RelativeTimeFilterOptions): BeforeTodayFilter<FIELDS>;
-    tomorrow<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
-    thisWeek<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
-    nextWeek<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
-    lastWeek<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
-    thisMonth<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
-    lastMonth<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
-    yesterday<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
-    nextMonth<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
-    lastYear<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
-    thisYear<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
-    nextYear<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): CalendarFilter<FIELDS>;
+    tomorrow<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    thisWeek<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    nextWeek<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    lastWeek<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    thisMonth<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    lastMonth<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    yesterday<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    nextMonth<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    lastYear<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    thisYear<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
+    nextYear<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions): PeriodFilter<FIELDS>;
     recentDays<FIELDS extends string>(field: FIELDS, days: number, options?: RelativeTimeFilterOptions): DaysFilter<FIELDS>;
     earlierDays<FIELDS extends string>(field: FIELDS, days: number, options?: RelativeTimeFilterOptions): DaysFilter<FIELDS>;
     beforeNow<FIELDS extends string>(field: FIELDS, offset?: string, options?: RelativeTimeFilterOptions): NowFilter<FIELDS>;

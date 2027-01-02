@@ -22,22 +22,12 @@ import me.ahoo.wow.api.query.EarlierDaysFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
-import me.ahoo.wow.api.query.LastMonthFilter
-import me.ahoo.wow.api.query.LastWeekFilter
-import me.ahoo.wow.api.query.LastYearFilter
 import me.ahoo.wow.api.query.LessThanFilter
-import me.ahoo.wow.api.query.NextMonthFilter
-import me.ahoo.wow.api.query.NextWeekFilter
-import me.ahoo.wow.api.query.NextYearFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.RelativeTimeFilter
-import me.ahoo.wow.api.query.ThisMonthFilter
-import me.ahoo.wow.api.query.ThisWeekFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
-import me.ahoo.wow.api.query.TomorrowFilter
-import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.query.schema.EPOCH_MILLIS
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.epochAtOrAfter
@@ -141,37 +131,33 @@ internal class TimeWindow(val start: ZonedDateTime?, val end: ZonedDateTime?) {
 
     companion object {
         /** The window of [filter] at [now], its days those of its [zone][RelativeTimeFilter.resolvedTimeZone]. */
-        @Suppress("CyclomaticComplexMethod") // Exhaustive public relative-time operators share one captured instant.
         fun of(filter: RelativeTimeFilter, now: Instant): TimeWindow {
             val zone = filter.resolvedTimeZone()
             val today = now.atZone(zone).toLocalDate()
 
             fun startOf(day: LocalDate): ZonedDateTime = day.atStartOfDay().atZone(zone)
-            fun window(start: LocalDate, end: LocalDate) = TimeWindow(startOf(start), startOf(end))
-            fun days(offset: Long, count: Long) = window(today.plusDays(offset), today.plusDays(offset + count))
-            fun weeks(offset: Long) = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                .plusWeeks(offset).let { window(it, it.plusWeeks(1)) }
-            fun months(offset: Long) = today.withDayOfMonth(1).plusMonths(offset).let { window(it, it.plusMonths(1)) }
-            fun years(offset: Long) = today.withDayOfYear(1).plusYears(offset).let { window(it, it.plusYears(1)) }
             return when (filter) {
-                is YesterdayFilter -> days(-1, 1)
-                is TodayFilter -> days(0, 1)
-                is TomorrowFilter -> days(1, 1)
-                is LastWeekFilter -> weeks(-1)
-                is ThisWeekFilter -> weeks(0)
-                is NextWeekFilter -> weeks(1)
-                is LastMonthFilter -> months(-1)
-                is ThisMonthFilter -> months(0)
-                is NextMonthFilter -> months(1)
-                is LastYearFilter -> years(-1)
-                is ThisYearFilter -> years(0)
-                is NextYearFilter -> years(1)
+                is PeriodFilter -> periodWindow(today, zone, filter.unit, filter.offset.toLong())
                 is BeforeNowFilter -> TimeWindow(null, (now + filter.offsetDuration).atZone(zone))
                 is AfterNowFilter -> TimeWindow((now + filter.offsetDuration).atZone(zone), null)
                 is BeforeTodayFilter -> TimeWindow(null, today.atTime(LocalTime.parse(filter.time)).atZone(zone))
-                is RecentDaysFilter -> days(1L - filter.days, filter.days.toLong())
+                is RecentDaysFilter -> {
+                    val count = filter.days.toLong()
+                    TimeWindow(startOf(today.plusDays(1L - count)), startOf(today.plusDays(1L)))
+                }
                 is EarlierDaysFilter -> TimeWindow(null, startOf(today.minusDays(filter.days.toLong() - 1)))
             }
+        }
+
+        private fun periodWindow(today: LocalDate, zone: ZoneId, unit: PeriodUnit, offset: Long): TimeWindow {
+            val (start, end) = when (unit) {
+                PeriodUnit.DAY -> today.plusDays(offset).let { it to it.plusDays(1) }
+                PeriodUnit.WEEK -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                    .plusWeeks(offset).let { it to it.plusWeeks(1) }
+                PeriodUnit.MONTH -> today.withDayOfMonth(1).plusMonths(offset).let { it to it.plusMonths(1) }
+                PeriodUnit.YEAR -> today.withDayOfYear(1).plusYears(offset).let { it to it.plusYears(1) }
+            }
+            return TimeWindow(start.atStartOfDay().atZone(zone), end.atStartOfDay().atZone(zone))
         }
     }
 }

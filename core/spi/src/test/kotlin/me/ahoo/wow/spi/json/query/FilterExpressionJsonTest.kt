@@ -29,24 +29,19 @@ import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.InFilter
-import me.ahoo.wow.api.query.LastYearFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
-import me.ahoo.wow.api.query.NextMonthFilter
-import me.ahoo.wow.api.query.NextYearFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.api.query.RelativeTimeFilter
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
-import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.api.wire.WireNames
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -62,22 +57,45 @@ class FilterExpressionJsonTest {
     private fun read(json: String): FilterExpression = mapper.readValue(json, FilterExpression::class.java)
 
     @Test
-    fun `new relative calendar filters should round trip through the common contract`() {
+    fun `period filters should round trip and reject legacy calendar operators and out-of-bounds offsets`() {
         val field = QueryField("state.createTime")
-        val filters = listOf<RelativeTimeFilter>(
-            YesterdayFilter(field, "UTC"),
-            NextMonthFilter(field, "UTC"),
-            LastYearFilter(field, "UTC"),
-            ThisYearFilter(field, "UTC"),
-            NextYearFilter(field, "UTC"),
+        val filters = listOf(
+            PeriodFilter(field, PeriodUnit.DAY, -1, "UTC"),
+            PeriodFilter(field, PeriodUnit.WEEK, 0),
+            PeriodFilter(field, PeriodUnit.MONTH, 1, "Asia/Shanghai"),
+            PeriodFilter(field, PeriodUnit.YEAR, -1, "UTC"),
         )
 
         filters.forEach { filter ->
             read(mapper.writeValueAsString(filter)).assert().isEqualTo(filter)
         }
-        mapper.writeValueAsString(YesterdayFilter(field)).assert().isEqualTo(
-            """{"field":"state.createTime","timeZone":null,"op":"yesterday"}""",
+        mapper.writeValueAsString(PeriodFilter(field, PeriodUnit.DAY, -1)).assert().isEqualTo(
+            """{"field":"state.createTime","unit":"day","offset":-1,"timeZone":null,"op":"period"}""",
         )
+        read("""{"op":"period","field":"state.createTime","unit":"day"}""").assert()
+            .isEqualTo(PeriodFilter(field, PeriodUnit.DAY, 0))
+        listOf(
+            "today",
+            "yesterday",
+            "tomorrow",
+            "this-week",
+            "last-week",
+            "next-week",
+            "this-month",
+            "last-month",
+            "next-month",
+            "this-year",
+            "last-year",
+            "next-year",
+        ).forEach { legacyOp ->
+            assertThrows<JacksonException> { read("""{"op":"$legacyOp","field":"state.createTime"}""") }
+        }
+        assertThrows<JacksonException> {
+            read("""{"op":"period","field":"state.createTime","unit":"day","offset":${PeriodFilter.MAX_OFFSET + 1}}""")
+        }
+        assertThrows<JacksonException> {
+            read("""{"op":"period","field":"state.createTime","unit":"day","offset":${-PeriodFilter.MAX_OFFSET - 1}}""")
+        }
     }
 
     @Test
@@ -293,9 +311,10 @@ class FilterExpressionJsonTest {
 
     @Test
     fun `should round trip a relative time filter's zone`() {
-        val expression: FilterExpression = TodayFilter(QueryField("state.createTime"), timeZone = "UTC")
+        val expression: FilterExpression =
+            PeriodFilter(QueryField("state.createTime"), PeriodUnit.DAY, timeZone = "UTC")
 
-        val decoded = read(mapper.writeValueAsString(expression)) as TodayFilter
+        val decoded = read(mapper.writeValueAsString(expression)) as PeriodFilter
 
         decoded.assert().isEqualTo(expression)
         decoded.timeZone.assert().isEqualTo("UTC")
@@ -303,10 +322,10 @@ class FilterExpressionJsonTest {
 
     @Test
     fun `a relative time filter's zone is timeZone, and 9x's zoneId names none`() {
-        (read("""{"op":"today","field":"state.createTime","timeZone":"Asia/Shanghai"}""") as TodayFilter)
+        (read("""{"op":"period","field":"state.createTime","unit":"day","timeZone":"Asia/Shanghai"}""") as PeriodFilter)
             .timeZone.assert().isEqualTo("Asia/Shanghai")
         // This mapper skips an unknown property; the HTTP edge refuses it (QueryBodies, FAIL_ON_UNKNOWN_PROPERTIES).
-        (read("""{"op":"today","field":"state.createTime","zoneId":"Asia/Shanghai"}""") as TodayFilter)
+        (read("""{"op":"period","field":"state.createTime","unit":"day","zoneId":"Asia/Shanghai"}""") as PeriodFilter)
             .timeZone.assert().isNull()
     }
 

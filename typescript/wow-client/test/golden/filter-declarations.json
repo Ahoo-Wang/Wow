@@ -285,33 +285,33 @@
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'last-month', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'month', offset: -1 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.lastMonth('state.createTime');\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "lastWeek": {
     "doc": "Matches times within the previous Monday-start week, as the half-open range `[start, end)` in the\nconfigured time zone.",
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'last-week', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'week', offset: -1 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.lastWeek('state.createTime');\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "lastYear": {
     "doc": "Matches times within the previous calendar year, as the half-open range `[start, end)` in the\nconfigured time zone.",
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'last-year', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'year', offset: -1 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.lastYear('state.createTime');\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "lt": {
     "doc": "Matches records whose `field` is less than `value` (`field < value`).\nNumbers compare at the backend's stored precision.",
@@ -367,33 +367,33 @@
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'next-month', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'month', offset: 1 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.nextMonth('state.createTime');\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "nextWeek": {
     "doc": "Matches times within the next Monday-start week, as the half-open range `[start, end)` in the\nconfigured time zone.",
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'next-week', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'week', offset: 1 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.nextWeek('state.createTime');\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "nextYear": {
     "doc": "Matches times within the next calendar year, as the half-open range `[start, end)` in the\nconfigured time zone.",
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'next-year', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'year', offset: 1 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.nextYear('state.createTime');\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "nor": {
     "doc": "Matches when none of `operands` match. Returns an element-scoped\nfilter when every operand is element-scoped, so the result can be used\ninside `elementMatch`.",
@@ -445,6 +445,19 @@
       "@example ```typescript\nfilter.ownerId('user-1');\n```"
     ],
     "type": "(value: string) => MetadataValueFilter"
+  },
+  "period": {
+    "doc": "Matches times within the calendar `unit` shifted by `offset` from today\n(`0` is current, `-1` previous, `1` next), as the half-open range\n`[start, end)` in the configured time zone. Weeks start on Monday.",
+    "tags": [
+      "@param field - Query field path, e.g. `state.status`.",
+      "@param unit - Calendar unit: `'day'`, `'week'`, `'month'` or `'year'`.",
+      "@param offset - Integer period offset from `-1000` to `1000`; defaults to `0`.",
+      "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
+      "@returns `{ op: 'period', field, unit, offset }`, plus `timeZone` when set.",
+      "@throws TypeError If `unit` is not a {@link PeriodUnit}, `offset` is not an\ninteger between `-1000` and `1000`, `field` is not a valid query field\npath, or `timeZone` is blank or an invalid UTC offset.",
+      "@example ```typescript\nfilter.period('state.createTime', PeriodUnit.MONTH, -2, { timeZone: 'Asia/Shanghai' });\n```"
+    ],
+    "type": "<FIELDS extends string>(field: FIELDS, unit: PeriodUnit, offset?: number | undefined, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "recentDays": {
     "doc": "Matches times from the start of the day `days - 1` days ago until the end\nof today. `recentDays(field, 7)` covers today and the six previous days.",
@@ -506,65 +519,65 @@
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'this-month', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'month', offset: 0 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.thisMonth('state.createTime');\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "thisWeek": {
     "doc": "Matches times within the current Monday-start week, as the half-open range `[start, end)` in the\nconfigured time zone.",
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'this-week', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'week', offset: 0 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.thisWeek('state.createTime');\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "thisYear": {
     "doc": "Matches times within the current calendar year, as the half-open range `[start, end)` in the\nconfigured time zone.",
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'this-year', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'year', offset: 0 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.thisYear('state.createTime', { timeZone: 'Asia/Shanghai' });\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "today": {
     "doc": "Matches times within today, as the half-open range `[start, end)` in the\nconfigured time zone.",
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'today', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'day', offset: 0 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.today('state.createTime', { timeZone: 'Asia/Shanghai' });\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "tomorrow": {
     "doc": "Matches times within tomorrow, as the half-open range `[start, end)` in the\nconfigured time zone.",
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'tomorrow', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'day', offset: 1 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.tomorrow('state.createTime');\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   },
   "yesterday": {
     "doc": "Matches times within yesterday, as the half-open range `[start, end)` in the\nconfigured time zone.",
     "tags": [
       "@param field - Query field path, e.g. `state.status`.",
       "@param options - Optional `timeZone`; see {@link RelativeTimeFilterOptions}.",
-      "@returns `{ op: 'yesterday', field }`, plus `timeZone` when set.",
+      "@returns `{ op: 'period', field, unit: 'day', offset: -1 }`, plus `timeZone` when set.",
       "@throws TypeError If `field` is not a valid query field path, or `timeZone` is\nblank or an invalid UTC offset.",
       "@example ```typescript\nfilter.yesterday('state.createTime');\n```"
     ],
-    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => CalendarFilter<FIELDS>"
+    "type": "<FIELDS extends string>(field: FIELDS, options?: RelativeTimeFilterOptions | undefined) => PeriodFilter<FIELDS>"
   }
 }

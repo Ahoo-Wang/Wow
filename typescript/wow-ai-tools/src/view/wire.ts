@@ -17,6 +17,7 @@ export {
   DeletionState as DeletionStates,
   DerivedExpressionType as DerivedExpressionTypes,
   FilterOperator as FilterOperators,
+  PeriodUnit as PeriodUnits,
   SearchMode as SearchModes,
   SortDirection as SortDirections,
   StringComparison as StringComparisons,

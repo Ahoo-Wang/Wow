@@ -46,22 +46,18 @@ import me.ahoo.wow.api.query.IsEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
-import me.ahoo.wow.api.query.LastMonthFilter
-import me.ahoo.wow.api.query.LastWeekFilter
-import me.ahoo.wow.api.query.LastYearFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
-import me.ahoo.wow.api.query.NextMonthFilter
-import me.ahoo.wow.api.query.NextWeekFilter
-import me.ahoo.wow.api.query.NextYearFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.SearchFilter
@@ -70,12 +66,6 @@ import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.api.query.ThisMonthFilter
-import me.ahoo.wow.api.query.ThisWeekFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
-import me.ahoo.wow.api.query.TomorrowFilter
-import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.query.schema.QueryCapability
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -211,7 +201,7 @@ class FilterOperatorSpecTest {
         EqualFilter(F, V).let { node -> node.spec.lower(node).assert().isSameAs(node) }
         NotEqualFilter(F, V).let { node -> node.spec.lower(node).assert().isSameAs(node) }
         ExistsFilter(F).let { node -> node.spec.lower(node).assert().isSameAs(node) }
-        TodayFilter(F).let { node -> node.spec.lower(node).assert().isSameAs(node) }
+        PeriodFilter(F, PeriodUnit.DAY).let { node -> node.spec.lower(node).assert().isSameAs(node) }
         IsEmptyStringFilter(F).let { it.spec.lower(it) }.assert().isEqualTo(EqualFilter(F, ""))
         IsNotEmptyStringFilter(F).let { it.spec.lower(it) }.assert()
             .isEqualTo(AndFilter(listOf(IsNotNullFilter(F), NotEqualFilter(F, ""))))
@@ -314,21 +304,10 @@ class FilterOperatorSpecTest {
             FilterOperator.DELETION -> DeletionFilter(DeletionState.ACTIVE)
             FilterOperator.ELEMENT_MATCH -> ElementMatchFilter(QueryField("state.items"), MatchAllFilter)
             FilterOperator.SEARCH -> SearchFilter("a")
-            FilterOperator.TODAY -> TodayFilter(F)
+            FilterOperator.PERIOD -> PeriodFilter(F, PeriodUnit.DAY)
             FilterOperator.BEFORE_TODAY -> BeforeTodayFilter(F, "10:00")
-            FilterOperator.TOMORROW -> TomorrowFilter(F)
-            FilterOperator.THIS_WEEK -> ThisWeekFilter(F)
-            FilterOperator.NEXT_WEEK -> NextWeekFilter(F)
-            FilterOperator.LAST_WEEK -> LastWeekFilter(F)
-            FilterOperator.THIS_MONTH -> ThisMonthFilter(F)
-            FilterOperator.LAST_MONTH -> LastMonthFilter(F)
             FilterOperator.RECENT_DAYS -> RecentDaysFilter(F, 1)
             FilterOperator.EARLIER_DAYS -> EarlierDaysFilter(F, 1)
-            FilterOperator.YESTERDAY -> YesterdayFilter(F)
-            FilterOperator.NEXT_MONTH -> NextMonthFilter(F)
-            FilterOperator.LAST_YEAR -> LastYearFilter(F)
-            FilterOperator.THIS_YEAR -> ThisYearFilter(F)
-            FilterOperator.NEXT_YEAR -> NextYearFilter(F)
             FilterOperator.BEFORE_NOW -> BeforeNowFilter(F)
             FilterOperator.AFTER_NOW -> AfterNowFilter(F, "-PT30M")
             FilterOperator.EXPRESSION -> ExpressionFilter(
@@ -349,21 +328,10 @@ class FilterOperatorSpecTest {
             Row(OperatorTarget.SYSTEM_FIELD, ValueRule.NONE, QueryCapability.EXACT_MATCH, systemField = field)
 
         val RELATIVE_TIME = listOf(
-            FilterOperator.TODAY,
+            FilterOperator.PERIOD,
             FilterOperator.BEFORE_TODAY,
-            FilterOperator.TOMORROW,
-            FilterOperator.THIS_WEEK,
-            FilterOperator.NEXT_WEEK,
-            FilterOperator.LAST_WEEK,
-            FilterOperator.THIS_MONTH,
-            FilterOperator.LAST_MONTH,
             FilterOperator.RECENT_DAYS,
             FilterOperator.EARLIER_DAYS,
-            FilterOperator.YESTERDAY,
-            FilterOperator.NEXT_MONTH,
-            FilterOperator.LAST_YEAR,
-            FilterOperator.THIS_YEAR,
-            FilterOperator.NEXT_YEAR,
             FilterOperator.BEFORE_NOW,
             FilterOperator.AFTER_NOW,
         )

@@ -152,7 +152,7 @@ export type ReferenceSemantic = {
 
 /**
  * What a field's value means beyond its type, sent as its `semantic`: one
- * of the three temporal kinds, which the relative time filters (`TODAY`,
+ * of the three temporal kinds, which the relative time filters (`PERIOD`,
  * `RECENT_DAYS`, …) and date histograms need; one of the two numeric
  * formats, which say how a number is read and displayed; a duration; or a
  * reference to an aggregate. A field has one; an array field's is its

@@ -96,7 +96,7 @@ const MEMO_LIMIT = 512;
  * opaque to the caller as Wow's.
  *
  * What it cannot answer — an operator or shape it has no reading of, such as
- * `ID`, `TENANT_ID`, `SPACE_ID` or the calendar filters (`TODAY`, …) the
+ * `ID`, `TENANT_ID`, `SPACE_ID` or the calendar filters (`PERIOD`, …) the
  * engine never sends — is refused with an error, so a query a test starts to
  * send fails rather than getting a plausible wrong answer. The documents are
  * read, never written; a test may change them between queries.

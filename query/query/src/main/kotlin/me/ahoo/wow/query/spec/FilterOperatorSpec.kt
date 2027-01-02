@@ -336,21 +336,10 @@ class FilterOperatorSpec private constructor(
                 baseCost = OperatorCost.EXPENSIVE,
             )
 
-            FilterOperator.TODAY,
+            FilterOperator.PERIOD,
             FilterOperator.BEFORE_TODAY,
-            FilterOperator.TOMORROW,
-            FilterOperator.THIS_WEEK,
-            FilterOperator.NEXT_WEEK,
-            FilterOperator.LAST_WEEK,
-            FilterOperator.THIS_MONTH,
-            FilterOperator.LAST_MONTH,
             FilterOperator.RECENT_DAYS,
             FilterOperator.EARLIER_DAYS,
-            FilterOperator.YESTERDAY,
-            FilterOperator.NEXT_MONTH,
-            FilterOperator.LAST_YEAR,
-            FilterOperator.THIS_YEAR,
-            FilterOperator.NEXT_YEAR,
             FilterOperator.BEFORE_NOW,
             FilterOperator.AFTER_NOW,
             -> field(

@@ -805,7 +805,7 @@ describe('the windows a source computes', () => {
                     children: [
                       {
                         field: 'shippedAt',
-                        operator: FilterOperator.TODAY,
+                        operator: FilterOperator.BEFORE_NOW,
                         value: undefined,
                       } as never,
                     ],

@@ -67,13 +67,13 @@ class QueryModelDescriptionTest {
 
         val name = fields.getValue("state.name")
         name.filter.operators.assert().contains(FilterOperator.EQ, FilterOperator.IN, FilterOperator.STARTS_WITH)
-            .doesNotContain(FilterOperator.CONTAINS_ALL, FilterOperator.TODAY, FilterOperator.BEFORE_NOW)
+            .doesNotContain(FilterOperator.CONTAINS_ALL, FilterOperator.PERIOD, FilterOperator.BEFORE_NOW)
         name.sort.paged.assert().isTrue()
         name.aggregate!!.groups.assert().contains("terms")
         name.aggregate!!.missingKey.assert().isTrue()
 
         fields.getValue("state.createdAt").filter.operators.assert()
-            .contains(FilterOperator.TODAY, FilterOperator.BEFORE_NOW)
+            .contains(FilterOperator.PERIOD, FilterOperator.BEFORE_NOW)
         fields.getValue("state.createdAt").aggregate!!.groups.assert().contains("date-histogram", "date-part")
         fields.getValue("state.tags").filter.operators.assert()
             .contains(FilterOperator.CONTAINS_ALL, FilterOperator.IS_EMPTY)

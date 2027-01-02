@@ -21,15 +21,29 @@ import java.time.Duration
 
 class FilterExpressionTest {
     @Test
-    fun `relative calendar filters should reject invalid common configuration`() {
+    fun `period filter should reject invalid zone and out-of-bounds offset`() {
         val field = QueryField("state.createTime")
 
         assertThrows<IllegalArgumentException> {
-            YesterdayFilter(field, timeZone = "")
+            PeriodFilter(field, PeriodUnit.DAY, -1, timeZone = "")
         }
         assertThrows<IllegalArgumentException> {
-            NextMonthFilter(field, timeZone = "Not/AZone")
+            PeriodFilter(field, PeriodUnit.MONTH, 1, timeZone = "Not/AZone")
         }
+        assertThrows<IllegalArgumentException> {
+            PeriodFilter(field, PeriodUnit.DAY, PeriodFilter.MAX_OFFSET + 1)
+        }.message.assert().isEqualTo(
+            "PERIOD offset must be between -${PeriodFilter.MAX_OFFSET} and ${PeriodFilter.MAX_OFFSET}.",
+        )
+        assertThrows<IllegalArgumentException> {
+            PeriodFilter(field, PeriodUnit.YEAR, -PeriodFilter.MAX_OFFSET - 1)
+        }
+        PeriodFilter(field, PeriodUnit.DAY, PeriodFilter.MAX_OFFSET).offset.assert().isEqualTo(PeriodFilter.MAX_OFFSET)
+        PeriodFilter(
+            field,
+            PeriodUnit.DAY,
+            -PeriodFilter.MAX_OFFSET
+        ).offset.assert().isEqualTo(-PeriodFilter.MAX_OFFSET)
     }
 
     @Test
@@ -67,14 +81,13 @@ class FilterExpressionTest {
     }
 
     @Test
-    fun `new relative calendar filters should keep their zone`() {
+    fun `period filters should keep their unit, offset and zone`() {
         val field = QueryField("state.createTime")
-        val filters = listOf<RelativeTimeFilter>(
-            YesterdayFilter(field, "UTC"),
-            NextMonthFilter(field, "UTC"),
-            LastYearFilter(field, "UTC"),
-            ThisYearFilter(field, "UTC"),
-            NextYearFilter(field, "UTC"),
+        val filters = listOf(
+            PeriodFilter(field, PeriodUnit.DAY, -1, "UTC"),
+            PeriodFilter(field, PeriodUnit.WEEK, 0, "UTC"),
+            PeriodFilter(field, PeriodUnit.MONTH, 1, "UTC"),
+            PeriodFilter(field, PeriodUnit.YEAR, -1, "UTC"),
         )
 
         filters.forEach { filter ->
@@ -87,10 +100,13 @@ class FilterExpressionTest {
     @Test
     fun `a relative time filter and a time group that name no zone are read in UTC alike`() {
         val field = QueryField("state.createTime")
-        TodayFilter(field).resolvedTimeZone().assert().isEqualTo(java.time.ZoneId.of("UTC"))
-        TodayFilter(field, "Asia/Shanghai").resolvedTimeZone().assert().isEqualTo(java.time.ZoneId.of("Asia/Shanghai"))
+        PeriodFilter(field, PeriodUnit.DAY).resolvedTimeZone().assert().isEqualTo(java.time.ZoneId.of("UTC"))
+        PeriodFilter(field, PeriodUnit.DAY, timeZone = "Asia/Shanghai").resolvedTimeZone().assert()
+            .isEqualTo(java.time.ZoneId.of("Asia/Shanghai"))
         val day = AggregationGroup.DateHistogram(field, "day", AggregationDateUnit.DAY)
-        java.time.ZoneId.of(day.effectiveTimeZone()).assert().isEqualTo(TodayFilter(field).resolvedTimeZone())
+        java.time.ZoneId.of(
+            day.effectiveTimeZone()
+        ).assert().isEqualTo(PeriodFilter(field, PeriodUnit.DAY).resolvedTimeZone())
     }
 
     @Test

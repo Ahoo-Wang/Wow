@@ -52,35 +52,25 @@ import me.ahoo.wow.api.query.IsEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
-import me.ahoo.wow.api.query.LastMonthFilter
-import me.ahoo.wow.api.query.LastWeekFilter
-import me.ahoo.wow.api.query.LastYearFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
-import me.ahoo.wow.api.query.NextMonthFilter
-import me.ahoo.wow.api.query.NextWeekFilter
-import me.ahoo.wow.api.query.NextYearFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
-import me.ahoo.wow.api.query.ThisMonthFilter
-import me.ahoo.wow.api.query.ThisWeekFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
-import me.ahoo.wow.api.query.TomorrowFilter
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.api.query.WindowFunction
-import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.wire.WireNames
@@ -680,21 +670,10 @@ class DescriptorAdmissionConsistencyTest {
             FilterOperator.IS_NOT_NULL -> IsNotNullFilter(field)
             FilterOperator.EXISTS -> ExistsFilter(field)
             FilterOperator.NOT_EXISTS -> NotExistsFilter(field)
-            FilterOperator.TODAY -> TodayFilter(field)
+            FilterOperator.PERIOD -> PeriodFilter(field, PeriodUnit.DAY)
             FilterOperator.BEFORE_TODAY -> BeforeTodayFilter(field, "00:00")
-            FilterOperator.TOMORROW -> TomorrowFilter(field)
-            FilterOperator.THIS_WEEK -> ThisWeekFilter(field)
-            FilterOperator.NEXT_WEEK -> NextWeekFilter(field)
-            FilterOperator.LAST_WEEK -> LastWeekFilter(field)
-            FilterOperator.THIS_MONTH -> ThisMonthFilter(field)
-            FilterOperator.LAST_MONTH -> LastMonthFilter(field)
             FilterOperator.RECENT_DAYS -> RecentDaysFilter(field, 1)
             FilterOperator.EARLIER_DAYS -> EarlierDaysFilter(field, 1)
-            FilterOperator.YESTERDAY -> YesterdayFilter(field)
-            FilterOperator.NEXT_MONTH -> NextMonthFilter(field)
-            FilterOperator.LAST_YEAR -> LastYearFilter(field)
-            FilterOperator.THIS_YEAR -> ThisYearFilter(field)
-            FilterOperator.NEXT_YEAR -> NextYearFilter(field)
             FilterOperator.BEFORE_NOW -> BeforeNowFilter(field, "PT1H")
             FilterOperator.AFTER_NOW -> AfterNowFilter(field, "PT1H")
             else -> error("No sample filter for [$operator].")

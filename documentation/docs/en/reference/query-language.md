@@ -160,7 +160,7 @@ The predicate matches one element: both conditions hold on the same line. It can
 
 ### Presence
 
-A missing field and an explicit `null` are both null; only a missing field does not exist. A comparison with a value, a string operator or a range never matches a null field, while `ne` and `not-in` do. On an array field, a scalar operand matches any element, and an `eq` with an array operand (in process only) matches the whole array. A `between` asks one element for both its bounds, on every backend: `[2, 9]` holds nothing between 3 and 6. So does the window of a [relative date](#relative-time): a list of yesterday and tomorrow does not match `today`. Two comparisons joined by `and` are two conditions, and an element of its own may meet each: `gte` 3 and `lte` 6 match `[2, 9]`. Presence asks about the field's value, not its elements: an array that holds a `null` element (`[null, "x"]`) is present and not null, so `is-null` never matches it and `is-not-null` does, on every backend. On a storage whose model descriptor lists a field under the `null-or-empty-as-missing` constraint (Elasticsearch, ClickHouse datasets, and PostgreSQL datasets), an explicit `null` or an empty array (`[]`) is indistinguishable from a missing field: `is-null`, `not-exists`, and `is-empty` match all three, while `is-not-null` and `exists` require a non-null, non-empty value.
+A missing field and an explicit `null` are both null; only a missing field does not exist. A comparison with a value, a string operator or a range never matches a null field, while `ne` and `not-in` do. On an array field, a scalar operand matches any element, and an `eq` with an array operand (in process only) matches the whole array. A `between` asks one element for both its bounds, on every backend: `[2, 9]` holds nothing between 3 and 6. So does the window of a [relative date](#relative-time): a list of yesterday and tomorrow does not match today (`period` with `unit: "day"`, `offset: 0`). Two comparisons joined by `and` are two conditions, and an element of its own may meet each: `gte` 3 and `lte` 6 match `[2, 9]`. Presence asks about the field's value, not its elements: an array that holds a `null` element (`[null, "x"]`) is present and not null, so `is-null` never matches it and `is-not-null` does, on every backend. On a storage whose model descriptor lists a field under the `null-or-empty-as-missing` constraint (Elasticsearch, ClickHouse datasets, and PostgreSQL datasets), an explicit `null` or an empty array (`[]`) is indistinguishable from a missing field: `is-null`, `not-exists`, and `is-empty` match all three, while `is-not-null` and `exists` require a non-null, non-empty value.
 
 | `op` | Properties | Matches |
 | --- | --- | --- |
@@ -186,10 +186,7 @@ Each takes `field`, and optionally `timeZone` (an IANA zone such as `Asia/Shangh
 
 | `op` | Further properties | Matches |
 | --- | --- | --- |
-| `today`, `yesterday`, `tomorrow` | | That day |
-| `this-week`, `last-week`, `next-week` | | That week |
-| `this-month`, `last-month`, `next-month` | | That month |
-| `this-year`, `last-year`, `next-year` | | That year |
+| `period` | `unit`: `day`, `week`, `month`, or `year`; `offset`: integer from `-1000` to `1000` (`0` by default) | That calendar period shifted by `offset` from today (`0` current, `-1` previous, `1` next; weeks start on Monday) |
 | `before-today` | `time`: `"18:00"` or `"18:00:30"` | Before that time of today |
 | `recent-days` | `days`: an integer | Within the last `days` days, today included |
 | `earlier-days` | `days` | Before the last `days` days |

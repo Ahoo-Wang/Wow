@@ -162,6 +162,41 @@ class QueryBodiesTest {
         values.forEach { (it as BigDecimal).unscaledValue().assert().isEqualTo(BigInteger.ONE) }
     }
 
+    @Test
+    fun `legacy calendar operator wire strings should be rejected without a compatibility shim`() {
+        listOf(
+            "today",
+            "yesterday",
+            "tomorrow",
+            "this-week",
+            "last-week",
+            "next-week",
+            "this-month",
+            "last-month",
+            "next-month",
+            "this-year",
+            "last-year",
+            "next-year",
+        ).forEach { legacyOp ->
+            assertRefused(
+                """{"kind":"list","filter":{"op":"$legacyOp","field":"lastEventTime"}}""",
+                QueryErrorCodes.UNKNOWN_TYPE,
+                "filter",
+            )
+        }
+    }
+
+    @Test
+    fun `period filter with out of bounds offset should be rejected as invalid request`() {
+        listOf(-1001, 1001, Int.MIN_VALUE, Int.MAX_VALUE).forEach { badOffset ->
+            assertRefused(
+                """{"kind":"list","filter":{"op":"period","field":"lastEventTime","unit":"day","offset":$badOffset}}""",
+                QueryErrorCodes.INVALID_REQUEST,
+                "filter",
+            )
+        }
+    }
+
     private companion object {
         /** A key of a request's data, which no refusal may hold. */
         const val SECRET = "secret-key-9f8e"

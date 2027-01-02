@@ -29,6 +29,8 @@ import me.ahoo.wow.api.query.IsEmptyStringFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -36,7 +38,6 @@ import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
-import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.resolve.QueryResolver
 import me.ahoo.wow.query.schema.QuerySchemaValidationFixtures.validateQuery
@@ -319,7 +320,7 @@ class QuerySchemaValidationTest {
                 "times" to arrayFixture(scalarFixture(QueryValueType.INTEGER, Temporal.Epoch(TimeUnit.SECONDS)))
             )
         )
-        val input = TodayFilter(QueryField("times"), timeZone = "UTC")
+        val input = PeriodFilter(QueryField("times"), PeriodUnit.DAY, 0, timeZone = "UTC")
         validateQuery(input, schema).assert().isSameAs(input)
         // One range for one element: its first second to the last before the next day (#10437).
         QueryResolver(schema, Instant.parse("1970-01-02T12:00:00Z")).filter(input).assert()
@@ -337,12 +338,12 @@ class QuerySchemaValidationTest {
         val schema = boundSchemaFixture(
             objectFixture("epoch" to epoch, "formatted" to formatted, "plain" to scalarFixture(), "mixed" to mixed)
         )
-        validateQuery(TodayFilter(QueryField("formatted")), schema)
-        validateQuery(TodayFilter(QueryField("epoch")), schema)
+        validateQuery(PeriodFilter(QueryField("formatted"), PeriodUnit.DAY), schema)
+        validateQuery(PeriodFilter(QueryField("epoch"), PeriodUnit.DAY), schema)
         listOf(
-            TodayFilter(QueryField("plain")),
-            TodayFilter(QueryField("mixed")),
-            TodayFilter(QueryField("missing")),
+            PeriodFilter(QueryField("plain"), PeriodUnit.DAY),
+            PeriodFilter(QueryField("mixed"), PeriodUnit.DAY),
+            PeriodFilter(QueryField("missing"), PeriodUnit.DAY),
         ).forEach { assertThrows<QuerySchemaValidationException> { validateQuery(it, schema) } }
     }
 

@@ -327,7 +327,11 @@ class FilterDslTest {
 
     @Test
     fun `relative time filters carry their zone`() {
-        filter { created.today(ZoneOffset.UTC) }.assert().isEqualTo(TodayFilter(created, utc))
+        filter { created.period(PeriodUnit.MONTH, -2, ZoneOffset.UTC) }.assert()
+            .isEqualTo(PeriodFilter(created, PeriodUnit.MONTH, -2, utc))
+        filter { "state.createdAt".period(PeriodUnit.WEEK) }.assert()
+            .isEqualTo(PeriodFilter(created, PeriodUnit.WEEK, 0))
+        filter { created.today(ZoneOffset.UTC) }.assert().isEqualTo(PeriodFilter(created, PeriodUnit.DAY, 0, utc))
         filter { "state.createdAt".beforeToday(LocalTime.NOON) }.assert()
             .isEqualTo(BeforeTodayFilter(created, "12:00"))
         filter { created.recentDays(7, ZoneOffset.UTC) }.assert().isEqualTo(RecentDaysFilter(created, 7, utc))
@@ -431,21 +435,10 @@ class FilterDslTest {
                 field.notExists()
                 field.elementMatch { "x" eq 1 }
                 field search "a"
-                field.today()
+                field.period(PeriodUnit.DAY)
                 field.beforeToday(LocalTime.NOON)
-                field.tomorrow()
-                field.thisWeek()
-                field.nextWeek()
-                field.lastWeek()
-                field.thisMonth()
-                field.lastMonth()
                 field.recentDays(1)
                 field.earlierDays(1)
-                field.yesterday()
-                field.nextMonth()
-                field.lastYear()
-                field.thisYear()
-                field.nextYear()
                 field.beforeNow()
                 field.afterNow()
             }
@@ -476,21 +469,10 @@ class FilterDslTest {
                 field.notExists()
                 field.elementMatch { "x" eq 1 }
                 field search "a"
-                field.today()
+                field.period(PeriodUnit.DAY)
                 field.beforeToday(LocalTime.NOON)
-                field.tomorrow()
-                field.thisWeek()
-                field.nextWeek()
-                field.lastWeek()
-                field.thisMonth()
-                field.lastMonth()
                 field.recentDays(1)
                 field.earlierDays(1)
-                field.yesterday()
-                field.nextMonth()
-                field.lastYear()
-                field.thisYear()
-                field.nextYear()
                 field.beforeNow()
                 field.afterNow()
             }
@@ -510,6 +492,6 @@ class FilterDslTest {
     }
 
     private companion object {
-        const val FIELD_OPERATORS = 39
+        const val FIELD_OPERATORS = 28
     }
 }

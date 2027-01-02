@@ -160,7 +160,7 @@ outline: deep
 
 ### 存在性 {#presence}
 
-缺失的字段和显式的 `null` 都是 null；只有缺失的字段才是不存在。与某个值的比较、字符串操作符或范围，从不匹配 null 字段，而 `ne` 和 `not-in` 会匹配。在数组字段上，标量操作数匹配任意元素，带数组操作数的 `eq`（仅在进程内）匹配整个数组。`between` 要求由同一个元素满足两端，每个后端都是如此：`[2, 9]` 里没有 3 到 6 之间的元素。[相对日期](#relative-time)的窗口也是如此：只含昨天和明天的列表不匹配 `today`。用 `and` 连起来的两个比较是两个条件，可以各由一个元素满足：`gte` 3 加 `lte` 6 匹配 `[2, 9]`。存在性问的是字段的值，而不是它的元素：含 `null` 元素的数组（`[null, "x"]`）是存在且非 null 的，所以在每个后端上 `is-null` 都不匹配它，`is-not-null` 都匹配它。当存储的模型描述符将某个字段列在 `null-or-empty-as-missing` 约束下时（Elasticsearch、ClickHouse 数据集和 PostgreSQL 数据集），显式的 `null` 或空数组（`[]`）与缺失字段不可区分：`is-null`、`not-exists` 和 `is-empty` 都会匹配这三种情况，而 `is-not-null` 和 `exists` 要求字段非 `null` 且非空。
+缺失的字段和显式的 `null` 都是 null；只有缺失的字段才是不存在。与某个值的比较、字符串操作符或范围，从不匹配 null 字段，而 `ne` 和 `not-in` 会匹配。在数组字段上，标量操作数匹配任意元素，带数组操作数的 `eq`（仅在进程内）匹配整个数组。`between` 要求由同一个元素满足两端，每个后端都是如此：`[2, 9]` 里没有 3 到 6 之间的元素。[相对日期](#relative-time)的窗口也是如此：只含昨天和明天的列表不匹配今天（`period`，`unit: "day"`，`offset: 0`）。用 `and` 连起来的两个比较是两个条件，可以各由一个元素满足：`gte` 3 加 `lte` 6 匹配 `[2, 9]`。存在性问的是字段的值，而不是它的元素：含 `null` 元素的数组（`[null, "x"]`）是存在且非 null 的，所以在每个后端上 `is-null` 都不匹配它，`is-not-null` 都匹配它。当存储的模型描述符将某个字段列在 `null-or-empty-as-missing` 约束下时（Elasticsearch、ClickHouse 数据集和 PostgreSQL 数据集），显式的 `null` 或空数组（`[]`）与缺失字段不可区分：`is-null`、`not-exists` 和 `is-empty` 都会匹配这三种情况，而 `is-not-null` 和 `exists` 要求字段非 `null` 且非空。
 
 | `op` | 属性 | 匹配 |
 | --- | --- | --- |
@@ -186,10 +186,7 @@ outline: deep
 
 | `op` | 其他属性 | 匹配 |
 | --- | --- | --- |
-| `today`、`yesterday`、`tomorrow` | | 那一天 |
-| `this-week`、`last-week`、`next-week` | | 那一周 |
-| `this-month`、`last-month`、`next-month` | | 那个月 |
-| `this-year`、`last-year`、`next-year` | | 那一年 |
+| `period` | `unit`：`day`、`week`、`month` 或 `year`；`offset`：`-1000` 到 `1000` 之间的整数（默认 `0`） | 从今天偏移 `offset` 个日历单位的时间段（`0` 为当前、`-1` 为上一个、`1` 为下一个；周从周一开始） |
 | `before-today` | `time`：`"18:00"` 或 `"18:00:30"` | 今天那个时间之前 |
 | `recent-days` | `days`：整数 | 最近 `days` 天之内，包括今天 |
 | `earlier-days` | `days` | 最近 `days` 天之前 |

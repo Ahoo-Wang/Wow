@@ -14,7 +14,7 @@
 import { toolTitleOf, type ToolTitleOptions } from '../core/approval.js';
 import type { ToolSchemaObject, WowTool } from '../core/contract.js';
 import { CHART_TYPES, type TextWords } from '@ahoo-wang/wow-view-engine/spi';
-import { FilterOperators } from './wire.js';
+import { FilterOperators, PeriodUnits } from './wire.js';
 import type { DataViewConfig } from '@ahoo-wang/wow-view-engine';
 import { VIEW_TOOL_TITLES } from './titles.js';
 import type {
@@ -90,7 +90,7 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
       type: 'object',
       additionalProperties: false,
       description:
-        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or"|"nor", conditions: [{ field, operator, value }] }. Without mode, the filter replaces every condition in force; "merge" adds to them (and replaces any existing condition on the same field in the current group instead of duplicating it). "nor" matches what none of the conditions match. Also accepts FilterTree / Wow FilterExpression shapes; a filter that cannot be read or held as written is refused and nothing changes. The time zone of days, how a field compares text and where a search looks are the view\'s own: leave timeZone, stringComparison, fields and mode out of an expression to take them.',
+        'Filter patch using { mode?: "merge"|"replace", op?: "and"|"or"|"nor", conditions: [{ field, operator, value?, unit?, offset? }] }. Without mode, the filter replaces every condition in force; "merge" adds to them (and replaces any existing condition on the same field in the current group instead of duplicating it). "nor" matches what none of the conditions match. Also accepts FilterTree / Wow FilterExpression shapes; a filter that cannot be read or held as written is refused and nothing changes. The time zone of days, how a field compares text and where a search looks are the view\'s own: leave timeZone, stringComparison, fields and mode out of an expression to take them.',
       properties: {
         mode: { type: 'string', enum: ['merge', 'replace'] },
         op: {
@@ -110,6 +110,19 @@ const VIEW_QUERY_SCHEMA: ToolSchemaObject = {
               value: {
                 description:
                   'Condition value. For date/datetime fields, accepts DateTimeFilterValue ({ type: "absolute", from, to? } | { type: "relative", amount, unit, direction? } | { type: "preset", preset }) as well as ISO-8601 strings, epoch ms, or [from, to] tuples.',
+              },
+              unit: {
+                type: 'string',
+                enum: Object.values(PeriodUnits),
+                description:
+                  'Calendar unit for operator "period": "day", "week", "month", or "year".',
+              },
+              offset: {
+                type: 'integer',
+                minimum: -2,
+                maximum: 1,
+                description:
+                  'Calendar offset for operator "period" (default 0; -1, 0, or 1, and -2 for "day").',
               },
             },
           },

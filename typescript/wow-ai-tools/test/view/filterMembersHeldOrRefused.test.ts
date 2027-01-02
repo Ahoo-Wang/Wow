@@ -40,6 +40,7 @@ import {
 } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import type { ToolJsonObject } from '../../src/core/contract.js';
+import { schemaIssues } from '../../src/client/schemaIssues.js';
 import {
   createViewEngineTools,
   createViewToolRegistry,
@@ -237,7 +238,7 @@ async function setup() {
       .execute(JSON.parse(JSON.stringify(args)) as ToolJsonObject, {
         signal: new AbortController().signal,
       })) as ToolJsonObject;
-  return { engine, registry, queries, run };
+  return { engine, registry, queries, tools, run };
 }
 
 async function viewQuery(
@@ -742,7 +743,13 @@ const KEPT: readonly [string, unknown, FilterExpression][] = [
   ],
   [
     'a calendar day in no named zone',
-    { op: 'today', field: 'createdAt', timeZone: null },
+    {
+      op: 'period',
+      field: 'createdAt',
+      unit: 'day',
+      offset: 0,
+      timeZone: null,
+    },
     dsl.between('createdAt', Date.UTC(2026, 8, 16), Date.UTC(2026, 8, 17) - 1),
   ],
   [
@@ -1271,7 +1278,13 @@ describe('view_query, a filter written as conditions', () => {
       'a calendar day in a time zone',
       {
         conditions: [
-          { field: 'createdAt', operator: 'today', timeZone: '+08:00' },
+          {
+            field: 'createdAt',
+            operator: 'period',
+            unit: 'day',
+            offset: 0,
+            timeZone: '+08:00',
+          },
         ],
       },
       'timeZone',
@@ -1280,10 +1293,30 @@ describe('view_query, a filter written as conditions', () => {
       'a day beside a calendar operator',
       {
         conditions: [
-          { field: 'createdAt', operator: 'today', value: '2026-09-01' },
+          {
+            field: 'createdAt',
+            operator: 'period',
+            unit: 'day',
+            offset: 0,
+            value: '2026-09-01',
+          },
         ],
       },
       'value',
+    ],
+    [
+      'a period offset with no calendar preset',
+      {
+        conditions: [
+          {
+            field: 'createdAt',
+            operator: 'period',
+            unit: 'month',
+            offset: -3,
+          },
+        ],
+      },
+      'offset',
     ],
     [
       'match-all under or',
@@ -1334,6 +1367,70 @@ describe('view_query, a filter written as conditions', () => {
     expect(out.ok, JSON.stringify(out)).toBe(true);
     expect(asked?.filter).toEqual(
       dsl.search('fox', { fields: ['status', 'warehouse'] }),
+    );
+  });
+
+  it('admits period conditions (with and without offset) in the view_query tool schema and translates them to calendar presets', async () => {
+    const { tools } = await setup();
+    const schema = tools.find(tool => tool.name === 'view_query')!.parameters;
+
+    const lastMonthArgs = {
+      filter: {
+        conditions: [
+          {
+            field: 'createdAt',
+            operator: 'period',
+            unit: 'month',
+            offset: -1,
+          },
+        ],
+      },
+    };
+    const thisMonthArgs = {
+      filter: {
+        conditions: [{ field: 'createdAt', operator: 'period', unit: 'month' }],
+      },
+    };
+
+    expect(schemaIssues(lastMonthArgs, schema, {})).toEqual([]);
+    expect(schemaIssues(thisMonthArgs, schema, {})).toEqual([]);
+    expect(
+      schemaIssues(
+        {
+          filter: {
+            conditions: [
+              {
+                field: 'createdAt',
+                operator: 'period',
+                unit: 'month',
+                offset: 5,
+              },
+            ],
+          },
+        },
+        schema,
+        {},
+      ),
+    ).not.toEqual([]);
+
+    const prev = await viewQuery('all', lastMonthArgs);
+    expect(prev.out.ok, JSON.stringify(prev.out)).toBe(true);
+    expect(prev.asked?.filter).toEqual(
+      dsl.between(
+        'createdAt',
+        Date.UTC(2026, 7, 1, 0, 0, 0, 0),
+        Date.UTC(2026, 7, 31, 23, 59, 59, 999),
+      ),
+    );
+
+    const curr = await viewQuery('all', thisMonthArgs);
+    expect(curr.out.ok, JSON.stringify(curr.out)).toBe(true);
+    expect(curr.asked?.filter).toEqual(
+      dsl.between(
+        'createdAt',
+        Date.UTC(2026, 8, 1, 0, 0, 0, 0),
+        Date.UTC(2026, 8, 30, 23, 59, 59, 999),
+      ),
     );
   });
 });

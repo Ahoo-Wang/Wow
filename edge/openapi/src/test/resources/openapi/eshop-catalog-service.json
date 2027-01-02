@@ -8923,16 +8923,25 @@
           "properties" : {
             "op" : {
               "type" : "string",
-              "enum" : [ "today", "yesterday", "tomorrow", "this-week", "next-week", "last-week", "this-month", "next-month", "last-month", "this-year", "next-year", "last-year" ]
+              "const" : "period"
             },
             "field" : {
               "type" : "string"
+            },
+            "unit" : {
+              "type" : "string",
+              "enum" : [ "day", "week", "month", "year" ]
+            },
+            "offset" : {
+              "type" : "integer",
+              "minimum" : -1000,
+              "maximum" : 1000
             },
             "timeZone" : {
               "type" : [ "string", "null" ]
             }
           },
-          "required" : [ "op", "field" ],
+          "required" : [ "op", "field", "unit" ],
           "additionalProperties" : false
         }, {
           "type" : "object",
@@ -9874,8 +9883,8 @@
             "type" : "array",
             "items" : {
               "type" : "string",
-              "description" : "A root-level filter operator. Known values: `match-all`, `match-none`, `id`, `ids`, `aggregate-id`, `aggregate-ids`, `tenant-id`, `owner-id`, `space-id`, `and`, `or`, `nor`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts-with`, `ends-with`, `in`, `not-in`, `between`, `contains-all`, `is-empty`, `is-empty-string`, `is-not-empty-string`, `is-null`, `is-not-null`, `exists`, `not-exists`, `deletion`, `element-match`, `search`, `today`, `before-today`, `tomorrow`, `this-week`, `next-week`, `last-week`, `this-month`, `last-month`, `recent-days`, `earlier-days`, `yesterday`, `next-month`, `last-year`, `this-year`, `next-year`, `before-now`, `after-now`, `expression`. A later minor may add a value, which a client reads leniently, as one it does not know.",
-              "examples" : [ "match-all", "match-none", "id", "ids", "aggregate-id", "aggregate-ids", "tenant-id", "owner-id", "space-id", "and", "or", "nor", "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "contains-all", "is-empty", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists", "deletion", "element-match", "search", "today", "before-today", "tomorrow", "this-week", "next-week", "last-week", "this-month", "last-month", "recent-days", "earlier-days", "yesterday", "next-month", "last-year", "this-year", "next-year", "before-now", "after-now", "expression" ]
+              "description" : "A root-level filter operator. Known values: `match-all`, `match-none`, `id`, `ids`, `aggregate-id`, `aggregate-ids`, `tenant-id`, `owner-id`, `space-id`, `and`, `or`, `nor`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts-with`, `ends-with`, `in`, `not-in`, `between`, `contains-all`, `is-empty`, `is-empty-string`, `is-not-empty-string`, `is-null`, `is-not-null`, `exists`, `not-exists`, `deletion`, `element-match`, `search`, `period`, `before-today`, `recent-days`, `earlier-days`, `before-now`, `after-now`, `expression`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "match-all", "match-none", "id", "ids", "aggregate-id", "aggregate-ids", "tenant-id", "owner-id", "space-id", "and", "or", "nor", "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "contains-all", "is-empty", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists", "deletion", "element-match", "search", "period", "before-today", "recent-days", "earlier-days", "before-now", "after-now", "expression" ]
             }
           },
           "search" : {
@@ -10234,8 +10243,8 @@
             "type" : "array",
             "items" : {
               "type" : "string",
-              "description" : "A filter operator admitted on this field. Known values: `match-all`, `match-none`, `id`, `ids`, `aggregate-id`, `aggregate-ids`, `tenant-id`, `owner-id`, `space-id`, `and`, `or`, `nor`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts-with`, `ends-with`, `in`, `not-in`, `between`, `contains-all`, `is-empty`, `is-empty-string`, `is-not-empty-string`, `is-null`, `is-not-null`, `exists`, `not-exists`, `deletion`, `element-match`, `search`, `today`, `before-today`, `tomorrow`, `this-week`, `next-week`, `last-week`, `this-month`, `last-month`, `recent-days`, `earlier-days`, `yesterday`, `next-month`, `last-year`, `this-year`, `next-year`, `before-now`, `after-now`, `expression`. A later minor may add a value, which a client reads leniently, as one it does not know.",
-              "examples" : [ "match-all", "match-none", "id", "ids", "aggregate-id", "aggregate-ids", "tenant-id", "owner-id", "space-id", "and", "or", "nor", "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "contains-all", "is-empty", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists", "deletion", "element-match", "search", "today", "before-today", "tomorrow", "this-week", "next-week", "last-week", "this-month", "last-month", "recent-days", "earlier-days", "yesterday", "next-month", "last-year", "this-year", "next-year", "before-now", "after-now", "expression" ]
+              "description" : "A filter operator admitted on this field. Known values: `match-all`, `match-none`, `id`, `ids`, `aggregate-id`, `aggregate-ids`, `tenant-id`, `owner-id`, `space-id`, `and`, `or`, `nor`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts-with`, `ends-with`, `in`, `not-in`, `between`, `contains-all`, `is-empty`, `is-empty-string`, `is-not-empty-string`, `is-null`, `is-not-null`, `exists`, `not-exists`, `deletion`, `element-match`, `search`, `period`, `before-today`, `recent-days`, `earlier-days`, `before-now`, `after-now`, `expression`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "match-all", "match-none", "id", "ids", "aggregate-id", "aggregate-ids", "tenant-id", "owner-id", "space-id", "and", "or", "nor", "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "contains-all", "is-empty", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists", "deletion", "element-match", "search", "period", "before-today", "recent-days", "earlier-days", "before-now", "after-now", "expression" ]
             }
           }
         },

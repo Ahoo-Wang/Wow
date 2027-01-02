@@ -12,7 +12,7 @@
  */
 
 import { epochUnitOf } from '@ahoo-wang/wow-view-engine/spi';
-import { FilterOperators } from './wire.js';
+import { FilterOperators, PeriodUnits } from './wire.js';
 import type {
   DataViewDefinition,
   FieldDefinition,
@@ -30,6 +30,7 @@ import type {
   DateTimePreset,
   ReferenceFilterValue,
 } from '@ahoo-wang/wow-view-engine';
+import { ownValue } from '../core/ownKeys.js';
 import { formatBoundedList, isRecordObject, toolError } from './text.js';
 import type { ToolJsonObject } from '../core/contract.js';
 
@@ -396,21 +397,56 @@ export function validateAdHocKindMatch(
   return null;
 }
 
-/** Mapping from Wow DSL calendar filter operators to view-engine `DateTimePreset` names. */
-export const CALENDAR_OP_TO_PRESET: Readonly<Record<string, DateTimePreset>> = {
-  [FilterOperators.TODAY]: 'today',
-  [FilterOperators.YESTERDAY]: 'yesterday',
-  [FilterOperators.TOMORROW]: 'tomorrow',
-  [FilterOperators.THIS_WEEK]: 'thisWeek',
-  [FilterOperators.LAST_WEEK]: 'lastWeek',
-  [FilterOperators.NEXT_WEEK]: 'nextWeek',
-  [FilterOperators.THIS_MONTH]: 'thisMonth',
-  [FilterOperators.LAST_MONTH]: 'lastMonth',
-  [FilterOperators.NEXT_MONTH]: 'nextMonth',
-  [FilterOperators.THIS_YEAR]: 'thisYear',
-  [FilterOperators.LAST_YEAR]: 'lastYear',
-  [FilterOperators.NEXT_YEAR]: 'nextYear',
+const PERIOD_PRESETS: Readonly<
+  Record<string, Readonly<Record<number, DateTimePreset>>>
+> = {
+  [PeriodUnits.DAY]: {
+    [-2]: 'dayBeforeYesterday',
+    [-1]: 'yesterday',
+    0: 'today',
+    1: 'tomorrow',
+  },
+  [PeriodUnits.WEEK]: {
+    [-1]: 'lastWeek',
+    0: 'thisWeek',
+    1: 'nextWeek',
+  },
+  [PeriodUnits.MONTH]: {
+    [-1]: 'lastMonth',
+    0: 'thisMonth',
+    1: 'nextMonth',
+  },
+  [PeriodUnits.YEAR]: {
+    [-1]: 'lastYear',
+    0: 'thisYear',
+    1: 'nextYear',
+  },
 };
+
+/** Whether `unit` is a valid Wow `PeriodUnit` wire string. */
+export function isPeriodUnit(unit: unknown): boolean {
+  return (
+    typeof unit === 'string' && ownValue(PERIOD_PRESETS, unit) !== undefined
+  );
+}
+
+/**
+ * Maps a Wow `period` filter's `unit` and `offset` (default `0`) to its
+ * view-engine `DateTimePreset`, or `undefined` when no preset holds that window.
+ */
+export function periodToPreset(
+  unit: unknown,
+  offset: unknown = 0,
+): DateTimePreset | undefined {
+  if (typeof unit !== 'string') return undefined;
+  const presets = ownValue(PERIOD_PRESETS, unit);
+  if (presets === undefined) return undefined;
+  const resolved = offset === undefined ? 0 : offset;
+  if (typeof resolved !== 'number' || !Number.isInteger(resolved)) {
+    return undefined;
+  }
+  return ownValue(presets, String(resolved));
+}
 
 const PLURAL_RELATIVE_UNIT: Readonly<Record<string, string>> = {
   hours: 'hour',

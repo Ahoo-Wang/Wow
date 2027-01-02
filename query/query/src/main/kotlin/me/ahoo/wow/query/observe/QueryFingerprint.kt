@@ -30,6 +30,7 @@ import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.PeriodFilter
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
@@ -158,7 +159,8 @@ private class QueryShapeWriter {
             is ContainsFilter -> token(filter.stringComparison.name)
             is StartsWithFilter -> token(filter.stringComparison.name)
             is EndsWithFilter -> token(filter.stringComparison.name)
-            // Its zone, BEFORE_TODAY's time, the day counts and the offsets are values: only the field is shape.
+            // Period unit is shape; its offset, zone, BEFORE_TODAY's time, day counts and now-offsets are values.
+            is PeriodFilter -> token(filter.unit.name)
             is RelativeTimeFilter -> Unit
             is ExpressionFilter -> {
                 expression(filter.expression)

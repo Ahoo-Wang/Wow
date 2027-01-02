@@ -22,23 +22,13 @@ import me.ahoo.wow.api.query.EarlierDaysFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
-import me.ahoo.wow.api.query.LastMonthFilter
-import me.ahoo.wow.api.query.LastWeekFilter
-import me.ahoo.wow.api.query.LastYearFilter
 import me.ahoo.wow.api.query.LessThanFilter
-import me.ahoo.wow.api.query.NextMonthFilter
-import me.ahoo.wow.api.query.NextWeekFilter
-import me.ahoo.wow.api.query.NextYearFilter
+import me.ahoo.wow.api.query.PeriodFilter
+import me.ahoo.wow.api.query.PeriodUnit
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.RelativeTimeFilter
-import me.ahoo.wow.api.query.ThisMonthFilter
-import me.ahoo.wow.api.query.ThisWeekFilter
-import me.ahoo.wow.api.query.ThisYearFilter
-import me.ahoo.wow.api.query.TodayFilter
-import me.ahoo.wow.api.query.TomorrowFilter
-import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.query.resolve.QueryResolver
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -121,32 +111,24 @@ class QueryValueDomainsTest {
     fun `a relative-time filter resolves against the encoding its field stores time with`() {
         val epoch = Temporal.Epoch(TimeUnit.SECONDS)
         val formatted = Temporal.Formatted("yyyy-MM-dd")
-        TodayFilter(field).temporal(epoch).assert().isEqualTo(epoch)
-        TodayFilter(field).temporal(Temporal.Date).assert().isEqualTo(Temporal.Date)
-        TodayFilter(field).temporal(formatted).assert().isEqualTo(formatted)
+        PeriodFilter(field, PeriodUnit.DAY).temporal(epoch).assert().isEqualTo(epoch)
+        PeriodFilter(field, PeriodUnit.DAY).temporal(Temporal.Date).assert().isEqualTo(Temporal.Date)
+        PeriodFilter(field, PeriodUnit.DAY).temporal(formatted).assert().isEqualTo(formatted)
 
-        assertThrows<QuerySchemaValidationException> { TodayFilter(field).temporal(null) }
+        assertThrows<QuerySchemaValidationException> { PeriodFilter(field, PeriodUnit.DAY).temporal(null) }
             .violation.assert().isEqualTo(QueryViolation.TemporalRepresentationRequired(field))
     }
 
     @Test
     fun `every relative-time filter is lowered in the encoding of its field`() {
         val filters: List<RelativeTimeFilter> = listOf(
-            TodayFilter(field),
+            PeriodFilter(field, PeriodUnit.DAY),
+            PeriodFilter(field, PeriodUnit.WEEK, -1),
+            PeriodFilter(field, PeriodUnit.MONTH, 1),
+            PeriodFilter(field, PeriodUnit.YEAR, 0),
             BeforeTodayFilter(field, "10:00"),
-            TomorrowFilter(field),
-            ThisWeekFilter(field),
-            NextWeekFilter(field),
-            LastWeekFilter(field),
-            ThisMonthFilter(field),
-            LastMonthFilter(field),
             RecentDaysFilter(field, 1),
             EarlierDaysFilter(field, 1),
-            YesterdayFilter(field),
-            NextMonthFilter(field),
-            LastYearFilter(field),
-            ThisYearFilter(field),
-            NextYearFilter(field),
             BeforeNowFilter(field),
             AfterNowFilter(field),
         )

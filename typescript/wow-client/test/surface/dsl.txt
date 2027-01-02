@@ -26,7 +26,6 @@ type  AnyAggregationMetric
 type  BeforeTodayFilter
 type  BetweenFilter
 type  BinaryAggregationExpression
-type  CalendarFilter
 type  CollectionFilter
 type  ComparableFilterLiteral
 type  ComparisonFilter
@@ -110,6 +109,8 @@ type  Pagination
 value PagingMode
 type  PercentileAggregationMetric
 type  PercentileAggregationOptions
+type  PeriodFilter
+value PeriodUnit
 type  PickPaths
 type  Projected
 type  Projection

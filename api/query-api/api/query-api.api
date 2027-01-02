@@ -1067,33 +1067,22 @@ public final class me/ahoo/wow/api/query/FilterOperator : java/lang/Enum {
 	public static final field IS_NOT_EMPTY_STRING Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field IS_NOT_NULL Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field IS_NULL Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field LAST_MONTH Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field LAST_WEEK Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field LAST_YEAR Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field LT Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field LTE Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field MATCH_ALL Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field MATCH_NONE Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field NE Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field NEXT_MONTH Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field NEXT_WEEK Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field NEXT_YEAR Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field NOR Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field NOT_EXISTS Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field NOT_IN Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field OR Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field OWNER_ID Lme/ahoo/wow/api/query/FilterOperator;
+	public static final field PERIOD Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field RECENT_DAYS Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field SEARCH Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field SPACE_ID Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field STARTS_WITH Lme/ahoo/wow/api/query/FilterOperator;
 	public static final field TENANT_ID Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field THIS_MONTH Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field THIS_WEEK Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field THIS_YEAR Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field TODAY Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field TOMORROW Lme/ahoo/wow/api/query/FilterOperator;
-	public static final field YESTERDAY Lme/ahoo/wow/api/query/FilterOperator;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/api/query/FilterOperator;
 	public static fun values ()[Lme/ahoo/wow/api/query/FilterOperator;
@@ -1360,66 +1349,6 @@ public final class me/ahoo/wow/api/query/IsNullFilter$Companion {
 	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/IsNullFilter;
 }
 
-public final class me/ahoo/wow/api/query/LastMonthFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/LastMonthFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/LastMonthFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/LastMonthFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/LastMonthFilter;
-}
-
-public final class me/ahoo/wow/api/query/LastMonthFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/LastMonthFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/LastMonthFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/LastMonthFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/LastMonthFilter;
-}
-
-public final class me/ahoo/wow/api/query/LastWeekFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/LastWeekFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/LastWeekFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/LastWeekFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/LastWeekFilter;
-}
-
-public final class me/ahoo/wow/api/query/LastWeekFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/LastWeekFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/LastWeekFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/LastWeekFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/LastWeekFilter;
-}
-
-public final class me/ahoo/wow/api/query/LastYearFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/LastYearFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/LastYearFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/LastYearFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/LastYearFilter;
-}
-
-public final class me/ahoo/wow/api/query/LastYearFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/LastYearFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/LastYearFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/LastYearFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/LastYearFilter;
-}
-
 public final class me/ahoo/wow/api/query/LessThanFilter : me/ahoo/wow/api/query/FieldPredicate {
 	public static final field Companion Lme/ahoo/wow/api/query/LessThanFilter$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1495,66 +1424,6 @@ public final class me/ahoo/wow/api/query/MatchNoneFilter : me/ahoo/wow/api/query
 	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/api/query/NextMonthFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/NextMonthFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/NextMonthFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/NextMonthFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/NextMonthFilter;
-}
-
-public final class me/ahoo/wow/api/query/NextMonthFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/NextMonthFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/NextMonthFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/NextMonthFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/NextMonthFilter;
-}
-
-public final class me/ahoo/wow/api/query/NextWeekFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/NextWeekFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/NextWeekFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/NextWeekFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/NextWeekFilter;
-}
-
-public final class me/ahoo/wow/api/query/NextWeekFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/NextWeekFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/NextWeekFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/NextWeekFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/NextWeekFilter;
-}
-
-public final class me/ahoo/wow/api/query/NextYearFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/NextYearFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/NextYearFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/NextYearFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/NextYearFilter;
-}
-
-public final class me/ahoo/wow/api/query/NextYearFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/NextYearFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/NextYearFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/NextYearFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/NextYearFilter;
 }
 
 public final class me/ahoo/wow/api/query/NorFilter : me/ahoo/wow/api/query/FilterExpression {
@@ -1726,6 +1595,41 @@ public final class me/ahoo/wow/api/query/PagingMode : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/api/query/PagingMode;
 	public static fun values ()[Lme/ahoo/wow/api/query/PagingMode;
+}
+
+public final class me/ahoo/wow/api/query/PeriodFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
+	public static final field Companion Lme/ahoo/wow/api/query/PeriodFilter$Companion;
+	public static final field MAX_OFFSET I
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
+	public final fun getOffset ()I
+	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
+	public fun getTimeZone ()Ljava/lang/String;
+	public final fun getUnit ()Lme/ahoo/wow/api/query/PeriodUnit;
+	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/PeriodUnit;)Lme/ahoo/wow/api/query/PeriodFilter;
+	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/PeriodUnit;I)Lme/ahoo/wow/api/query/PeriodFilter;
+	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/PeriodUnit;ILjava/lang/String;)Lme/ahoo/wow/api/query/PeriodFilter;
+	public fun toString ()Ljava/lang/String;
+	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
+	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/PeriodFilter;
+}
+
+public final class me/ahoo/wow/api/query/PeriodFilter$Companion {
+	public final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/PeriodUnit;)Lme/ahoo/wow/api/query/PeriodFilter;
+	public final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/PeriodUnit;I)Lme/ahoo/wow/api/query/PeriodFilter;
+	public final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/PeriodUnit;ILjava/lang/String;)Lme/ahoo/wow/api/query/PeriodFilter;
+	public static synthetic fun of$default (Lme/ahoo/wow/api/query/PeriodFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/PeriodUnit;ILjava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/PeriodFilter;
+}
+
+public final class me/ahoo/wow/api/query/PeriodUnit : java/lang/Enum {
+	public static final field DAY Lme/ahoo/wow/api/query/PeriodUnit;
+	public static final field MONTH Lme/ahoo/wow/api/query/PeriodUnit;
+	public static final field WEEK Lme/ahoo/wow/api/query/PeriodUnit;
+	public static final field YEAR Lme/ahoo/wow/api/query/PeriodUnit;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/api/query/PeriodUnit;
+	public static fun values ()[Lme/ahoo/wow/api/query/PeriodUnit;
 }
 
 public final class me/ahoo/wow/api/query/Projection {
@@ -2045,106 +1949,6 @@ public final class me/ahoo/wow/api/query/TenantIdFilter$Companion {
 	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/api/query/TenantIdFilter;
 }
 
-public final class me/ahoo/wow/api/query/ThisMonthFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/ThisMonthFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/ThisMonthFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/ThisMonthFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/ThisMonthFilter;
-}
-
-public final class me/ahoo/wow/api/query/ThisMonthFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/ThisMonthFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/ThisMonthFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/ThisMonthFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/ThisMonthFilter;
-}
-
-public final class me/ahoo/wow/api/query/ThisWeekFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/ThisWeekFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/ThisWeekFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/ThisWeekFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/ThisWeekFilter;
-}
-
-public final class me/ahoo/wow/api/query/ThisWeekFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/ThisWeekFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/ThisWeekFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/ThisWeekFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/ThisWeekFilter;
-}
-
-public final class me/ahoo/wow/api/query/ThisYearFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/ThisYearFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/ThisYearFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/ThisYearFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/ThisYearFilter;
-}
-
-public final class me/ahoo/wow/api/query/ThisYearFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/ThisYearFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/ThisYearFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/ThisYearFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/ThisYearFilter;
-}
-
-public final class me/ahoo/wow/api/query/TodayFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/TodayFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/TodayFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/TodayFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/TodayFilter;
-}
-
-public final class me/ahoo/wow/api/query/TodayFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/TodayFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/TodayFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/TodayFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/TodayFilter;
-}
-
-public final class me/ahoo/wow/api/query/TomorrowFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/TomorrowFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/TomorrowFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/TomorrowFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/TomorrowFilter;
-}
-
-public final class me/ahoo/wow/api/query/TomorrowFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/TomorrowFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/TomorrowFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/TomorrowFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/TomorrowFilter;
-}
-
 public final class me/ahoo/wow/api/query/TotalMode : java/lang/Enum {
 	public static final field BOUNDED Lme/ahoo/wow/api/query/TotalMode;
 	public static final field EXACT Lme/ahoo/wow/api/query/TotalMode;
@@ -2162,26 +1966,6 @@ public final class me/ahoo/wow/api/query/WindowFunction : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/api/query/WindowFunction;
 	public static fun values ()[Lme/ahoo/wow/api/query/WindowFunction;
-}
-
-public final class me/ahoo/wow/api/query/YesterdayFilter : me/ahoo/wow/api/query/RelativeTimeFilter {
-	public static final field Companion Lme/ahoo/wow/api/query/YesterdayFilter$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
-	public fun getOperator ()Lme/ahoo/wow/api/query/FilterOperator;
-	public fun getTimeZone ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/YesterdayFilter;
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/YesterdayFilter;
-	public fun toString ()Ljava/lang/String;
-	public synthetic fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FilterExpression;
-	public fun withField (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/YesterdayFilter;
-}
-
-public final class me/ahoo/wow/api/query/YesterdayFilter$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/YesterdayFilter;
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/YesterdayFilter;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/query/YesterdayFilter$Companion;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/query/YesterdayFilter;
 }
 
 public final class me/ahoo/wow/api/query/annotation/KeepMaskStrategy : me/ahoo/wow/api/query/annotation/MaskStrategy {
@@ -2555,6 +2339,10 @@ public final class me/ahoo/wow/api/query/dsl/FilterDsl {
 	public final fun ownerId (Ljava/lang/String;)V
 	public final fun path (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public final fun path (Lme/ahoo/wow/api/query/QueryField;Lkotlin/jvm/functions/Function1;)V
+	public final fun period (Ljava/lang/String;Lme/ahoo/wow/api/query/PeriodUnit;ILjava/time/ZoneId;)V
+	public final fun period (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/PeriodUnit;ILjava/time/ZoneId;)V
+	public static synthetic fun period$default (Lme/ahoo/wow/api/query/dsl/FilterDsl;Ljava/lang/String;Lme/ahoo/wow/api/query/PeriodUnit;ILjava/time/ZoneId;ILjava/lang/Object;)V
+	public static synthetic fun period$default (Lme/ahoo/wow/api/query/dsl/FilterDsl;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/PeriodUnit;ILjava/time/ZoneId;ILjava/lang/Object;)V
 	public final fun recentDays (Ljava/lang/String;ILjava/time/ZoneId;)V
 	public final fun recentDays (Lme/ahoo/wow/api/query/QueryField;ILjava/time/ZoneId;)V
 	public static synthetic fun recentDays$default (Lme/ahoo/wow/api/query/dsl/FilterDsl;Ljava/lang/String;ILjava/time/ZoneId;ILjava/lang/Object;)V
