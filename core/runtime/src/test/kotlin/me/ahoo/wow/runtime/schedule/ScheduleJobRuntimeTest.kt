@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -58,6 +59,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
@@ -88,8 +90,8 @@ class ScheduleJobRuntimeTest {
     @Test
     fun `a command is sent again after a technical failure, and stops at a settlement or a rejection`(): Unit =
         runBlocking {
-            val sent = ArrayList<Command<*>>()
-            val attempts = AtomicInteger()
+            val sent = CopyOnWriteArrayList<Command<*>>()
+            val enableAttempts = AtomicInteger()
             val ids = AtomicInteger()
             ScheduleJobRuntime.send(
                 model,
@@ -98,23 +100,20 @@ class ScheduleJobRuntimeTest {
                 { "id-${ids.incrementAndGet()}" },
             ) { _, command ->
                 sent += command
-                when (attempts.incrementAndGet()) {
-                    1 -> throw IllegalStateException("down")
-                    2 -> settlement(CommandResult.Status.FAILED, "wow.command.unknown")
-                    3 -> settlement(CommandResult.Status.SUCCEEDED)
-                    else -> settlement(CommandResult.Status.REJECTED, "wow.aggregate.not-found")
+                if (command.body is EnableJob) {
+                    when (enableAttempts.incrementAndGet()) {
+                        1 -> throw IllegalStateException("down")
+                        2 -> settlement(CommandResult.Status.FAILED, "wow.command.unknown")
+                        else -> settlement(CommandResult.Status.SUCCEEDED)
+                    }
+                } else {
+                    settlement(CommandResult.Status.REJECTED, "wow.aggregate.not-found")
                 }
             }
-            sent.map {
-                it.body
-            }.assert().containsExactly(
-                EnableJob("nightly"),
-                EnableJob("nightly"),
-                EnableJob("nightly"),
-                DisableJob()
-            )
+            sent.count { it.body == EnableJob("nightly") }.assert().isEqualTo(3)
+            sent.count { it.body == DisableJob() }.assert().isEqualTo(1)
             sent.map { it.id }.distinct().size.assert().isEqualTo(4)
-            sent.first().operator.assert().isEqualTo(Operator.system(ScheduleJobs.COMPONENT))
+            sent.forEach { it.operator.assert().isEqualTo(Operator.system(ScheduleJobs.COMPONENT)) }
         }
 
     @Test
@@ -152,6 +151,58 @@ class ScheduleJobRuntimeTest {
                 scope.cancel()
             }
         }
+
+    @Test
+    fun `a permanently failing job in a partition does not block healthy sibling jobs, and stopPartition leaves no coroutine`():
+        Unit = runBlocking {
+        val broken = ScheduleJob("broken", ScheduleRule.Cron("0 0 2 * * *"))
+        val healthy = ScheduleJob("healthy", ScheduleRule.Cron("0 0 3 * * *"))
+        val multiModel = ScheduleJobModel.model("shop", listOf(broken, healthy))
+        val brokenRef = ScheduleJobModel.refOf("shop", broken.name)
+        val healthyRef = ScheduleJobModel.refOf("shop", healthy.name)
+        val fatals = NodeFatals("node-1")
+        val scope = CoroutineScope(
+            Dispatchers.Default + SupervisorJob() + fatals.contextOf(Component.TIMER, "jobs:shop"),
+        )
+        val settled = CopyOnWriteArrayList<Command<*>>()
+        val brokenAttempts = AtomicInteger()
+        val ids = AtomicInteger()
+        val partitionJobs = PartitionJobs(
+            node = "node-1",
+            context = "shop",
+            model = multiModel,
+            commands = mapOf(0 to listOf(brokenRef to EnableJob(broken.name), healthyRef to EnableJob(healthy.name))),
+            retry = retry,
+            ids = { "id-${ids.incrementAndGet()}" },
+            scope = scope,
+        )
+        partitionJobs.forward = { _, command ->
+            if (command.ref == brokenRef) {
+                brokenAttempts.incrementAndGet()
+                settlement(CommandResult.Status.FAILED, "wow.storage.unavailable")
+            } else {
+                settled += command
+                settlement(CommandResult.Status.SUCCEEDED)
+            }
+        }
+        try {
+            partitionJobs.startPartition(0)
+            eventually(timeout = 2.seconds) {
+                settled.size == 1 &&
+                    brokenAttempts.get() >= 2 &&
+                    fatals.failingLoopNames() == listOf("timer/jobs:shop/job shop.broken")
+            }
+            settled.single().ref.assert().isEqualTo(healthyRef)
+            settled.single().body.assert().isEqualTo(EnableJob(healthy.name))
+
+            withTimeout(5.seconds) { partitionJobs.stopPartition(0) }
+            scope.coroutineContext.job.children.count().assert().isZero()
+            fatals.failingLoops.assert().isEmpty()
+            partitionJobs.partitions.assert().isEmpty()
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Test
     fun `the host's options override the parts of a job's rule they set`() {

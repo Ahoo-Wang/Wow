@@ -65,6 +65,8 @@ import me.ahoo.wow.runtime.timer.orderModel
 import me.ahoo.wow.runtime.timer.shopManifest
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.observation.Observation
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -72,6 +74,7 @@ import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
@@ -91,6 +94,9 @@ class ScheduleJobsNodeTest {
 
     /** Each tick with the handler that got it. */
     private val handled = CopyOnWriteArrayList<Pair<String, ScheduleTick>>()
+
+    /** The job instances each node's startup bringing-in-line commands have executed. */
+    private val startupExecuted: MutableSet<Pair<String, AggregateRef>> = ConcurrentHashMap.newKeySet()
 
     @AfterEach
     fun stop(): Unit = runBlocking {
@@ -128,6 +134,18 @@ class ScheduleJobsNodeTest {
             subscription = subscription,
         ),
         subscriptions = SubscriptionBindings(mapOf(SHOP to handlers)),
+        observer = object : Observer {
+            override fun executing(command: Command<*>, commandType: String): Observation =
+                if (command.operator == Operator.system(ScheduleJobs.COMPONENT)) {
+                    object : Observation {
+                        override fun end() {
+                            startupExecuted += name to command.ref
+                        }
+                    }
+                } else {
+                    Observation.NONE
+                }
+        },
     ).also {
         nodes += it
         channel.bind(it.address, it.forwardHandler)
@@ -151,13 +169,12 @@ class ScheduleJobsNodeTest {
         context(SHOP).backends.log.read(ref).toList().last().events.map { it.name }
 
     /**
-     * Waits until this node, which runs [SWEEP] by [SWEEP_LATER], brought the partition of [ref] in line: it sends a
-     * partition's commands one after the other, its SHARDED instance's last, so once that one runs by the rule this
-     * node gives it, the commands of the SYSTEM instances there were decided.
+     * Waits until this node's startup bringing-in-line command for [ref] has executed (alongside [SWEEP]'s shard in
+     * [ref]'s partition, each instance in the partition running in its own coroutine).
      */
     private suspend fun ServiceNode.broughtInLine(ref: AggregateRef) {
         val shard = ScheduleJobModel.shardRef(SHOP, SWEEP.name, Partitioner.partitionOf(ref, PARTITIONS), PARTITIONS)
-        eventually { tickTimer(shard)?.rule == SWEEP_LATER_RULE }
+        eventually { (node to ref) in startupExecuted && tickTimer(shard)?.rule == SWEEP_LATER_RULE }
     }
 
     /**

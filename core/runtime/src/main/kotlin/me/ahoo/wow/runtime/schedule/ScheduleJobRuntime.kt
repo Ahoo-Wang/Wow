@@ -14,8 +14,10 @@
 package me.ahoo.wow.runtime.schedule
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
@@ -212,8 +214,9 @@ internal object ScheduleJobRuntime {
     }
 
     /**
-     * Sends each of [commands] through [forward] as `system:schedule`, retrying a technical failure by [retry] until it
-     * settles: committed, unchanged or rejected (a disabled job without an instance is not found). Ids come from [ids].
+     * Sends each of [commands] through [forward] as `system:schedule` concurrently, retrying a technical failure of an
+     * instance by [retry] until it settles without holding up the others: committed, unchanged or rejected (a disabled
+     * job without an instance is not found). Ids come from [ids].
      */
     suspend fun send(
         model: AggregateModel<*>,
@@ -221,24 +224,26 @@ internal object ScheduleJobRuntime {
         retry: RetryPolicy,
         ids: () -> String,
         forward: suspend (AggregateModel<*>, Command<*>) -> Settlement,
-    ) {
+    ): Unit = coroutineScope {
         commands.forEach { (ref, body) ->
-            val job = "job ${ref.type.context}.${ScheduleJobModel.jobOf(ref.id)}"
-            val report = LoopReport.open(currentCoroutineContext(), job)
-            try {
-                var attempt = 0
-                while (true) {
-                    attempt++
-                    val id = ids()
-                    val command = Command(id, id, ref, body, operator = Operator.system(ScheduleJobs.COMPONENT))
-                    if (report.attempt("bring the instance $ref in line") { settle(model, command, forward) } != null) {
-                        break
+            launch {
+                val job = "job ${ref.type.context}.${ScheduleJobModel.jobOf(ref.id)}"
+                val report = LoopReport.open(currentCoroutineContext(), job)
+                try {
+                    var attempt = 0
+                    while (true) {
+                        attempt++
+                        val id = ids()
+                        val command = Command(id, id, ref, body, operator = Operator.system(ScheduleJobs.COMPONENT))
+                        if (report.attempt("bring the instance $ref in line") { settle(model, command, forward) } != null) {
+                            break
+                        }
+                        delay(retry.backoff(minOf(attempt, retry.maxAttempts)))
                     }
-                    delay(retry.backoff(minOf(attempt, retry.maxAttempts)))
+                } finally {
+                    // Settled, or handed off with the partition: its next owner brings it in line, and tells how that goes.
+                    report.clear()
                 }
-            } finally {
-                // Settled, or handed off with the partition: its next owner brings it in line, and tells how that goes.
-                report.clear()
             }
         }
     }
