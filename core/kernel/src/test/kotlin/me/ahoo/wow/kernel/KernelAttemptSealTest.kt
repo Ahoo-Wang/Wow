@@ -40,6 +40,7 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -48,9 +49,11 @@ import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.node.NullNode
 import java.io.IOException
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -422,6 +425,7 @@ class KernelAttemptSealTest {
                     putResult("box", box)
                     putResult("price", BigDecimal("2.50"))
                     putResult("whole", BigDecimal("1E+3"))
+                    putResult("bigInt", BigInteger("123456789012345678901234567890"))
                     // Mutate every input after putResult while deciding.
                     list.add("b")
                     @Suppress("UNCHECKED_CAST")
@@ -442,6 +446,7 @@ class KernelAttemptSealTest {
             committed.results["price"].assert().isEqualTo(BigDecimal("2.50"))
             (committed.results["price"] as BigDecimal).scale().assert().isEqualTo(2)
             committed.results["whole"].assert().isEqualTo(1000)
+            committed.results["bigInt"].assert().isEqualTo(BigInteger("123456789012345678901234567890"))
 
             // Stored containers themselves are unmodifiable.
             @Suppress("UNCHECKED_CAST")
@@ -464,6 +469,54 @@ class KernelAttemptSealTest {
             val nullCmd = command(model.type.ref("t", "acc-null"), Pure("go"), 2)
             runCatching { Kernel(InMemoryEventLog()).execute(nullModel, nullCmd) }
                 .exceptionOrNull().assert().isInstanceOf(Misuse.Argument::class.java)
+        }
+
+    @Test
+    fun `putResult refuses single-pass iterables before iteration and isolates custom array mappers`(): Unit =
+        runBlocking {
+            val topOnce = listOf("a", "b").iterator()
+            val singlePassTop = modelWith(
+                onPure = { _, cmd ->
+                    putResult("items", Iterable { topOnce })
+                    Decision.events(Ran(cmd.tag))
+                },
+            )
+            val topCmd = command(singlePassTop.type.ref("t", "acc-once-top"), Pure("go"), 3)
+            runCatching { Kernel(InMemoryEventLog()).execute(singlePassTop, topCmd) }
+                .exceptionOrNull().assert().isInstanceOf(Misuse.State::class.java)
+            topOnce.next().assert().isEqualTo("a")
+
+            val nestedOnce = listOf("x", "y").iterator()
+            val singlePassNested = modelWith(
+                onPure = { _, cmd ->
+                    putResult("wrap", mapOf("items" to Iterable { nestedOnce }))
+                    Decision.events(Ran(cmd.tag))
+                },
+            )
+            val nestedCmd = command(singlePassNested.type.ref("t", "acc-once-nested"), Pure("go"), 4)
+            runCatching { Kernel(InMemoryEventLog()).execute(singlePassNested, nestedCmd) }
+                .exceptionOrNull().assert().isInstanceOf(Misuse.State::class.java)
+            nestedOnce.next().assert().isEqualTo("x")
+
+            val arrayMapper = StateJson.mapper.rebuild()
+                .enable(DeserializationFeature.USE_JAVA_ARRAY_FOR_JSON_ARRAY)
+                .build()
+            val customModel = modelWith(
+                onPure = { _, cmd ->
+                    putResult("nested", mapOf("arr" to listOf("a", listOf("b"))))
+                    Decision.events(Ran(cmd.tag))
+                },
+            )
+            val customCommitted = Kernel(InMemoryEventLog(), codec = EventCodec(arrayMapper))
+                .execute(customModel, command(customModel.type.ref("t", "acc-custom"), Pure("go"), 5))
+                as CommandOutcome.Committed
+
+            @Suppress("UNCHECKED_CAST")
+            val outer = customCommitted.results["nested"] as Map<String, Any?>
+            outer["arr"].assert().isEqualTo(listOf("a", listOf("b")))
+            @Suppress("UNCHECKED_CAST")
+            runCatching { (outer["arr"] as MutableList<Any?>)[0] = "z" }.exceptionOrNull()
+                .assert().isInstanceOf(UnsupportedOperationException::class.java)
         }
 
     @Test

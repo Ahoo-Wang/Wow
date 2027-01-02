@@ -108,10 +108,10 @@ object ClusterCodec {
     private val replyReader = messageMapper.readerFor(ForwardReply::class.java)
     private val signalWriter = messageMapper.writerFor(WaitSignal::class.java)
     private val signalReader = messageMapper.readerFor(WaitSignal::class.java)
-    private val signalItemReader = signalReader.without(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-    private val signalsWriter = messageMapper.writerFor(
-        messageMapper.typeFactory.constructCollectionType(List::class.java, WaitSignal::class.java),
-    )
+    private val signalsType =
+        messageMapper.typeFactory.constructCollectionType(List::class.java, WaitSignal::class.java)
+    private val signalsWriter = messageMapper.writerFor(signalsType)
+    private val signalsReader = messageMapper.readerFor(signalsType)
     private val membersWriter = messageMapper.writerFor(ClusterMembers::class.java)
     private val membersReader = messageMapper.readerFor(ClusterMembers::class.java)
     private val parkedWriter = messageMapper.writerFor(ParkedNotification::class.java)
@@ -167,39 +167,27 @@ object ClusterCodec {
      * The signals of a request body: one signal ([encode]) or a batch ([encodeSignals]); an [UnknownFormatException]
      * when one of them, or its result, is of another format.
      */
-    fun decodeSignals(bytes: ByteArray): List<WaitSignal> =
-        messageMapper.createParser(bytes).use { parser ->
-            val signals = when (parser.nextToken()) {
-                JsonToken.START_ARRAY -> buildList {
-                    while (parser.nextToken() != JsonToken.END_ARRAY) {
-                        if (parser.currentToken() != JsonToken.START_OBJECT) {
-                            throw MismatchedInputException.from(
-                                parser,
-                                WaitSignal::class.java,
-                                "Expected a WaitSignal object.",
-                            )
-                        }
-                        add(signalItemReader.readValue<WaitSignal>(parser))
-                    }
-                }
-
-                JsonToken.START_OBJECT -> listOf(signalItemReader.readValue<WaitSignal>(parser))
-
-                else -> throw MismatchedInputException.from(
-                    parser,
+    fun decodeSignals(bytes: ByteArray): List<WaitSignal> {
+        val first = messageMapper.createParser(bytes).use { it.nextToken() }
+        val signals = when (first) {
+            JsonToken.START_ARRAY -> signalsReader.readValue<List<WaitSignal?>>(bytes).map {
+                it ?: throw MismatchedInputException.from(
+                    null,
                     WaitSignal::class.java,
-                    "Expected a WaitSignal object or JSON array.",
+                    "Expected a WaitSignal object, got null.",
                 )
             }
-            if (parser.nextToken() != null) {
-                throw MismatchedInputException.from(
-                    parser,
-                    WaitSignal::class.java,
-                    "Unexpected trailing content after WaitSignal.",
-                )
-            }
-            signals
-        }.onEach { readable(it) }
+
+            JsonToken.START_OBJECT -> listOf(readNonNull(signalReader, bytes, WaitSignal::class.java))
+
+            else -> throw MismatchedInputException.from(
+                null,
+                WaitSignal::class.java,
+                "Expected a WaitSignal object or JSON array.",
+            )
+        }
+        return signals.onEach { readable(it) }
+    }
 
     private fun <T : Any> readNonNull(reader: ObjectReader, bytes: ByteArray, type: Class<T>): T =
         reader.readValue<T?>(bytes)
