@@ -88,6 +88,7 @@ internal class AttemptScopes(
         declaresTime = occurredAt != null,
         commandType = commandType,
         observer = observer,
+        snapshotResult = codec::resultValue,
     )
 
     /**

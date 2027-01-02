@@ -323,7 +323,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | 消息 | 字段 |
 | --- | --- |
 | 转发 | `{format, command, transport, deadline}`：线上形式的[命令](#commands-on-a-topic)、传输段（未结束的等待的等待上下文与追踪传播字段，两者都没有时为 null）和绝对截止时间。 |
-| 回复 | `{format, result, reached, refused, sourceConflict}`：要么是属主在 `COMMITTED` 上的 `result`，以及它当即 `reached` 的后续各跳；要么是属主无法把命令体读作这个命令类型时，在 `ACCEPTED` 上的 `result`（`wow.command.malformed`）；要么是 `refused`，取值为 `not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`（转发或它所带的格式是节点不读的）与 `malformed`（节点无法把请求体读作转发）之一；要么是 `sourceConflict`，即 `{storedSourceAppendId}`：目标持有的 Saga 命令或定时命令请求来自这次提交，不是命令写明的那次，什么也没有执行。目标没有记录来源时省略 `storedSourceAppendId`；其他回复都不带 `sourceConflict`。 |
+| 回复 | `{format, result, reached, refused, sourceConflict, unchanged}`：要么是属主在 `COMMITTED` 上的 `result`，以及它当即 `reached` 的后续各跳（决定未产生变更时附 `unchanged: true`，为 `false` 时省略）；要么是属主无法把命令体读作这个命令类型时，在 `ACCEPTED` 上的 `result`（`wow.command.malformed`）；要么是 `refused`，取值为 `not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`（转发或它所带的格式是节点不读的）与 `malformed`（节点无法把请求体读作转发）之一；要么是 `sourceConflict`，即 `{storedSourceAppendId}`：目标持有的 Saga 命令或定时命令请求来自这次提交，不是命令写明的那次，什么也没有执行。目标没有记录来源时省略 `storedSourceAppendId`；其他回复都不带 `sourceConflict`。 |
 | 停放通知 | `{format, subscription, ref, partition}`：停放了聚合的节点告诉分区的属主，属主随即扣住这个聚合之后的条目。通知丢失时，属主在下一次扫描失败台账时发现这个停放条目。 |
 | 成员 | `{format, service, members}`：`GET /wow/internal/members` 的应答，列出本节点所知 `service` 的活跃节点，每条为 `{node, address}`（节点 ID 与内部 `host:port` 地址），让另一个服务的节点据此解析等待的 `origin`，不在存储行或发布记录里携带内部地址。 |
 

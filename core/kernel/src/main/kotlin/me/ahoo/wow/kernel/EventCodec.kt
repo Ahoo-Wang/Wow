@@ -33,6 +33,9 @@ import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.ObjectWriter
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -52,6 +55,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     private val writers = ConcurrentHashMap<Class<*>, ObjectWriter>()
     private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
     private val treeReader: ObjectReader = mapper.reader()
+    private val anyReader: ObjectReader = mapper.readerFor(Any::class.java)
     private val leftOutFields = LeftOutFields(mapper)
     private val negativeScales = NegativeScales(writerMapper)
     private val settledCommands = SettledCommands(::readerFor)
@@ -221,6 +225,37 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         // The code's mistake, never the caller's refusal: a decide function that schedules it fails its command.
         is ScheduledCommands.Refused ->
             if (stored.stateLoss) throw Misuse.State(stored.message) else throw Misuse.Argument(stored.message)
+    }
+
+    /**
+     * Captures [value] as an immutable JSON value matching how Wow serializes command results: already-immutable JSON
+     * scalars pass through without allocating, while mutable containers, domain objects, negative-scale decimals and
+     * trees are round-tripped through [mapper] and deeply wrapped in unmodifiable views.
+     */
+    internal fun resultValue(value: Any): Any {
+        if (isImmutableResultScalar(value)) {
+            return value
+        }
+        val decoded: Any? = anyReader.readValue(mapper.writeValueAsBytes(value))
+        return freezeJsonValue(decoded)
+            ?: throw Misuse.Argument("A result value cannot serialize to null.")
+    }
+
+    private fun isImmutableResultScalar(value: Any): Boolean = when (value) {
+        is String, is Boolean, is Int, is Long -> true
+        is BigInteger -> value.javaClass == BigInteger::class.java
+        is BigDecimal -> value.javaClass == BigDecimal::class.java && value.scale() >= 0
+        else -> false
+    }
+
+    private fun freezeJsonValue(value: Any?): Any? = when (value) {
+        is List<*> -> Collections.unmodifiableList(value.map(::freezeJsonValue))
+        is Map<*, *> -> Collections.unmodifiableMap(
+            LinkedHashMap<Any?, Any?>(value.size).apply {
+                value.forEach { (k, v) -> put(k, freezeJsonValue(v)) }
+            },
+        )
+        else -> value
     }
 
     /** [state] as text, to tell whether something changed it, and as a snapshot holds it; its length is measured. */

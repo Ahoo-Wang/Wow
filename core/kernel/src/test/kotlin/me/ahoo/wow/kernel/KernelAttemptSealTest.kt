@@ -48,7 +48,9 @@ import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import tools.jackson.databind.node.NullNode
 import java.io.IOException
+import java.math.BigDecimal
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -403,6 +405,65 @@ class KernelAttemptSealTest {
             runCatching { captured.putResult("late", "x") }.exceptionOrNull()
                 .assert().isInstanceOf(Misuse.State::class.java)
             committed.results.assert().isEqualTo(mapOf("k" to "v1"))
+        }
+
+    @Test
+    fun `putResult snapshots mutable values as immutable JSON values isolated from later mutation`(): Unit =
+        runBlocking {
+            class Box(var count: Int, val tags: MutableList<String>)
+
+            val list = mutableListOf("a")
+            val map = mutableMapOf<String, Any?>("nested" to mutableListOf(1), "empty" to null)
+            val box = Box(1, mutableListOf("x"))
+            val model = modelWith(
+                onPure = { _, cmd ->
+                    putResult("list", list)
+                    putResult("map", map)
+                    putResult("box", box)
+                    putResult("price", BigDecimal("2.50"))
+                    putResult("whole", BigDecimal("1E+3"))
+                    // Mutate every input after putResult while deciding.
+                    list.add("b")
+                    @Suppress("UNCHECKED_CAST")
+                    (map["nested"] as MutableList<Int>).add(2)
+                    map["extra"] = "mutated"
+                    box.count = 99
+                    box.tags.add("y")
+                    Decision.events(Ran(cmd.tag))
+                },
+            )
+            val ref = model.type.ref("t", "acc-snap")
+            val committed = Kernel(InMemoryEventLog()).execute(model, command(ref, Pure("go"), 1))
+                as CommandOutcome.Committed
+
+            committed.results["list"].assert().isEqualTo(listOf("a"))
+            committed.results["map"].assert().isEqualTo(mapOf("nested" to listOf(1), "empty" to null))
+            committed.results["box"].assert().isEqualTo(mapOf("count" to 1, "tags" to listOf("x")))
+            committed.results["price"].assert().isEqualTo(BigDecimal("2.50"))
+            (committed.results["price"] as BigDecimal).scale().assert().isEqualTo(2)
+            committed.results["whole"].assert().isEqualTo(1000)
+
+            // Stored containers themselves are unmodifiable.
+            @Suppress("UNCHECKED_CAST")
+            runCatching { (committed.results as MutableMap<String, Any>)["late"] = "x" }.exceptionOrNull()
+                .assert().isInstanceOf(UnsupportedOperationException::class.java)
+            @Suppress("UNCHECKED_CAST")
+            runCatching { (committed.results["list"] as MutableList<Any?>).add("c") }.exceptionOrNull()
+                .assert().isInstanceOf(UnsupportedOperationException::class.java)
+            @Suppress("UNCHECKED_CAST")
+            runCatching { (committed.results["map"] as MutableMap<String, Any?>)["k"] = "v" }.exceptionOrNull()
+                .assert().isInstanceOf(UnsupportedOperationException::class.java)
+
+            // Values that serialize to JSON null are refused fast.
+            val nullModel = modelWith(
+                onPure = { _, cmd ->
+                    putResult("bad", NullNode.instance)
+                    Decision.events(Ran(cmd.tag))
+                },
+            )
+            val nullCmd = command(model.type.ref("t", "acc-null"), Pure("go"), 2)
+            runCatching { Kernel(InMemoryEventLog()).execute(nullModel, nullCmd) }
+                .exceptionOrNull().assert().isInstanceOf(Misuse.Argument::class.java)
         }
 
     @Test

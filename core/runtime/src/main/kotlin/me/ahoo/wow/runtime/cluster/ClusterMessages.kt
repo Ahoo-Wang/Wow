@@ -484,7 +484,9 @@ data class ForwardCommand(
  * A node that does not take the command answers [refused] instead, with one of the [Refusal] codes; the sender then
  * executes the command itself. A command whose request the log holds under another source commit is answered with a
  * [sourceConflict]: it was not run and no node may run it, so it is no refusal, and the sender fails it as its own kernel
- * would ([me.ahoo.wow.kernel.SourceCommitConflictException]). Exactly one of the three is set. A reply of a format the sender does not read, or with a result of one, leaves the
+ * would ([me.ahoo.wow.kernel.SourceCommitConflictException]). Exactly one of the three is set. [unchanged] marks a
+ * succeeded non-duplicate [result] whose decision made no change (`CommandOutcome.Unchanged`), omitted on the wire when
+ * `false`. A reply of a format the sender does not read, or with a result of one, leaves the
  * forward's outcome unknown to it ([ClusterCodec.decodeReply]): the owner may have run the command.
  */
 @InternalWowApi
@@ -495,10 +497,23 @@ data class ForwardReply(
     val refused: String? = null,
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val sourceConflict: SourceConflict? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val unchanged: Boolean = false,
 ) {
     init {
         require(listOfNotNull(result, refused, sourceConflict).size == 1) {
             "A forward reply has exactly one of a result, a refusal and a source conflict."
+        }
+        require(
+            !unchanged ||
+                (
+                    result != null &&
+                        !result.duplicate &&
+                        result.status != CommandResult.Status.REJECTED &&
+                        result.status != CommandResult.Status.FAILED
+                    ),
+        ) {
+            "Only a non-duplicate succeeded forward reply can be unchanged."
         }
     }
 

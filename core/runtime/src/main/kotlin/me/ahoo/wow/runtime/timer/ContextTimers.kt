@@ -22,7 +22,6 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.manifest.FrameworkErrors
@@ -239,7 +238,7 @@ internal class ContextTimerFirer(
         }
         val (observed, status) = when {
             settlement.committed.duplicate -> ObservedOutcome.DUPLICATE to CommandOutcomeStatus.DUPLICATE
-            settlement.outcome is CommandOutcome.Unchanged -> ObservedOutcome.UNCHANGED to CommandOutcomeStatus.UNCHANGED
+            settlement.unchanged -> ObservedOutcome.UNCHANGED to CommandOutcomeStatus.UNCHANGED
             else -> ObservedOutcome.COMMITTED to CommandOutcomeStatus.COMMITTED
         }
         return TimerFireResult(

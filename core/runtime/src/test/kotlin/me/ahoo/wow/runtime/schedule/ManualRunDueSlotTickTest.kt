@@ -294,6 +294,53 @@ class ManualRunDueSlotTickTest {
     }
 
     @Test
+    fun `a manual job forwarded through its owner node answers UNCHANGED for both derived NoOp and stale TickJob`(): Unit =
+        runBlocking {
+            lateinit var ownedTargetId: String
+            val handler = ProcessorBinding.schedule(
+                "Jobs",
+                "noop",
+                PAIR,
+                derives = listOf(ReceiveStock::class.java),
+            ) { tick, _ ->
+                listOf(ReceiveStock(0).toCommandRequest(stockType.ref(tick.tenantId, ownedTargetId)))
+            }
+            val handlers = listOf(handler)
+            val (owner, other) = cluster(handlers)
+            val ownerPartitions = owner.context(SHOP).ownership.owned
+            ownedTargetId = (0 until 64).map { "noop-$it" }.first {
+                Partitioner.partitionOf(stockType.ref(Caller.DEFAULT_TENANT, it), PARTITIONS) in ownerPartitions
+            }
+
+            // 1. Custom-now manual run on non-owner forwards a NoOp derived command to the owner.
+            val derivedNoop = other.schedules.runJob(
+                RunJobRequest(SHOP, PAIR.name, now = Instant.parse("2026-10-20T06:00:00Z")),
+            )
+            derivedNoop.status.assert().isEqualTo(TriggerStatus.EXECUTED)
+            derivedNoop.commands.single().status.assert().isEqualTo(CommandOutcomeStatus.UNCHANGED)
+
+            // 2. Due-slot manual run on non-owner forwards a stale TickJob to the owner and answers NO_WORK / UNCHANGED.
+            val loaded = owner.tick(PAIR_REF)
+            owner.timers().put(loaded.copyWith(id = "$PAIR_REF#${ScheduleJobs.TICK_KEY}@100", version = 100))
+            val first = owner.schedules.runJob(RunJobRequest(SHOP, PAIR.name))
+            first.status.assert().isEqualTo(TriggerStatus.DISPATCHED)
+            eventually { owner.handledTheLastTick(handlers) }
+
+            val stale = loaded.copyWith(
+                id = "$PAIR_REF#${ScheduleJobs.TICK_KEY}@1",
+                version = 101,
+                status = TimerStatus.PENDING,
+                slot = 1L,
+                sourceRequestId = "stale-forwarded-request",
+            )
+            owner.timers().put(stale)
+
+            val forwardedTick = other.schedules.runJob(RunJobRequest(SHOP, PAIR.name))
+            forwardedTick.status.assert().describedAs(forwardedTick.reason).isEqualTo(TriggerStatus.NO_WORK)
+            forwardedTick.commands.single().status.assert().isEqualTo(CommandOutcomeStatus.UNCHANGED)
+        }
+
+    @Test
     fun `a due-slot manual run reports rejected TickJob as failed and settles the slot (#9026)`(): Unit = runBlocking {
         val counts = Counts()
         val rejectingValidator = CommandValidator { command ->

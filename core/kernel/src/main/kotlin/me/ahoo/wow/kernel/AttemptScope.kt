@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.wait.WaitContext
 import tools.jackson.databind.node.ObjectNode
+import java.util.Collections
 
 /** Why an attempt's compensations ran without an exception to join, named in the warning when one fails. */
 internal enum class CompensationReason(val label: String) {
@@ -81,6 +82,8 @@ internal class AttemptScope(
     private val commandType: String = command.body.javaClass.simpleName,
     /** Reports user-registered hook failures ([CommandHookFailed]). */
     private val observer: Observer = Observer.NONE,
+    /** Captures a [putResult] value as an immutable JSON value snapshot isolated from later caller mutation. */
+    private val snapshotResult: (Any) -> Any,
 ) : DecideScope, KernelLifecycle.MetadataScope {
     /**
      * The persisted commit time of this attempt's stream: [now] when [declaresTime] (`@OccurredAt`, bounded by
@@ -209,14 +212,16 @@ internal class AttemptScope(
     fun scheduleEvents(): List<Any> = synchronized(lock) { scheduled?.values?.toList().orEmpty() }
 
     override fun putResult(key: String, value: Any) {
+        synchronized(lock) { requireOpen("put a result") }
+        val snapshot = snapshotResult(value)
         synchronized(lock) {
             requireOpen("put a result")
-            (results ?: LinkedHashMap<String, Any>().also { results = it })[key] = value
+            (results ?: LinkedHashMap<String, Any>().also { results = it })[key] = snapshot
         }
     }
 
     fun results(): Map<String, Any> = synchronized(lock) {
-        results?.let { LinkedHashMap(it) } ?: emptyMap()
+        results?.let { Collections.unmodifiableMap(LinkedHashMap(it)) } ?: emptyMap()
     }
 
     /**

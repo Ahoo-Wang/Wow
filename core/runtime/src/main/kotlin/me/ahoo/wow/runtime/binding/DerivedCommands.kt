@@ -34,7 +34,6 @@ import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.kernel.RefusedCommand
@@ -277,7 +276,7 @@ internal class DerivedCommands(
         }
         val status = when {
             settlement.committed.duplicate -> CommandOutcomeStatus.DUPLICATE
-            settlement.outcome is CommandOutcome.Unchanged -> CommandOutcomeStatus.UNCHANGED
+            settlement.unchanged -> CommandOutcomeStatus.UNCHANGED
             else -> CommandOutcomeStatus.COMMITTED
         }
         return DetailedOutcome(

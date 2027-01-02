@@ -55,6 +55,8 @@ data class Settlement(
      * failure classification only.
      */
     val cause: Throwable? = null,
+    /** Whether the command's decision made no change (`CommandOutcome.Unchanged`), locally or on its partition owner. */
+    val unchanged: Boolean = outcome is CommandOutcome.Unchanged,
 ) {
     /** What made [committed] FAILED, when this node knows it: the handling's [cause], or an unknown append's. */
     val failure: Throwable? get() = cause ?: (outcome as? CommandOutcome.Unknown)?.cause

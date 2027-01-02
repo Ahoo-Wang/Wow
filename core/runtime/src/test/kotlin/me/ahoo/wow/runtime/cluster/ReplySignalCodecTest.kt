@@ -394,6 +394,44 @@ class ReplySignalCodecTest {
             .assert().isEqualTo(1000)
     }
 
+    @Test
+    fun `ForwardReply unchanged round-trips when true, omits default false, and rejects invalid combinations`() {
+        val succeeded = richSuccess.copyWith(duplicate = false)
+        val unchangedReply = ForwardReply(result = succeeded, unchanged = true)
+        val encodedTrue = ClusterCodec.encode(unchangedReply)
+        ClusterCodec.mapper.readTree(encodedTrue)["unchanged"].booleanValue().assert().isTrue()
+        ClusterCodec.decodeReply(encodedTrue).assert().isEqualTo(unchangedReply)
+
+        val changedReply = ForwardReply(result = succeeded, unchanged = false)
+        val encodedFalse = ClusterCodec.encode(changedReply)
+        ClusterCodec.mapper.readTree(encodedFalse).has("unchanged").assert().isFalse()
+        ClusterCodec.decodeReply(encodedFalse).unchanged.assert().isFalse()
+
+        // Invalid unchanged combinations are refused on construction and wire decode.
+        val duplicateResult = minimalResultJson(extraResultFields = ""","duplicate":true""")
+        val invalidUnchanged = listOf(
+            """{"format":1,"refused":"not-owner","unchanged":true}""",
+            """{"format":1,"sourceConflict":{"storedSourceAppendId":"a-1"},"unchanged":true}""",
+            """{"format":1,"result":$duplicateResult,"unchanged":true}""",
+            """{"format":1,"result":${
+                minimalResultJson(
+                    status = "rejected",
+                    extraResultFields = ""","error":{"code":"c","message":"m"}""",
+                )
+            },"unchanged":true}""",
+            """{"format":1,"result":${
+                minimalResultJson(
+                    status = "failed",
+                    extraResultFields = ""","error":{"code":"c","message":"m"}""",
+                )
+            },"unchanged":true}""",
+            """{"format":1,"result":${minimalResultJson()},"unchanged":null}""",
+        )
+        for (payload in invalidUnchanged) {
+            assertThrows<DatabindException> { ClusterCodec.decodeReply(payload.toByteArray()) }
+        }
+    }
+
     private fun minimalResultJson(
         functionKind: String = "command",
         status: String = "succeeded",
