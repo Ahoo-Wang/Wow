@@ -31,6 +31,8 @@ class OptionalCapabilitiesTest {
 
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = emptyFlow()
 
+        override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> = emptyList()
+
         override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
             AggregateTail.of(emptyList(), emptyList())
 
@@ -42,6 +44,8 @@ class OptionalCapabilitiesTest {
 
         override suspend fun claimCreation(type: AggregateType, tenantId: String, requestId: String, claim: CreationClaim) =
             claim
+
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
 
         override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup = RequestLookup.Voided.of(
             null

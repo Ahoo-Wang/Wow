@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
@@ -209,6 +210,9 @@ class SimLog(
         reading("read", ref) { store.log.read(ref, fromVersion, toVersion).toList() }.forEach { emit(it) }
     }
 
+    override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> =
+        reading("readKeyChanges", ref) { store.log.readKeyChanges(ref, fromVersion) }
+
     override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
         reading("readTail", ref) { store.log.readTail(ref, fromVersion, earlier) }
 
@@ -224,6 +228,9 @@ class SimLog(
 
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         reading("findByRequestId", null) { store.log.findByRequestId(type, tenantId, requestId) }
+
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean =
+        reading("hasCreationClaims", null) { store.log.hasCreationClaims(type) }
 
     override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup {
         failedAt("voidRequest.before")?.let { throw it }

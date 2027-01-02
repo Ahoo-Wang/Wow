@@ -20,10 +20,12 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
@@ -71,6 +73,58 @@ class CreationReadTimeoutTest {
         currentTime.assert().isEqualTo(4_000L)
         assertThrows<StorageUnavailableException> { single.find(type.ref("t", "o-2"), "r-2") }
         currentTime.assert().isEqualTo(6_000L)
+    }
+
+    @Test
+    fun `CommittedRequests bounds claimCreation and answers the claim when no log serves the type`() = runTest {
+        val backing = InMemoryEventLog()
+        val hung = object : EventLog by backing {
+            var hang = false
+
+            override suspend fun claimCreation(
+                type: AggregateType,
+                tenantId: String,
+                requestId: String,
+                claim: CreationClaim,
+            ): CreationClaim =
+                if (hang) awaitCancellation() else backing.claimCreation(type, tenantId, requestId, claim)
+        }
+        val claim = CreationClaim.of("o-1", Scope("alice"))
+        val committed = CommittedRequests.of(1.seconds) { if (it == type) hung else null }
+        committed.claim(AggregateType("other", "item"), "t", "r-1", claim).assert().isSameAs(claim)
+        committed.claim(type, "t", "r-1", claim).assert().isSameAs(claim)
+
+        hung.hang = true
+        val failure = assertThrows<StorageUnavailableException> { committed.claim(type, "t", "r-1", claim) }
+        failure.message.assert().contains("1s", "claiming creation")
+        currentTime.assert().isEqualTo(1_000L)
+
+        val single = CommittedRequests.of(hung, 2.seconds)
+        assertThrows<StorageUnavailableException> { single.claim(type, "t", "r-2", claim) }
+        currentTime.assert().isEqualTo(3_000L)
+    }
+
+    @Test
+    fun `CommittedRequests bounds hasCreationClaims and answers false when no log serves the type`() = runTest {
+        val backing = InMemoryEventLog()
+        val hung = object : EventLog by backing {
+            var hang = false
+
+            override suspend fun hasCreationClaims(type: AggregateType): Boolean =
+                if (hang) awaitCancellation() else backing.hasCreationClaims(type)
+        }
+        val committed = CommittedRequests.of(1.seconds) { if (it == type) hung else null }
+        committed.hasCreationClaims(AggregateType("other", "item")).assert().isFalse()
+        committed.hasCreationClaims(type).assert().isFalse()
+
+        hung.hang = true
+        val failure = assertThrows<StorageUnavailableException> { committed.hasCreationClaims(type) }
+        failure.message.assert().contains("1s", "checking creation claims")
+        currentTime.assert().isEqualTo(1_000L)
+
+        val single = CommittedRequests.of(hung, 2.seconds)
+        assertThrows<StorageUnavailableException> { single.hasCreationClaims(type) }
+        currentTime.assert().isEqualTo(3_000L)
     }
 
     @Test

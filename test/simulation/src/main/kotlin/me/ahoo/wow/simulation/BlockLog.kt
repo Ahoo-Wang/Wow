@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
@@ -370,6 +371,11 @@ internal class BlockLog(
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
         entriesOf(ref, fromVersion, toVersion).map { it.stream }.asFlow()
 
+    override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> {
+        require(fromVersion >= 1) { "A stream has a version from 1." }
+        return entriesOf(ref, fromVersion, Int.MAX_VALUE).mapNotNull { it.stream.keyChanges }
+    }
+
     override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
         require(fromVersion >= 1) { "A stream has a version from 1." }
         require(earlier >= 0) { "At most a non-negative number of earlier requests." }
@@ -408,6 +414,9 @@ internal class BlockLog(
         requestId: String,
         claim: CreationClaim,
     ): CreationClaim = if (store.claimsInNode) claims.getOrPut(Triple(type, tenantId, requestId)) { claim } else claim
+
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean =
+        store.claimsInNode && claims.keys.any { it.first == type }
 
     /** This node's creation claims, where it keeps them ([BlockStore.Rules.NODE_CLAIMS]). */
     private val claims = ConcurrentHashMap<Triple<AggregateType, String, String>, CreationClaim>()

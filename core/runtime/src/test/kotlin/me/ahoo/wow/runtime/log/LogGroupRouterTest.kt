@@ -366,9 +366,15 @@ class LogGroupRouterTest {
                 requestId: String,
                 claim: CreationClaim,
             ): CreationClaim = claimed.also { claims += type }
+
+            override suspend fun hasCreationClaims(type: AggregateType): Boolean = type == invoices
         }
         val routed = LogGroupRouter(default, mapOf(invoices to claiming))
         routed.claimCreation(invoices, "t", "r-1", CreationClaim.of("i-2", Scope("bob"))).assert().isSameAs(claimed)
+        routed.hasCreationClaims(invoices).assert().isTrue()
+        routed.hasCreationClaims(orders).assert().isFalse()
+        routed.readKeyChanges(invoices.ref("t", "i-1"), 1).assert().isEmpty()
+        routed.readKeyChanges(orders.ref("t", "o-1"), 1).assert().isEmpty()
         val own = CreationClaim.of("o-1", Scope("bob"))
         routed.claimCreation(orders, "t", "r-1", own).assert().isSameAs(own)
         claims.assert().containsExactly(invoices)

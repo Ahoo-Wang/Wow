@@ -92,7 +92,7 @@ class PostgresFrozenShapeGuardTest {
         val sections = linkedMapOf(
             "wow_format" to listOf(captureFormatTableDdl()),
             "event_log_registry_and_partitions" to logTables.ddl(),
-            "event_log_aggregate" to listOf(aggregateLog.ddl()),
+            "event_log_aggregate" to aggregateLog.ddl(),
             "snapshot_and_registry" to snapshotTables.ddl(),
             "timer_registry" to timerTables.ddl(),
             "timer_aggregate" to aggregateTimer.ddl(),

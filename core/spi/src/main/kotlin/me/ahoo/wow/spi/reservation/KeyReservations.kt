@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.spi.reservation
 
-import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.log.EventLog
@@ -173,7 +172,7 @@ class KeyReservations(
 
     /** Whether a commit of [owner] after the one at [version] released [key]. */
     private suspend fun releasedSince(key: ReservationKey, owner: AggregateRef, version: Int): Boolean =
-        log.read(owner, version + 1).firstOrNull { key in it.keyChanges?.released.orEmpty() } != null
+        log.readKeyChanges(owner, version + 1).any { key in it.released }
 
     /** Whether a reserve has the key, and the text [after] of the row. */
     private class Answer(val reserved: Boolean, val after: String)

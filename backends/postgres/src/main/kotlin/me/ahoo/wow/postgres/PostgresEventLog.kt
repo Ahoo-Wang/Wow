@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.FilteredTailLog
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
@@ -246,6 +247,9 @@ class PostgresEventLog(
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
         aggregateReads.read(ref, fromVersion, toVersion)
 
+    override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> =
+        aggregateReads.readKeyChanges(ref, fromVersion)
+
     private inner class Walks : AccessWalks {
         override suspend fun stamp(stamp: AccessStamp): Int = logAccess.stamp(stamp)
 
@@ -330,6 +334,9 @@ class PostgresEventLog(
         requestId: String,
         claim: CreationClaim,
     ): CreationClaim = claim
+
+    /** Keeps no creation claims: its request key spans the aggregate type. */
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
 
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
         readOn(partition, after, emptySet()) { batch, _ -> batch.entries.forEach { emit(it) } }

@@ -24,6 +24,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
@@ -65,6 +66,8 @@ class AcmeLogCompileTest {
 
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = emptyFlow()
 
+        override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> = emptyList()
+
         override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
             AggregateTail.of(emptyList(), emptyList())
 
@@ -88,6 +91,8 @@ class AcmeLogCompileTest {
             requestId: String,
             claim: CreationClaim,
         ): CreationClaim = claim
+
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
 
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> = emptyFlow()
 

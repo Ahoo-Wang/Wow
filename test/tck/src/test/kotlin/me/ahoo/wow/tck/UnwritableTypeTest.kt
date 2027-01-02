@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
@@ -90,6 +91,10 @@ class UnwritableTypeTest {
                 .map { it.stream }
                 .asFlow()
 
+        override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> =
+            entries.filter { it.stream.ref == ref && it.stream.version >= fromVersion }
+                .mapNotNull { it.stream.keyChanges }
+
         override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
             require(fromVersion >= 1) { "A stream has a version from 1." }
             require(earlier >= 0) { "At most a non-negative number of earlier requests." }
@@ -115,6 +120,8 @@ class UnwritableTypeTest {
             requestId: String,
             claim: CreationClaim,
         ): CreationClaim = claim
+
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
 
         override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup = error(
             "Not voided here."

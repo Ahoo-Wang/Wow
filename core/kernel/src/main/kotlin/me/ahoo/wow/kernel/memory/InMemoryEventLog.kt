@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
@@ -215,6 +216,12 @@ class InMemoryEventLog(
         snapshot.filter { it.version in fromVersion..toVersion }.forEach { emit(it) }
     }
 
+    override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> {
+        require(fromVersion >= 1) { "A stream has a version from 1." }
+        val snapshot = lock.withLock { streams[ref]?.toList().orEmpty() }
+        return snapshot.mapNotNull { stream -> stream.keyChanges?.takeIf { stream.version >= fromVersion } }
+    }
+
     /** One read under the lock: the first page of the tail and the earlier request keys of the same moment. */
     override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
         require(fromVersion >= 1) { "A stream has a version from 1." }
@@ -261,6 +268,9 @@ class InMemoryEventLog(
         requestId: String,
         claim: CreationClaim,
     ): CreationClaim = claim
+
+    /** Keeps no creation claims: its request key spans the aggregate type. */
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
 
     override suspend fun head(partition: Int): Long? {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }

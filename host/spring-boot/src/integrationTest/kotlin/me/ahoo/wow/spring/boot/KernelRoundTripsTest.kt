@@ -166,6 +166,11 @@ abstract class KernelRoundTripsSpec {
             val domain = IdGenerators(aggregates = AggregateIdGenerator { "domain-${UUID.randomUUID()}" })
             listOf(IdGenerators.DEFAULT to 0, domain to claim).forEach { (ids, claimed) ->
                 val creations = CreationIds(ids, CommittedRequests.of(log))
+                // Warm up the per-node per-type creation-claims check once for aiming generators, as an earlier
+                // unnamed creation of the type does; steady-state aimed creations add no round trip.
+                if (claimed == 0) {
+                    creations.idOf(model.type, "tenant", "warmup-${sequence.incrementAndGet()}")
+                }
                 val request = "unnamed-${sequence.incrementAndGet()}"
                 val mark = mark()
                 val id = checkNotNull(creations.idOf(model.type, "tenant", request))

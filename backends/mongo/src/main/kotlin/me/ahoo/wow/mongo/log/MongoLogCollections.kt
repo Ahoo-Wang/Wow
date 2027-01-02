@@ -41,6 +41,8 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.CONTEXT
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.FORMAT
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.KEY_CHANGES
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.KEY_CHANGES_IX
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PREFIX
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
@@ -96,7 +98,7 @@ internal class AggregateCollection(
         database.getCollection(claimsName).withWriteConcern(WriteConcern.MAJORITY)
             .withTimeout(appendMillis, TimeUnit.MILLISECONDS)
 
-    private companion object {
+    internal companion object {
         const val CLAIMS_PREFIX = "wow_claim"
     }
 }
@@ -153,6 +155,25 @@ internal class MongoLogCollections(
         val collection = of(type)
         formats.check(collection.claimsName)
         return collection.claims
+    }
+
+    /**
+     * The claims collection of [type] as a majority has committed it, without creating or registering the log or claims
+     * collection: refuses colliding aggregate names registered under the same collection name, checks the claims
+     * collection's format when present, and returns a handle that reads empty when absent.
+     */
+    fun committedClaimsOf(type: AggregateType): MongoCollection<Document> {
+        require(type.context == context) { "$type is not in context $context." }
+        val logName = MongoNames.of(MongoEventLog.PREFIX, context, type.name)
+        holderOf(logName)?.let { holder ->
+            check(holder.getString(CONTEXT) == context && holder.getString(AGGREGATE) == type.name) {
+                "The aggregate ${type.name} of $context takes the log collection $logName, " +
+                    "which the aggregate ${holder.getString(AGGREGATE)} of ${holder.getString(CONTEXT)} has."
+            }
+        }
+        val name = MongoNames.of(AggregateCollection.CLAIMS_PREFIX, context, type.name)
+        formats.checkAll(listOf(name))
+        return committed(database.getCollection(name))
     }
 
     /**
@@ -529,10 +550,10 @@ internal class MongoLogCollections(
         )
 
         /**
-         * A log collection's indexes, its two unique keys: the version key (one entry an aggregate and version) and
-         * the request key (one request a tenant). Placeholders have no version and no request: the version key
-         * covers the streams alone, the request key the streams and the voids of requests, which have no version.
-         * Both lead with the partition, so they stay unique on a collection sharded by it.
+         * A log collection's indexes: its two unique keys (the version key, one entry per aggregate and version, and
+         * the request key, one request per tenant) and a partial index over commits carrying `key_changes`
+         * ([KEY_CHANGES_IX]). Placeholders have no version, request, or key changes, so none of these indexes covers
+         * them. All three lead with the partition, keeping them local to one shard on sharded collections.
          */
         val INDEXES = listOf(
             MongoIndexDefinition(
@@ -540,6 +561,10 @@ internal class MongoLogCollections(
                 streams(VERSION_KEY, VERSION),
             ),
             MongoIndexDefinition(Indexes.ascending(PARTITION, TENANT_ID, REQUEST_ID), streams(REQUEST_KEY, REQUEST_ID)),
+            MongoIndexDefinition(
+                Indexes.ascending(PARTITION, TENANT_ID, AGGREGATE_ID, VERSION),
+                IndexOptions().name(KEY_CHANGES_IX).partialFilterExpression(Filters.exists(KEY_CHANGES)),
+            ),
         )
 
         /** A unique index named [name] of the documents that have [field]: the streams', and for a request a void's. */

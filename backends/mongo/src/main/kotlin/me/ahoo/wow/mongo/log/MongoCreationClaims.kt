@@ -15,6 +15,7 @@ package me.ahoo.wow.mongo.log
 
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.FindOneAndUpdateOptions
+import com.mongodb.client.model.Projections
 import com.mongodb.client.model.ReturnDocument
 import com.mongodb.client.model.Updates
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,8 +29,10 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SPACE_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.mongo
+import me.ahoo.wow.mongo.mongoRead
 import me.ahoo.wow.spi.log.CreationClaim
 import org.bson.Document
+import org.bson.conversions.Bson
 import java.util.Date
 
 /**
@@ -80,10 +83,23 @@ internal class MongoCreationClaims(
             )
         }
 
+    /**
+     * Whether at least one creation claim exists for [type], read interruptibly from a majority without creating
+     * collections so caller read timeouts end a stalled read at once.
+     */
+    suspend fun hasClaims(type: AggregateType): Boolean = dispatcher.mongoRead {
+        collections.committedClaimsOf(type)
+            .find()
+            .projection(ID_ONLY)
+            .limit(1)
+            .first() != null
+    }
+
     private companion object {
         const val TENANT = "t"
         const val REQUEST = "r"
         const val CLAIMED_AT = "claimed_at"
         val AFTER = ReturnDocument.AFTER
+        val ID_ONLY: Bson = Projections.include(ID)
     }
 }

@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
@@ -69,6 +70,10 @@ class EventLogBareStreamAccessTest {
                 .map { it.stream.readBack() }
                 .asFlow()
 
+        override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> =
+            entries.filter { it.stream.ref == ref && it.stream.version >= fromVersion }
+                .mapNotNull { it.stream.keyChanges }
+
         override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
             require(fromVersion >= 1) { "A stream has a version from 1." }
             require(earlier >= 0) { "At most a non-negative number of earlier requests." }
@@ -100,6 +105,8 @@ class EventLogBareStreamAccessTest {
             requestId: String,
             claim: CreationClaim,
         ): CreationClaim = claim
+
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
 
         override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup = RequestLookup.Voided.of(
             null

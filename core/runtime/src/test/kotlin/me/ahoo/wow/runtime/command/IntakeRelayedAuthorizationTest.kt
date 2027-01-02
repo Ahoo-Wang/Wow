@@ -187,6 +187,8 @@ class IntakeRelayedAuthorizationTest {
             return CommittedRequests.NONE.claim(type, tenantId, requestId, claim)
         }
 
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
+
         override fun partitions(type: AggregateType): Int = 1
     }
 

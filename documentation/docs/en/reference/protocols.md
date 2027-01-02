@@ -118,7 +118,7 @@ Columns and constraints beyond the logical event stream:
 - **`operator_id`, `operator_tenant_id`, `operator_acted_elsewhere`**: the flattened `operator` columns.
 - **`access_as_of_epoch`**: the stored column name for `accessEpoch`.
 - **`source_append_id`**: the stored column name for `sourceAppendId`; a void row keeps its command's too.
-- **`events`, `headers`, `key_changes`, `transport`, `access`**: `events` and `access` are `jsonb`, `headers` and `key_changes` are JSON `text`, and `transport` is opaque UTF-8 JSON `bytea`.
+- **`events`, `headers`, `key_changes`, `transport`, `access`**: `events` and `access` are `jsonb`, `headers` and `key_changes` are JSON `text`, and `transport` is opaque UTF-8 JSON `bytea`. A partial index `...__key_changes_ix` on `(tenant_id, aggregate_id, version) WHERE key_changes IS NOT NULL` serves key-release lookups without scanning streams that changed no keys.
 - **`...__shape` `CHECK` constraint**: enforces that every row is either a void (`partition = -1` with all eight required fact columns `NULL`) or a stream (`partition >= 0` with `aggregate_id`, `version`, `command_id`, `command_type`, `commit_time`, `events`, `headers`, and `append_id` non-null); optional columns (`owner_id`, `space_id`, `correlation_id`, `causation_id`, `source_append_id`, `key_changes`, `transport`, `operator_*`, `access`, `access_version`, and `access_as_of_epoch`) may be `NULL`.
 
 ### MongoDB {#stored-log-mongodb}
@@ -144,7 +144,7 @@ The same two when a saga or a timer sent their command: the `source_append_id` i
 ```json
 ```
 
-Collection indexes (`shard_key` is created only when Wow shards the collection on a sharded cluster; replica sets create only `version_key` and `request_key`):
+Collection indexes (`shard_key` is created only when Wow shards the collection on a sharded cluster; replica sets create `version_key`, `request_key`, and `key_changes_ix`):
 
 <!-- sample: backends/mongo/src/test/resources/frozen/mongo-indexes.json#indexes.event_log -->
 
@@ -166,7 +166,7 @@ Fields and indexes beyond the logical event stream:
 - **`source_append_id`**: the stored field name for `sourceAppendId`, left out when there is none.
 - **`transport`**: BSON `Binary` (`subType: "00"`) holding the opaque UTF-8 JSON bytes of `{wait, trace}`.
 - **`void`, `gap`, `gap_to`, `gap_node`**: non-stream entries in the same collection — a request void holds only `{partition, tenant_id, request_id, void: true}`, and `source_append_id` when its command named a source commit; a gap placeholder fills unused sequences so tails never stall on holes, carrying `_id`, `partition`, `sequence`, `gap` (`"failed"`, `"unknown"`, `"closed"`, or `"sealed"`), and `gap_node` (the node that wrote the placeholder, present on every gap placeholder), plus `gap_to` on `closed` placeholders (the last sequence of a multi-sequence range), with no `version` or `request_id`.
-- **`version_key`, `request_key`, `shard_key`**: `version_key` (`{partition, aggregate_id, tenant_id, version}`, unique where `version` exists) covers streams only; `request_key` (`{partition, tenant_id, request_id}`, unique where `request_id` exists) covers both streams and voids so a voided request can never commit; neither covers gap placeholders. `shard_key` (`{partition: 1, _id: 1}`) is created only when Wow shards the collection on a sharded cluster (`wow.mongo.sharding: auto` with `ddl: auto`) to support the `{partition: 1}` shard key ([Sharded clusters](../operate/mongodb#sharded-clusters)).
+- **`version_key`, `request_key`, `key_changes_ix`, `shard_key`**: `version_key` (`{partition, aggregate_id, tenant_id, version}`, unique where `version` exists) covers streams only; `request_key` (`{partition, tenant_id, request_id}`, unique where `request_id` exists) covers both streams and voids so a voided request can never commit; `key_changes_ix` (`{partition, tenant_id, aggregate_id, version}`, partial where `key_changes` exists) serves key-release lookups without scanning streams that changed no keys; none of them covers gap placeholders. `shard_key` (`{partition: 1, _id: 1}`) is created only when Wow shards the collection on a sharded cluster (`wow.mongo.sharding: auto` with `ddl: auto`) to support the `{partition: 1}` shard key ([Sharded clusters](../operate/mongodb#sharded-clusters)).
 
 ## State event
 

@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.log.AggregateTail
@@ -30,6 +31,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.SnapshotTail
@@ -53,6 +55,36 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
         (1..5).forEach { log.append(stream("a", it)) }
         log.read(type.ref("tenant", "a"), 2, 4).toList().map { it.version }.assert().containsExactly(2, 3, 4)
         log.read(type.ref("tenant", "missing")).toList().assert().isEmpty()
+    }
+
+    @Test
+    fun `readKeyChanges returns only commits with key changes from fromVersion in version order`(): Unit = runBlocking {
+        val log = createLog()
+        val ref = type.ref("tenant", "a")
+        val firstKey = reservedKey("user.name", "d1")
+        val secondKey = reservedKey("user.email", "d2")
+        val c1 = KeyChanges.of(reserved = listOf(firstKey), hold = "h-1")
+        val c3 = KeyChanges.of(reserved = listOf(secondKey), released = listOf(firstKey), hold = "h-3")
+        val c5 = KeyChanges.ofText("""{"released":[],"future_v99":true}""")
+
+        // Empty / missing aggregate returns empty list.
+        log.readKeyChanges(ref).assert().isEmpty()
+        assertThrownBy<IllegalArgumentException> { runBlocking { log.readKeyChanges(ref, 0) } }
+
+        log.append(stream("a", 1).copyWith(keyChanges = c1))
+        log.append(stream("a", 2))
+        log.append(stream("a", 3).copyWith(keyChanges = c3))
+        log.append(stream("a", 4))
+        log.append(stream("a", 5).copyWith(keyChanges = c5))
+        // Another aggregate and another tenant with key changes must not leak into ref's results.
+        log.append(stream("b", 1).copyWith(keyChanges = c1))
+        log.append(stream("a", 1, tenant = "other").copyWith(keyChanges = c1))
+
+        log.readKeyChanges(ref, 1).map { it.text }.assert().containsExactly(c1.text, c3.text, c5.text)
+        log.readKeyChanges(ref, 2).map { it.text }.assert().containsExactly(c3.text, c5.text)
+        log.readKeyChanges(ref, 3).map { it.text }.assert().containsExactly(c3.text, c5.text)
+        log.readKeyChanges(ref, 4).map { it.text }.assert().containsExactly(c5.text)
+        log.readKeyChanges(ref, 6).assert().isEmpty()
     }
 
     @Test

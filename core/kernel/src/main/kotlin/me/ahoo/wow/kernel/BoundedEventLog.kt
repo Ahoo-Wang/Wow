@@ -31,6 +31,7 @@ import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
@@ -39,7 +40,7 @@ import kotlin.time.TimeSource
 
 /**
  * [log] with a per-operation [timeout] bound on the point and stream reads used in the command and `/state` paths
- * ([read], [readEntries], [readTail], [findByRequestId], [positionOf]) (#8923, #9790). A read that gives no answer
+ * ([read], [readEntries], [readTail], [readKeyChanges], [findByRequestId], [hasCreationClaims], [positionOf]) (#8923, #9790). A read that gives no answer
  * within [timeout] is cancelled and throws [StorageUnavailableException], so a slow or hung store answers as
  * unavailable within the caller's wait instead of hanging the lane, even where the caller runs it non-cancellable (the
  * version slot that settles an unknown append), so long as the store's read ends when it is cancelled. For a stream
@@ -185,11 +186,17 @@ internal class BoundedEventLog private constructor(
     override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
         bounded("reading the tail of $ref") { log.readTail(ref, fromVersion, earlier) }
 
+    override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> =
+        bounded("reading key changes of $ref") { log.readKeyChanges(ref, fromVersion) }
+
     override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         bounded("looking up request $requestId on $ref") { log.findByRequestId(ref, requestId) }
 
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         bounded("looking up request $requestId on $type") { log.findByRequestId(type, tenantId, requestId) }
+
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean =
+        bounded("checking creation claims on $type") { log.hasCreationClaims(type) }
 
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         bounded("reading the position of $ref@$version") { log.positionOf(ref, version) }

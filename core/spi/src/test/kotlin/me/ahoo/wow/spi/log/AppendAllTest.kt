@@ -261,6 +261,8 @@ class AppendAllTest {
 
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = emptyFlow()
 
+        override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> = emptyList()
+
         override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
             AggregateTail.of(emptyList(), emptyList())
 
@@ -280,6 +282,8 @@ class AppendAllTest {
             requestId: String,
             claim: CreationClaim,
         ): CreationClaim = claim
+
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
 
         override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup = error(
             "Not voided here."

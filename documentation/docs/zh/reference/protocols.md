@@ -118,7 +118,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 - **`operator_id`、`operator_tenant_id`、`operator_acted_elsewhere`**：展开后的 `operator` 列。
 - **`access_as_of_epoch`**：`accessEpoch` 的存储列名。
 - **`source_append_id`**：`sourceAppendId` 的存储列名；作废行也保留其命令的。
-- **`events`、`headers`、`key_changes`、`transport`、`access`**：`events` 与 `access` 为 `jsonb`，`headers` 与 `key_changes` 为 JSON `text`，`transport` 为不透明 UTF-8 JSON `bytea`。
+- **`events`、`headers`、`key_changes`、`transport`、`access`**：`events` 与 `access` 为 `jsonb`，`headers` 与 `key_changes` 为 JSON `text`，`transport` 为不透明 UTF-8 JSON `bytea`。`(tenant_id, aggregate_id, version) WHERE key_changes IS NOT NULL` 上的部分索引 `...__key_changes_ix` 支撑键释放查询，避免扫描未改动键的事件流。
 - **`...__shape` `CHECK` 约束**：强制每一行要么是作废行（`partition = -1` 且八个必需事实列全为 `NULL`），要么是事件流行（`partition >= 0` 且 `aggregate_id`、`version`、`command_id`、`command_type`、`commit_time`、`events`、`headers`、`append_id` 均非空）；可选列（`owner_id`、`space_id`、`correlation_id`、`causation_id`、`source_append_id`、`key_changes`、`transport`、`operator_*`、`access`、`access_version`、`access_as_of_epoch`）均可为 `NULL`。
 
 ### MongoDB {#stored-log-mongodb}
@@ -144,7 +144,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 ```json
 ```
 
-集合索引（`shard_key` 仅在 Wow 于分片集群上对集合分片时创建；副本集只创建 `version_key` 与 `request_key`）：
+集合索引（`shard_key` 仅在 Wow 于分片集群上对集合分片时创建；副本集创建 `version_key`、`request_key` 与 `key_changes_ix`）：
 
 <!-- sample: backends/mongo/src/test/resources/frozen/mongo-indexes.json#indexes.event_log -->
 
@@ -166,7 +166,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 - **`source_append_id`**：`sourceAppendId` 的存储字段名，没有时省略。
 - **`transport`**：保存 `{wait, trace}` 不透明 UTF-8 JSON 字节的 BSON `Binary`（`subType: "00"`）。
 - **`void`、`gap`、`gap_to`、`gap_node`**：同一集合中的非流条目——请求作废文档只含 `{partition, tenant_id, request_id, void: true}`，其命令写明了来源提交时另有 `source_append_id`；空洞占位文档填补未使用的序号以免尾随读卡在空洞上，包含 `_id`、`partition`、`sequence`、`gap`（`"failed"`、`"unknown"`、`"closed"` 或 `"sealed"`）与 `gap_node`（写下该占位文档的节点名，出现在每个空洞占位文档上），并在 `closed` 占位文档上附带 `gap_to`（多序号范围的末尾序号），不含 `version` 与 `request_id`。
-- **`version_key`、`request_key`、`shard_key`**：`version_key`（`{partition, aggregate_id, tenant_id, version}`，仅在 `version` 存在时唯一）只覆盖事件流文档；`request_key`（`{partition, tenant_id, request_id}`，仅在 `request_id` 存在时唯一）同时覆盖事件流与作废文档，确保已作废的请求永远无法提交；两者都不覆盖空洞占位文档。`shard_key`（`{partition: 1, _id: 1}`）仅在 Wow 于分片集群上对集合分片时（`wow.mongo.sharding: auto` 且 `ddl: auto`）创建，用于支撑 `{partition: 1}` 分片键（[分片集群](../operate/mongodb#sharded-clusters)）。
+- **`version_key`、`request_key`、`key_changes_ix`、`shard_key`**：`version_key`（`{partition, aggregate_id, tenant_id, version}`，仅在 `version` 存在时唯一）只覆盖事件流文档；`request_key`（`{partition, tenant_id, request_id}`，仅在 `request_id` 存在时唯一）同时覆盖事件流与作废文档，确保已作废的请求永远无法提交；`key_changes_ix`（`{partition, tenant_id, aggregate_id, version}`，仅在 `key_changes` 存在时索引）支撑键释放查询，避免扫描未改动键的事件流；三者都不覆盖空洞占位文档。`shard_key`（`{partition: 1, _id: 1}`）仅在 Wow 于分片集群上对集合分片时（`wow.mongo.sharding: auto` 且 `ddl: auto`）创建，用于支撑 `{partition: 1}` 分片键（[分片集群](../operate/mongodb#sharded-clusters)）。
 
 ## 状态事件 {#state-event}
 

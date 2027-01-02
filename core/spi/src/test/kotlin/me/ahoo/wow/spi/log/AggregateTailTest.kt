@@ -73,6 +73,9 @@ class AggregateTailTest {
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
             streams.filter { it.ref == ref && it.version in fromVersion..toVersion }.asFlow()
 
+        override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> =
+            streams.filter { it.ref == ref && it.version >= fromVersion }.mapNotNull { it.keyChanges }
+
         override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
             error("unused")
 
@@ -92,6 +95,8 @@ class AggregateTailTest {
             requestId: String,
             claim: CreationClaim,
         ): CreationClaim = claim
+
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
 
         override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup = RequestLookup.Voided.of(
             null

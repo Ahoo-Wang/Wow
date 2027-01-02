@@ -44,6 +44,7 @@ import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
+import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.wait.LocalSignalSender
@@ -421,4 +422,136 @@ open class PostgresCreationRetryTest : CreationRetrySpec() {
 /** [PostgresCreationRetryTest] with a generator that aims: the same answers, its ids in the request's partition. */
 class PostgresCreationAimedRetryTest : PostgresCreationRetryTest() {
     override val aims = true
+}
+
+/**
+ * Full-stop switch on MongoDB from a non-aiming generator (such as CosId) to an aiming generator (UUIDv7): once a
+ * type holds creation claims, restarted nodes fall back to cross-partition lookup and claims so retries of committed,
+ * claimed-but-uncommitted, saga-derived, and voided requests keep their identity while never-claimed types stay on
+ * single-partition aimed lookup.
+ */
+class MongoCreationGeneratorSwitchTest {
+    data class Place(val sku: String)
+    data class Placed(val sku: String)
+
+    class Order
+
+    private val context = "switch_" + UUID.randomUUID().toString().replace("-", "").take(12)
+    private val partitions = 4
+    private val orderType = AggregateType(context, "order")
+    private val invoiceType = AggregateType(context, "invoice")
+    private val tenant = "acme"
+    private val alice = Caller(tenant, Scope("alice"), subject = "alice")
+    private val service = Caller(subject = "service:checkout", service = true)
+    private val model = aggregate<Order>(context, "order") {
+        initial { Order() }
+        decide<Place>(Creation.REQUIRED) { _, body -> Decision.events(Placed(body.sku)) }
+        evolve<Placed> { }
+    }
+
+    private fun idOutsideAimed(requestId: String, prefix: String): String {
+        val aimed = Partitioner.partitionOfRequest(orderType, tenant, requestId, partitions)
+        return generateSequence(1) { it + 1 }.map { "$prefix-$it" }
+            .first { Partitioner.partitionOf(orderType.ref(tenant, it), partitions) != aimed }
+    }
+
+    private fun gatewayFor(log: EventLog, ids: IdGenerators): CommandGateway {
+        val origin = Origin(context, "node-1")
+        val registry = WaitRegistry()
+        val coordinator = WaitCoordinator(
+            Executor(Kernel(log), laneCapacity = 4),
+            registry,
+            SubscriptionDirectory.NONE,
+            LocalSignalSender(origin.node, registry),
+            origin,
+            WaitOptions(maxTimeout = 30.seconds, defaultTimeout = 5.seconds),
+        )
+        return CommandGateway(
+            ModelRegistry(listOf(model)),
+            mapOf(context to coordinator),
+            ids = ids,
+            committed = CommittedRequests.of(log),
+            policies = WritePolicies.NONE,
+        )
+    }
+
+    private fun place(requestId: String, call: CallContext? = null) = ServerCommandRequest(
+        context = context,
+        aggregate = "order",
+        command = "Place",
+        body = CommandBody.of("""{"sku":"mug"}"""),
+        caller = if (call == null) alice else service,
+        aggregateId = null,
+        requestId = requestId,
+        call = call,
+    )
+
+    @Test
+    fun `full-stop switch from non-aiming generator to UUIDv7 preserves committed, claimed, saga, and voided requests`(): Unit =
+        runBlocking {
+            val committedId = idOutsideAimed("req-committed", "cosid-committed")
+            val pendingId = idOutsideAimed("req-pending", "cosid-pending")
+            val sagaId = idOutsideAimed("wow:saga:checkout:1", "cosid-saga")
+            val voidedId = idOutsideAimed("req-voided", "cosid-voided")
+            val queued = ArrayDeque(listOf(committedId, pendingId, sagaId))
+            val sagaCall = CallContext(
+                commandId = "call-saga-1",
+                tenantId = tenant,
+                scope = Scope("alice"),
+                causation = Causation("root-1", "checkout/acme/alice@1"),
+                operator = Operator("alice", tenant),
+            )
+
+            // Phase 1: Running under a non-aiming generator (CosId-like).
+            val beforeLog = mongoLog(context, partitions)
+            val beforeIds = IdGenerators(aggregates = AggregateIdGenerator { queued.removeFirst() })
+            val beforeGateway = gatewayFor(beforeLog, beforeIds)
+            val committed = beforeGateway.execute(place("req-committed"))
+            committed.status.assert().describedAs(committed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            committed.ref.id.assert().isEqualTo(committedId)
+            val beforeCreations = CreationIds(beforeIds, CommittedRequests.of(beforeLog))
+            checkNotNull(beforeCreations.idOf(orderType, tenant, "req-pending", Scope("alice")))
+                .assert().isEqualTo(pendingId)
+            val sagaCommitted = beforeGateway.execute(place("wow:saga:checkout:1", call = sagaCall))
+            sagaCommitted.status.assert().describedAs(sagaCommitted.toString())
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            sagaCommitted.ref.id.assert().isEqualTo(sagaId)
+            beforeLog.voidRequest(orderType.ref(tenant, voidedId), "req-voided", null)
+
+            // Phase 2: Full-stop switch to default UUIDv7 (aiming generator) with a fresh log and gateway.
+            val afterLog = mongoLog(context, partitions)
+            val partitionLookups = AtomicInteger()
+            val typeLookups = AtomicInteger()
+            val countedLog = object : EventLog by afterLog {
+                override suspend fun findByRequestId(ref: me.ahoo.wow.api.aggregate.AggregateRef, requestId: String) =
+                    afterLog.findByRequestId(ref, requestId).also { partitionLookups.incrementAndGet() }
+
+                override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String) =
+                    afterLog.findByRequestId(type, tenantId, requestId).also { typeLookups.incrementAndGet() }
+            }
+            val afterGateway = gatewayFor(countedLog, IdGenerators.DEFAULT)
+            val afterCreations = CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(countedLog))
+
+            val retried = afterGateway.execute(place("req-committed"))
+            retried.duplicate.assert().describedAs(retried.toString()).isTrue()
+            retried.ref.id.assert().isEqualTo(committedId)
+            checkNotNull(afterCreations.idOf(orderType, tenant, "req-pending", Scope("alice")))
+                .assert().isEqualTo(pendingId)
+            val sagaRetried = afterGateway.execute(place("wow:saga:checkout:1", call = sagaCall))
+            sagaRetried.duplicate.assert().describedAs(sagaRetried.toString()).isTrue()
+            sagaRetried.ref.id.assert().isEqualTo(sagaId)
+            afterGateway.execute(place("req-voided")).error?.code.assert()
+                .isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+
+            // Never-claimed type still checks only 1 partition and writes no claim.
+            partitionLookups.set(0)
+            typeLookups.set(0)
+            val freshId = checkNotNull(afterCreations.idOf(invoiceType, tenant, "inv-1", Scope("alice")))
+            Partitioner.partitionOf(invoiceType.ref(tenant, freshId), partitions).assert()
+                .isEqualTo(Partitioner.partitionOfRequest(invoiceType, tenant, "inv-1", partitions))
+            partitionLookups.get().assert().isEqualTo(1)
+            typeLookups.get().assert().isEqualTo(0)
+            mongoClient.getDatabase(MONGO_DATABASE).getCollection("wow_claim__${context}__invoice")
+                .countDocuments().assert().isEqualTo(0L)
+        }
 }

@@ -113,7 +113,7 @@ class PostgresAppendIdentityTest {
     /** A command without a source commits as well, and so does a void of one: the column says nothing of which a row is. */
     @Test
     fun `the source column takes a null and a text on a stream and on a void alike`() {
-        val log = PostgresEventLogTables(order.context).aggregate(order.name).ddl()
+        val log = PostgresEventLogTables(order.context).aggregate(order.name).ddl().first()
         log.lines().map { it.trim() }.assert().contains("source_append_id text,")
         log.substringAfter("CHECK (").assert().doesNotContain("source_append_id")
         AggregateLogTable.STREAM_FACTS.assert().doesNotContain("source_append_id")
@@ -149,7 +149,7 @@ class PostgresAppendIdentityTest {
 
     @Test
     fun `the column has no default, and the log's check asks it of every stream and of no void`() {
-        val log = PostgresEventLogTables(order.context).aggregate(order.name).ddl()
+        val log = PostgresEventLogTables(order.context).aggregate(order.name).ddl().first()
         log.assert().contains("append_id text,")
         val (void, stream) = log.substringAfter("CHECK (").split("OR (partition >= 0")
         void.assert().contains("append_id IS NULL")

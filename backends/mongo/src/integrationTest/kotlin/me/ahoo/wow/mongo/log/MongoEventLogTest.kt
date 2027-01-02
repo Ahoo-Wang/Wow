@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.ExplainVerbosity
 import com.mongodb.MongoException
 import com.mongodb.MongoSocketReadException
 import com.mongodb.MongoSocketWriteException
@@ -38,7 +39,10 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.log.EventLogSpec
 import org.bson.Document
@@ -50,6 +54,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -194,6 +199,61 @@ class MongoEventLogTest : EventLogSpec() {
             EventRecord("x.aggregate.Priced", 1, """{"amount":1.234567890123456789012345678901234567890}""")
         ),
     )
+
+    @Test
+    fun `readKeyChanges uses the partial key_changes_ix index without scanning streams without key changes`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext("key_changes_ix")
+            val explained = AtomicReference<Document>()
+            val client = faulty(
+                opened = { real -> explainingFindIterable(real, explained) },
+                real = MongoLogFixture.client,
+            )
+            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 2)
+            log.createSchema()
+            val order = AggregateType(context, "order")
+            val ref = order.ref("tenant", "o-1")
+            val key = ReservationKey("order.no", ReservationScope(order, "tenant", "order.no").digestOf("d-1"))
+            val reserved = KeyChanges.of(reserved = listOf(key), hold = "h-1")
+            val released = KeyChanges.of(released = listOf(key))
+            log.append(stream("o-1", 1, aggregate = order).copyWith(keyChanges = reserved))
+            for (v in 2..100) {
+                log.append(stream("o-1", v, aggregate = order))
+            }
+            log.append(stream("o-1", 101, aggregate = order).copyWith(keyChanges = released))
+            explained.set(null)
+            log.readKeyChanges(ref, 2).map { it.text }.assert().containsExactly(released.text)
+
+            val plan = checkNotNull(explained.get()) { "readKeyChanges did not execute a find query." }
+            val json = plan.toJson()
+            json.assert().describedAs(json).contains(""""indexName": "${MongoEventLog.KEY_CHANGES_IX}"""")
+            val stats = plan.get("executionStats", Document::class.java)
+            stats.getInteger("totalKeysExamined").assert().isEqualTo(1)
+            stats.getInteger("totalDocsExamined").assert().isEqualTo(1)
+        }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun explainingFindIterable(
+        real: FindIterable<Document>,
+        captured: AtomicReference<Document>,
+    ): FindIterable<Document> {
+        lateinit var wrapped: FindIterable<Document>
+        wrapped = Proxy.newProxyInstance(
+            FindIterable::class.java.classLoader,
+            arrayOf(FindIterable::class.java),
+        ) { _, method, args ->
+            try {
+                if ((method.name == "iterator" || method.name == "cursor") && args.isNullOrEmpty()) {
+                    captured.set(real.explain(ExplainVerbosity.EXECUTION_STATS))
+                }
+                val result = method.invoke(real, *(args ?: emptyArray()))
+                if (result === real) wrapped else result
+            } catch (target: InvocationTargetException) {
+                throw target.targetException
+            }
+        } as FindIterable<Document>
+        return wrapped
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
