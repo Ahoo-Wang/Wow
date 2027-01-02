@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "events",
-  "version" : "sha256:58f4366164f02236f6e331282cff7cdfeab5ab3dc64d8aa59b815db328e6c93c",
+  "version" : "sha256:603b6a1c176e07bf65689475d210981cf3ce5ce554165ba3b6b8f5fe0be26029",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -67,7 +67,7 @@ Files from the user's project, shown inline:
       "fields" : [ "commitTime", "events.body.paidAmount", "events.body.totalAmount" ]
     }, {
       "arithmetic" : "double",
-      "functions" : [ "stddev", "variance", "percentile" ],
+      "functions" : [ "sum", "avg", "stddev", "variance", "percentile" ],
       "fields" : [ "events.revision", "version" ]
     }, {
       "arithmetic" : "double",

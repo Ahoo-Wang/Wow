@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:2ced235fdce58b1233174d7d0075bdcdc691b3054e61d685d23becbc7e45c876",
+  "version" : "sha256:da52832f0009e0f94ada751cd8b7d83abc9c167402a71ee266984f5dcb92e792",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -68,7 +68,7 @@ Files from the user's project, shown inline:
       "fields" : [ "firstEventTime", "lastEventTime" ]
     }, {
       "arithmetic" : "double",
-      "functions" : [ "stddev", "variance", "percentile" ],
+      "functions" : [ "sum", "avg", "stddev", "variance", "percentile" ],
       "fields" : [ "version" ]
     }, {
       "arithmetic" : "double",

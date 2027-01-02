@@ -14,7 +14,6 @@
 package me.ahoo.wow.elasticsearch.query.aggregation
 
 import co.elastic.clients.elasticsearch._types.SortOrder
-import co.elastic.clients.elasticsearch._types.mapping.Property
 import co.elastic.clients.elasticsearch._types.mapping.RuntimeField
 import co.elastic.clients.elasticsearch._types.query_dsl.Query
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.bool
@@ -107,13 +106,16 @@ internal object ElasticsearchAggregationCompiler {
     }
 
     /**
-     * A COUNT by the documents of its bucket, or of its filter (a single-bucket aggregation orders by its document
-     * count under its own name), a DISTINCT_COUNT by its cardinality.
+     * A COUNT by the documents of its bucket, or of its internal filter aggregation (avoiding collisions with ES
+     * built-in `_count`/`_key` sort markers), a DISTINCT_COUNT by its internal cardinality aggregation.
      */
     private fun ElasticsearchAggregationMetric.orderPath(): String = when (this) {
-        is ElasticsearchAggregationMetric.Count -> if (filter == null) COUNT_ORDER else alias
-        is ElasticsearchAggregationMetric.DistinctCount ->
-            if (filter == null) alias else "${metricFilterAggregationName(alias)}>$alias"
+        is ElasticsearchAggregationMetric.Count ->
+            if (filter == null) COUNT_ORDER else metricFilterAggregationName(alias)
+        is ElasticsearchAggregationMetric.DistinctCount -> {
+            val name = metricAggregationName(alias)
+            if (filter == null) name else "${metricFilterAggregationName(alias)}>$name"
+        }
         else -> throw QueryExecutionException("Elasticsearch aggregation cannot order groups by [$alias] natively.")
     }
 
@@ -158,8 +160,9 @@ internal object ElasticsearchAggregationCompiler {
 
             is AggregationMetric.DistinctCount -> ElasticsearchAggregationMetric.DistinctCount(
                 alias,
-                (expression as? AggregationExpression.Field)?.field?.let(admitted::physicalPath)
-                    ?: runtimeExpression(expression, index, admitted, runtimeMappings),
+                (expression as? AggregationExpression.Field)?.field?.let { targetField ->
+                    canonicalFloatField(targetField, "__wow_metric_float_$index", admitted, runtimeMappings)
+                } ?: runtimeExpression(expression, index, admitted, runtimeMappings),
                 filter,
             )
 
@@ -257,9 +260,6 @@ internal object ElasticsearchAggregationCompiler {
     ): QueryField<*>? = (expression as? AggregationExpression.Field)?.field?.takeIf { field ->
         admitted.field(field).cardinality == QueryCardinality.SINGLE
     }
-
-    private fun AdmittedQuery<AggregationQuery>.isUnsignedLong(scalar: QueryField<*>): Boolean =
-        field(scalar).storageTypes?.any { it.value == Property.Kind.UnsignedLong.jsonValue() } == true
 
     private fun runtimeExpression(
         expression: AggregationExpression,

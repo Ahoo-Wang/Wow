@@ -16,6 +16,7 @@ package me.ahoo.wow.elasticsearch.query.aggregation
 import co.elastic.clients.elasticsearch._types.Script
 import co.elastic.clients.elasticsearch._types.ScriptLanguage
 import co.elastic.clients.elasticsearch._types.aggregations.CompositeAggregationSource
+import co.elastic.clients.elasticsearch._types.mapping.Property
 import co.elastic.clients.elasticsearch._types.mapping.RuntimeField
 import co.elastic.clients.elasticsearch._types.mapping.RuntimeFieldType
 import co.elastic.clients.json.JsonData
@@ -23,6 +24,7 @@ import co.elastic.clients.util.NamedValue
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.inputExpression
 import me.ahoo.wow.elasticsearch.query.ElasticsearchSortCompiler.toSortOrder
@@ -43,38 +45,23 @@ internal fun AggregationGroup.toSource(
 ): NamedValue<CompositeAggregationSource> {
     inputExpression?.let { return NamedValue.of(alias, expressionSource(it, sort, index, admitted, runtimeMappings)) }
     val source = when (this) {
-        is AggregationGroup.Terms -> {
-            val declaredMissingKey = missingKey
-            if (declaredMissingKey == null) {
-                // A record without a value forms the null group, ordered first ascending and last descending, as
-                // MongoDB orders a null key; a record with several values joins the group of each.
-                CompositeAggregationSource.of {
-                    it.terms { terms ->
-                        terms.field(admitted.physicalPath(checkNotNull(field))).order(sort.direction.toSortOrder())
-                            .missingBucket(true)
-                    }
-                }
-            } else {
-                val runtimeFieldName = "__wow_missing_terms_$index"
-                runtimeMappings[runtimeFieldName] = missingKeyRuntimeField(
-                    admitted.physicalPath(checkNotNull(field)),
-                    declaredMissingKey,
-                )
-                CompositeAggregationSource.of {
-                    it.terms { terms ->
-                        terms.field(runtimeFieldName).order(sort.direction.toSortOrder())
-                    }
-                }
-            }
-        }
+        is AggregationGroup.Terms -> termsSource(sort, index, admitted, runtimeMappings)
 
         // A record without a value forms the null group, as for a TERMS field.
-        is AggregationGroup.Histogram -> CompositeAggregationSource.of {
-            it.histogram { histogram ->
-                histogram.field(admitted.physicalPath(checkNotNull(field)))
-                    .interval(interval)
-                    .order(sort.direction.toSortOrder())
-                    .missingBucket(true)
+        is AggregationGroup.Histogram -> {
+            val sourceField = canonicalFloatField(
+                checkNotNull(field),
+                "__wow_group_float_$index",
+                admitted,
+                runtimeMappings,
+            )
+            CompositeAggregationSource.of {
+                it.histogram { histogram ->
+                    histogram.field(sourceField)
+                        .interval(interval)
+                        .order(sort.direction.toSortOrder())
+                        .missingBucket(true)
+                }
             }
         }
 
@@ -102,6 +89,38 @@ internal fun AggregationGroup.toSource(
         }
     }
     return NamedValue.of(alias, source)
+}
+
+private fun AggregationGroup.Terms.termsSource(
+    sort: Sort,
+    index: Int,
+    admitted: AdmittedQuery<*>,
+    runtimeMappings: MutableMap<String, RuntimeField>,
+): CompositeAggregationSource {
+    val declaredMissingKey = missingKey
+    if (declaredMissingKey == null) {
+        val sourceField = canonicalFloatField(
+            checkNotNull(field),
+            "__wow_group_float_$index",
+            admitted,
+            runtimeMappings,
+        )
+        // A record without a value forms the null group, ordered first ascending and last descending, as
+        // MongoDB orders a null key; a record with several values joins the group of each.
+        return CompositeAggregationSource.of {
+            it.terms { terms ->
+                terms.field(sourceField).order(sort.direction.toSortOrder()).missingBucket(true)
+            }
+        }
+    }
+    val runtimeFieldName = "__wow_missing_terms_$index"
+    runtimeMappings[runtimeFieldName] = missingKeyRuntimeField(
+        admitted.physicalPath(checkNotNull(field)),
+        declaredMissingKey,
+    )
+    return CompositeAggregationSource.of {
+        it.terms { terms -> terms.field(runtimeFieldName).order(sort.direction.toSortOrder()) }
+    }
 }
 
 /**
@@ -348,3 +367,28 @@ internal val TimeUnit.epochFactors: Pair<Long, Long>
         TimeUnit.HOURS -> 3_600_000L to 1L
         TimeUnit.DAYS -> 86_400_000L to 1L
     }
+
+private val IEEE_FLOATING_STORAGE_TYPES: Set<String> = setOf(
+    Property.Kind.Double.jsonValue(),
+    Property.Kind.Float.jsonValue(),
+    Property.Kind.HalfFloat.jsonValue(),
+)
+
+/**
+ * Returns [field]'s physical path, or a request-local canonical double runtime field when Elasticsearch stores a
+ * single-valued IEEE-754 float (`double`, `float`, `half_float`) so `-0.0` and `+0.0` merge before bucketing or
+ * cardinality without risking Elasticsearch's 100-value runtime-script emit cap on multi-valued arrays.
+ */
+internal fun canonicalFloatField(
+    field: QueryField<*>,
+    runtimeFieldName: String,
+    admitted: AdmittedQuery<*>,
+    runtimeMappings: MutableMap<String, RuntimeField>,
+): String {
+    val resolved = admitted.field(field)
+    val physicalPath = admitted.physicalPath(field)
+    val floating = resolved.storageTypes?.any { it.value in IEEE_FLOATING_STORAGE_TYPES } == true
+    if (!floating || resolved.cardinality != QueryCardinality.SINGLE) return physicalPath
+    runtimeMappings[runtimeFieldName] = canonicalFloatRuntimeField(physicalPath)
+    return runtimeFieldName
+}

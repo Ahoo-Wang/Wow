@@ -42,11 +42,13 @@ class ClickHouseIntegerSumSqlTest {
     }
 
     @Test
-    fun `a wider column should accumulate in twice its bits and a 256-bit one in its own`() {
+    fun `a wider column should accumulate in twice its bits and a 256-bit one guards SUM while widening AVG`() {
         compile("i64", AggregationFunction.SUM).assert().contains("sumOrNull(toInt128(`i64`)) AS __m0")
             .doesNotContain("__rows")
         compile("u128", AggregationFunction.AVG).assert().contains("avgOrNull(toInt256(`u128`)) AS __m0")
-        compile("i256", AggregationFunction.SUM).assert().contains("sumOrNull(`i256`) AS __m0")
+        compile("i256", AggregationFunction.SUM).assert()
+            .contains("sumOrNull(`i256`) AS __m0", "HAVING throwIf(", "overflowed 256-bit integer SUM")
+        compile("i256", AggregationFunction.AVG).assert().contains("avgOrNull(toFloat64(`i256`)) AS __m0")
     }
 
     @Test

@@ -142,16 +142,12 @@ internal class ClickHouseQuerySchemaAdapter(
         temporal = temporal,
         declaredNullable = nullable,
         capabilities = capabilities(),
-        rounding = when {
-            family == ClickHouseTypeFamily.FLOAT -> FLOAT_ROUNDING
-            family == ClickHouseTypeFamily.DECIMAL ||
-                family == ClickHouseTypeFamily.INTEGER && integerBits() > INT32_BITS -> AVG_DOUBLE_ROUNDING
+        rounding = when (family) {
+            ClickHouseTypeFamily.FLOAT -> FLOAT_ROUNDING
+            ClickHouseTypeFamily.DECIMAL, ClickHouseTypeFamily.INTEGER -> AVG_DOUBLE_ROUNDING
             else -> emptyMap()
         },
     )
-
-    private fun TypedColumn.integerBits(): Int =
-        baseType.removePrefix("U").removePrefix("Int").toIntOrNull() ?: 0
 
     private fun invalid(message: String): QuerySchemaValidationException =
         QuerySchemaValidationException("Dataset [${dataset.name}] $message.")
@@ -181,7 +177,6 @@ internal class ClickHouseQuerySchemaAdapter(
             omitsComputedOverflow = true,
         )
 
-        private const val INT32_BITS = 32
         private val FLOAT_ROUNDING: Map<AggregationFunction, NumericArithmetic> = mapOf(
             AggregationFunction.SUM to NumericArithmetic.DOUBLE,
             AggregationFunction.AVG to NumericArithmetic.DOUBLE,

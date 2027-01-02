@@ -16,6 +16,7 @@ package me.ahoo.wow.elasticsearch.query.aggregation
 import co.elastic.clients.elasticsearch._types.Script
 import co.elastic.clients.elasticsearch._types.ScriptLanguage
 import co.elastic.clients.elasticsearch._types.aggregations.ScriptedMetricAggregation
+import co.elastic.clients.elasticsearch._types.mapping.Property
 import co.elastic.clients.elasticsearch._types.mapping.RuntimeField
 import co.elastic.clients.elasticsearch._types.mapping.RuntimeFieldType
 import co.elastic.clients.json.JsonData
@@ -100,16 +101,17 @@ private fun DerivedExpression.toScript(
  */
 private fun ElasticsearchAggregationMetric.referencePaths(): Pair<String, String?> {
     val scope = if (filter == null) "" else "${metricFilterAggregationName(alias)}>"
+    val name = metricAggregationName(alias)
     return when (this) {
         is ElasticsearchAggregationMetric.Count ->
-            // unfiltered: the bucket's own doc_count; filtered: the doc_count of the filter aggregation named alias
-            (if (filter == null) "_count" else "$alias._count") to null
+            // unfiltered: the bucket's own doc_count; filtered: the doc_count of its internal filter aggregation
+            (if (filter == null) "_count" else "${metricFilterAggregationName(alias)}._count") to null
 
         // every function answers one `value`, STDDEV and VARIANCE that of their scripted metric
-        is ElasticsearchAggregationMetric.Numeric -> "$scope$alias.value" to "$scope$valueCountAlias.value"
-        is ElasticsearchAggregationMetric.Percentile -> "$scope$alias[$percentile]" to "$scope$valueCountAlias.value"
-        is ElasticsearchAggregationMetric.DistinctCount -> "$scope$alias.value" to null // cardinality is never null (may be 0)
-        is ElasticsearchAggregationMetric.Derived -> "$alias.value" to null // prior bucket_script output; null -> gap -> skip
+        is ElasticsearchAggregationMetric.Numeric -> "$scope$name.value" to "$scope$valueCountAlias.value"
+        is ElasticsearchAggregationMetric.Percentile -> "$scope$name[$percentile]" to "$scope$valueCountAlias.value"
+        is ElasticsearchAggregationMetric.DistinctCount -> "$scope$name.value" to null // cardinality is never null (may be 0)
+        is ElasticsearchAggregationMetric.Derived -> "$name.value" to null // prior bucket_script output; null -> gap -> skip
         is ElasticsearchAggregationMetric.Any -> error("Derived metric cannot reference ANY metric [$alias].")
         is ElasticsearchAggregationMetric.Edge -> error(
             "Derived metric cannot reference FIRST or LAST metric [$alias]."
@@ -149,17 +151,24 @@ private const val SPREAD_INIT = "state.count = 0L; state.mean = 0.0; state.squar
 /** Where [SPREAD_MAP] reads the double of an entry, a number's doc value. */
 private const val VALUE_OF_ENTRY = "VALUE_OF_ENTRY"
 
-private const val SIGNED_VALUE = "entry.doubleValue()"
+/**
+ * An `unsigned_long`'s doc value is the signed long of its bits: convert values >= 2^63 to the nearest binary64
+ * without double rounding by shifting right one bit with a sticky LSB before widening and multiplying by 2.0.
+ */
+private fun unsignedLongToDouble(bits: String): String =
+    "$bits < 0L ? (double) (($bits >>> 1) | ($bits & 1L)) * 2.0 : (double) $bits"
 
-/** An `unsigned_long`'s doc value is the signed long of its bits: one past 2^63 - 1 is 2^64 more than that. */
-private const val UNSIGNED_VALUE = "entry.longValue() < 0L ? entry.doubleValue() + 18446744073709551616.0 : entry.doubleValue()"
+private val UNSIGNED_VALUE =
+    "long bits = entry.longValue(); double number = ${unsignedLongToDouble("bits")};"
+
+private const val SIGNED_VALUE = "double number = entry.doubleValue();"
 
 /** Each value the document has, as `extended_stats` reads them: none of an unmapped field, or of one it lacks. */
 private const val SPREAD_MAP = """if (doc.containsKey(params.field)) {
     def entries = doc[params.field];
     for (int i = 0; i < entries.size(); i++) {
         Number entry = (Number) entries.get(i);
-        double number = $VALUE_OF_ENTRY;
+        $VALUE_OF_ENTRY
         long count = (long) state.count + 1L;
         double before = number - (double) state.mean;
         double mean = (double) state.mean + before / count;
@@ -301,15 +310,26 @@ internal class RuntimeExpressionCompiler(private val admitted: AdmittedQuery<*>)
         val raw = "r$id"
         val candidate = "c$id"
         val parameter = "f$id"
+        val unsigned = admitted.isUnsignedLong(field)
         params[parameter] = JsonData.of(admitted.physicalPath(field))
         source.append("def $value=null;")
         source.append("String $fieldVariable=params.$parameter;")
         source.append("if(doc.containsKey($fieldVariable)&&doc[$fieldVariable].size() == 1){")
-        source.append("def $raw=doc[$fieldVariable].value;")
-        source.append("if ($raw instanceof Number) {")
-        source.append("double $candidate=((Number)$raw).doubleValue();")
-        source.append("if(Double.isFinite($candidate)){$value=$candidate;}")
-        source.append("}")
+        if (unsigned) {
+            // Elasticsearch runtime_mappings expose unsigned_long doc values as a List without the `.value` shortcut.
+            source.append("def $raw=doc[$fieldVariable].get(0);")
+            source.append("if ($raw instanceof Number) {")
+            source.append("long b$id=((Number)$raw).longValue();")
+            source.append("double $candidate=${unsignedLongToDouble("b$id")};")
+            source.append("if(Double.isFinite($candidate)){$value=$candidate;}")
+            source.append("}")
+        } else {
+            source.append("def $raw=doc[$fieldVariable].value;")
+            source.append("if ($raw instanceof Number) {")
+            source.append("double $candidate=((Number)$raw).doubleValue();")
+            source.append("if(Double.isFinite($candidate)){$value=$candidate;}")
+            source.append("}")
+        }
         source.append("}")
         return value
     }
@@ -358,3 +378,27 @@ private fun painlessBinary(left: String, operator: AggregationExpressionOperator
     }
     return "$left $symbol $right"
 }
+
+internal fun AdmittedQuery<*>.isUnsignedLong(field: QueryField<*>): Boolean =
+    field(field).storageTypes?.any { it.value == Property.Kind.UnsignedLong.jsonValue() } == true
+
+/**
+ * Emits every finite numeric doc value of [physicalPath] canonicalized with `+ 0.0` so IEEE-754 `-0.0` and `+0.0`
+ * share one bucket and distinct value across `terms`, `composite`, `histogram`, and `cardinality` aggregations.
+ */
+internal fun canonicalFloatRuntimeField(physicalPath: String): RuntimeField = RuntimeField.of { runtime ->
+    runtime.type(RuntimeFieldType.Double)
+        .script(
+            Script.of { script ->
+                script.lang(ScriptLanguage.Painless)
+                    .source { it.scriptString(CANONICAL_FLOAT_SCRIPT) }
+                    .params(mapOf("field" to JsonData.of(physicalPath)))
+            },
+        )
+}
+
+private const val CANONICAL_FLOAT_SCRIPT = """String field = params.field;
+if (doc.containsKey(field) && doc[field].size() == 1) {
+    double value = ((Number) doc[field].value).doubleValue();
+    if (Double.isFinite(value)) { emit(value + 0.0); }
+}"""

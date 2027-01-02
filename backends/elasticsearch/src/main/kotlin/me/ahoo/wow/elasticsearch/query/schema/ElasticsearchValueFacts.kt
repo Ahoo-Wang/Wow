@@ -34,6 +34,15 @@ private val DOUBLE_PLAIN_ROUNDING: Map<AggregationFunction, NumericArithmetic> =
     AggregationFunction.MAX to NumericArithmetic.DOUBLE,
 )
 
+/**
+ * 32-bit integer fields keep exact `min`/`max` in IEEE-754 `double`, while `sum` and `avg` accumulate in `double`
+ * (sums above 2^53 round silently, and averages divide in `double`).
+ */
+private val INT32_DOUBLE_ROUNDING: Map<AggregationFunction, NumericArithmetic> = mapOf(
+    AggregationFunction.SUM to NumericArithmetic.DOUBLE,
+    AggregationFunction.AVG to NumericArithmetic.DOUBLE,
+)
+
 /** Elasticsearch numeric field kinds whose stored values fit in 32 bits (exact in IEEE-754 double). */
 private val INT32_STORAGE_TYPES: Set<String> = setOf("byte", "short", "integer", "token_count")
 
@@ -49,7 +58,8 @@ private val OVERLONG_CAPABILITIES: Set<QueryCapability> = setOf(
 
 /**
  * Plain-field numeric aggregation rounding on Elasticsearch: `sum`, `avg`, `min`, and `max` all compute in doubles,
- * so decimals and integers not proven 32-bit round; 32-bit integer fields are exact and report none (#10333).
+ * so decimals and integers not proven 32-bit round on all four; 32-bit integer fields keep `min` and `max` exact
+ * while `sum` and `avg` still accumulate and divide in doubles (#10333).
  */
 internal fun elasticsearchRoundingOf(
     value: QueryValueSchema,
@@ -63,7 +73,7 @@ internal fun elasticsearchRoundingOf(
         val mappedInt32 = numeric.storageTypes?.let { types ->
             types.isNotEmpty() && types.all { it.value in INT32_STORAGE_TYPES }
         } == true
-        if (logicalInt32 || mappedInt32) return emptyMap()
+        if (logicalInt32 || mappedInt32) return INT32_DOUBLE_ROUNDING
     }
     return DOUBLE_PLAIN_ROUNDING
 }

@@ -42,7 +42,7 @@ import org.junit.jupiter.api.Test
 /** Unit tests for Elasticsearch numeric rounding (32-bit vs wide integers/decimals) and `skipsOverlong` facts. */
 class ElasticsearchValueFactsTest {
     @Test
-    fun `int32 fields declare no rounding while int64 and decimals declare double on sum, avg, min and max`() {
+    fun `int32 fields declare double on sum and avg while int64 and decimals declare double on sum, avg, min and max`() {
         val logical = logical(
             "count32" to QueryValueSchema(
                 QueryValueKind.SCALAR,
@@ -79,8 +79,12 @@ class ElasticsearchValueFactsTest {
         }
         val schema = bind(logical, mapping)
 
-        schema.field(QueryField("count32"))?.rounding.assert().isEmpty()
-        schema.field(QueryField("mappedInt32"))?.rounding.assert().isEmpty()
+        val expectedInt32Double = mapOf(
+            AggregationFunction.SUM to NumericArithmetic.DOUBLE,
+            AggregationFunction.AVG to NumericArithmetic.DOUBLE,
+        )
+        schema.field(QueryField("count32"))?.rounding.assert().isEqualTo(expectedInt32Double)
+        schema.field(QueryField("mappedInt32"))?.rounding.assert().isEqualTo(expectedInt32Double)
         val expectedDouble = mapOf(
             AggregationFunction.SUM to NumericArithmetic.DOUBLE,
             AggregationFunction.AVG to NumericArithmetic.DOUBLE,

@@ -291,9 +291,14 @@ internal class ClickHouseExecutor(
 
         private const val NON_FINITE_PREFIX = "<<WOW_NON_FINITE:"
         private const val NON_FINITE_SUFFIX = ":WOW_NON_FINITE>>"
+        private const val GUARD_PREFIX = "<<WOW_GUARD:"
+        private const val GUARD_SUFFIX = ":WOW_GUARD>>"
         private const val MAX_CAUSE_DEPTH = 8
         private val NON_FINITE_MESSAGE = Regex(
             "${Regex.escape(NON_FINITE_PREFIX)}(.+?)${Regex.escape(NON_FINITE_SUFFIX)}",
+        )
+        private val GUARD_MESSAGE = Regex(
+            "${Regex.escape(GUARD_PREFIX)}(.+?)${Regex.escape(GUARD_SUFFIX)}",
         )
 
         /** Whether the float expression [expression] holds `NaN`, `+inf`, or `-inf` (`NULL` reads as finite `0`). */
@@ -303,13 +308,20 @@ internal class ClickHouseExecutor(
         fun nonFiniteThrowIf(condition: String, message: String): String =
             "throwIf($condition, ${ClickHouseSql.literal("$NON_FINITE_PREFIX$message$NON_FINITE_SUFFIX")})"
 
-        /** Extracts the named non-finite refusal from a `throwIf` failure, or null when [error] is another failure. */
+        /** A ClickHouse `throwIf` expression for a guarded runtime refusal translated to [QueryExecutionException]. */
+        fun guardedThrowIf(condition: String, message: String): String =
+            "throwIf($condition, ${ClickHouseSql.literal("$GUARD_PREFIX$message$GUARD_SUFFIX")})"
+
+        /** Extracts a guarded `throwIf` refusal message, or null when [error] is another failure. */
         fun nonFiniteMessageOf(error: Throwable): String? {
             if (ClickHouseFailures.codeOf(error) != THROW_IF_TRIGGERED) return null
             return generateSequence(error) { it.cause.takeIf { cause -> cause !== it } }
                 .take(MAX_CAUSE_DEPTH)
                 .firstNotNullOfOrNull { cause ->
-                    cause.message?.let { NON_FINITE_MESSAGE.find(it)?.groupValues?.get(1) }
+                    cause.message?.let { text ->
+                        NON_FINITE_MESSAGE.find(text)?.groupValues?.get(1)
+                            ?: GUARD_MESSAGE.find(text)?.groupValues?.get(1)
+                    }
                 }
         }
 

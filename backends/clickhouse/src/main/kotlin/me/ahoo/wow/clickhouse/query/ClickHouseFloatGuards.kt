@@ -45,10 +45,11 @@ internal object ClickHouseFloatGuards {
         gatePrefix: List<String> = emptyList(),
         postConditions: List<String> = emptyList(),
         postGuards: List<Pair<TypedColumn, String>> = emptyList(),
+        postPredicateGuards: List<Pair<String, String>> = emptyList(),
     ): String {
         val (nonFloatFilter, floatFilter) = splitFloatConjuncts(compiler, filter)
         val filterFloatCols = floatColumnsIn(compiler, floatFilter)
-        if (filterFloatCols.isEmpty() && postGuards.isEmpty()) {
+        if (filterFloatCols.isEmpty() && postGuards.isEmpty() && postPredicateGuards.isEmpty()) {
             return DatasetAccessSql.combineAnd(
                 gatePrefix + compiler.compile(filter) + postConditions,
                 SqlAccessDialect.CLICKHOUSE,
@@ -89,6 +90,9 @@ internal object ClickHouseFloatGuards {
             val check = ClickHouseExecutor.nonFiniteCheck(ClickHouseSql.identifier(col.name))
             val cond = if (postGate == null) check else "ifNull(($postGate) AND $check, 0)"
             "${ClickHouseExecutor.nonFiniteThrowIf(cond, message)} = 0"
+        } + postPredicateGuards.map { (check, message) ->
+            val cond = if (postGate == null) check else "ifNull(($postGate) AND ($check), 0)"
+            "${ClickHouseExecutor.guardedThrowIf(cond, message)} = 0"
         }
         val combined = listOfNotNull(gateSql.takeUnless { it == "1" }, filterClause) + postConditions + postClauses
         return DatasetAccessSql.combineAnd(combined, SqlAccessDialect.CLICKHOUSE)

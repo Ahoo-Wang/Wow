@@ -81,6 +81,20 @@ internal object ReferenceRoundingTable {
             RoundingFieldKind.WIDE_INTEGER,
             RoundingFieldKind.UNBOUNDED_INTEGER,
         ),
+        "32-bit integers" to setOf(RoundingFieldKind.INT32),
+        "32 位整数" to setOf(RoundingFieldKind.INT32),
+        "`Decimal` and integers" to setOf(
+            RoundingFieldKind.DECIMAL,
+            RoundingFieldKind.WIDE_INTEGER,
+            RoundingFieldKind.UNBOUNDED_INTEGER,
+            RoundingFieldKind.INT32,
+        ),
+        "`Decimal` 列与整数" to setOf(
+            RoundingFieldKind.DECIMAL,
+            RoundingFieldKind.WIDE_INTEGER,
+            RoundingFieldKind.UNBOUNDED_INTEGER,
+            RoundingFieldKind.INT32,
+        ),
         "`Decimal` and integers wider than 32 bits" to setOf(
             RoundingFieldKind.DECIMAL,
             RoundingFieldKind.WIDE_INTEGER,

@@ -129,11 +129,13 @@ class BackendNumbersReferenceTest {
 
         val esSource = File(root, ES_ADAPTER).readText()
         val esExpected = parseAdapterMap(esSource, ES_ADAPTER, "DOUBLE_PLAIN_ROUNDING")
+        val esInt32Expected = parseAdapterMap(esSource, ES_ADAPTER, "INT32_DOUBLE_ROUNDING")
         en.getValue("elasticsearch").assert().isEqualTo(
             mapOf(
                 RoundingFieldKind.DECIMAL to esExpected,
                 RoundingFieldKind.WIDE_INTEGER to esExpected,
                 RoundingFieldKind.UNBOUNDED_INTEGER to esExpected,
+                RoundingFieldKind.INT32 to esInt32Expected,
             ),
         )
 
@@ -146,6 +148,7 @@ class BackendNumbersReferenceTest {
                 RoundingFieldKind.DECIMAL to chAvg,
                 RoundingFieldKind.WIDE_INTEGER to chAvg,
                 RoundingFieldKind.UNBOUNDED_INTEGER to chAvg,
+                RoundingFieldKind.INT32 to chAvg,
             ),
         )
     }

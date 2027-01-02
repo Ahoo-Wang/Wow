@@ -86,34 +86,37 @@ internal fun ElasticsearchAggregationPlan.toRow(
 internal fun ElasticsearchAggregationMetric.value(
     docCount: Long,
     aggregations: Map<String, Aggregate>,
-): Any? = when (this) {
-    is ElasticsearchAggregationMetric.Count -> if (filter == null) {
-        docCount
-    } else {
-        aggregations.getValue(alias).filter().docCount()
-    }
+): Any? {
+    val name = metricAggregationName(alias)
+    return when (this) {
+        is ElasticsearchAggregationMetric.Count -> if (filter == null) {
+            docCount
+        } else {
+            aggregations.getValue(metricFilterAggregationName(alias)).filter().docCount()
+        }
 
-    is ElasticsearchAggregationMetric.Any -> if (tieKey.isEmpty()) {
-        aggregations.filtered(this).getValue(alias).anyValue(alias)
-    } else {
-        aggregations.filtered(this).getValue(alias).firstHitValue(field, epochMillis)
-    }
-    is ElasticsearchAggregationMetric.Numeric -> numericValue(aggregations.filtered(this))
-    is ElasticsearchAggregationMetric.DistinctCount ->
-        aggregations.filtered(this).getValue(alias).cardinality().value()
-    is ElasticsearchAggregationMetric.Percentile -> percentileValue(aggregations.filtered(this))
-    is ElasticsearchAggregationMetric.Edge -> edgeValue(aggregations.filtered(this))
+        is ElasticsearchAggregationMetric.Any -> if (tieKey.isEmpty()) {
+            aggregations.filtered(this).getValue(name).anyValue(alias)
+        } else {
+            aggregations.filtered(this).getValue(name).firstHitValue(field, epochMillis)
+        }
+        is ElasticsearchAggregationMetric.Numeric -> numericValue(aggregations.filtered(this))
+        is ElasticsearchAggregationMetric.DistinctCount ->
+            aggregations.filtered(this).getValue(name).cardinality().value()
+        is ElasticsearchAggregationMetric.Percentile -> percentileValue(aggregations.filtered(this))
+        is ElasticsearchAggregationMetric.Edge -> edgeValue(aggregations.filtered(this))
 
-    /**
-     * A skipped bucket_script (default gap_policy=skip: a referenced path is missing or null)
-     * is omitted from the response bucket, so the key itself may be absent — null either way.
-     */
-    is ElasticsearchAggregationMetric.Derived -> aggregations[alias]?.simpleValue()?.value()
+        /**
+         * A skipped bucket_script (default gap_policy=skip: a referenced path is missing or null)
+         * is omitted from the response bucket, so the key itself may be absent — null either way.
+         */
+        is ElasticsearchAggregationMetric.Derived -> aggregations[name]?.simpleValue()?.value()
+    }
 }
 
 /** The first doc value of the top hit, or `null` when no document qualified. */
 internal fun ElasticsearchAggregationMetric.Edge.edgeValue(aggregations: Map<String, Aggregate>): Any? =
-    aggregations.getValue(alias).firstHitValue(field, epochMillis)
+    aggregations.getValue(metricAggregationName(alias)).firstHitValue(field, epochMillis)
 
 /** [field]'s first doc value on the top hit, or `null` when no document qualified. */
 private fun Aggregate.firstHitValue(field: String, epochMillis: Boolean): Any? {
@@ -127,7 +130,7 @@ private fun Aggregate.anyValue(alias: String): Any? = when {
     isLterms -> lterms().buckets().array().firstOrNull()?.let {
         it.keyAsString()?.toBooleanStrictOrNull() ?: it.key()
     }
-    isDterms -> dterms().buckets().array().firstOrNull()?.key()
+    isDterms -> dterms().buckets().array().firstOrNull()?.key()?.let { it + 0.0 }
     isUmterms -> null
     else -> error("Aggregation ANY metric [$alias] returned unsupported Elasticsearch aggregate [${_kind()}].")
 }
@@ -136,23 +139,24 @@ internal fun ElasticsearchAggregationMetric.Numeric.numericValue(
     aggregations: Map<String, Aggregate>,
 ): Double? {
     if (aggregations.getValue(valueCountAlias).valueCount().value() == 0.0) return null
+    val name = metricAggregationName(alias)
     val value = when (function) {
-        AggregationFunction.SUM -> aggregations.getValue(alias).sum().value()
-        AggregationFunction.AVG -> aggregations.getValue(alias).avg().value()
-        AggregationFunction.MIN -> aggregations.getValue(alias).min().value()
-        AggregationFunction.MAX -> aggregations.getValue(alias).max().value()
+        AggregationFunction.SUM -> aggregations.getValue(name).sum().value()
+        AggregationFunction.AVG -> aggregations.getValue(name).avg().value()
+        AggregationFunction.MIN -> aggregations.getValue(name).min().value()
+        AggregationFunction.MAX -> aggregations.getValue(name).max().value()
         // A spread that is not finite comes as the text Elasticsearch writes one as ("Infinity"), which reads back as it.
         AggregationFunction.STDDEV, AggregationFunction.VARIANCE ->
-            aggregations.getValue(alias).scriptedMetric().value().to(Double::class.javaObjectType)
+            aggregations.getValue(name).scriptedMetric().value().to(Double::class.javaObjectType)
     }
-    return requireNotNull(value) { "Aggregation metric [$alias] is missing its value." }
+    return requireNotNull(value) { "Aggregation metric [$alias] is missing its value." } + 0.0
 }
 
 internal fun ElasticsearchAggregationMetric.Percentile.percentileValue(
     aggregations: Map<String, Aggregate>,
 ): Double? {
     if (aggregations.getValue(valueCountAlias).valueCount().value() == 0.0) return null
-    val entry = aggregations.getValue(alias).tdigestPercentiles().values().array()
+    val entry = aggregations.getValue(metricAggregationName(alias)).tdigestPercentiles().values().array()
         .firstOrNull { it.key() == percentile }
         ?: error("Aggregation metric [$alias] is missing percentile [$percentile].")
     val value = entry.value()

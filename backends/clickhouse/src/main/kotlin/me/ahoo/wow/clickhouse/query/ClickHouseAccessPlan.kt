@@ -63,6 +63,9 @@ internal class ClickHouseAccessPlan(
             postFloatGuards: (ClickHouseTable, ClickHouseFilterCompiler) -> List<Pair<TypedColumn, String>> = { _, _ ->
                 emptyList()
             },
+            postPredicateGuards: (ClickHouseTable, ClickHouseFilterCompiler) -> List<Pair<String, String>> = { _, _ ->
+                emptyList()
+            },
         ): ClickHouseAccessPlan {
             val accessPlan = DatasetAccessPlan.of(dataset, admitted, filter)
             if (accessPlan.isEmpty) {
@@ -72,6 +75,7 @@ internal class ClickHouseAccessPlan(
                     filter,
                     postConditions = postConditions(compiler),
                     postGuards = postFloatGuards(table, compiler),
+                    postPredicateGuards = postPredicateGuards(table, compiler),
                 )
                 return ClickHouseAccessPlan(baseSource, table, where, hasMaskedColumns = false)
             }
@@ -95,6 +99,7 @@ internal class ClickHouseAccessPlan(
                     gatePrefix = rowConditions,
                     postConditions = postConditions(compiler),
                     postGuards = postFloatGuards(table, compiler),
+                    postPredicateGuards = postPredicateGuards(table, compiler),
                 )
                 return ClickHouseAccessPlan(baseSource, table, where, hasMaskedColumns = false)
             }
@@ -113,6 +118,7 @@ internal class ClickHouseAccessPlan(
                 remainingFilter = accessPlan.residual,
                 postConditions = postConditions,
                 postFloatGuards = postFloatGuards,
+                postPredicateGuards = postPredicateGuards,
             )
         }
 
@@ -131,6 +137,7 @@ internal class ClickHouseAccessPlan(
             remainingFilter: FilterExpression,
             postConditions: (ClickHouseFilterCompiler) -> List<String>,
             postFloatGuards: (ClickHouseTable, ClickHouseFilterCompiler) -> List<Pair<TypedColumn, String>>,
+            postPredicateGuards: (ClickHouseTable, ClickHouseFilterCompiler) -> List<Pair<String, String>>,
         ): ClickHouseAccessPlan {
             val maskedFields = linkedSetOf<String>()
             val projectedFields = dataset.declaration.fields.keys.map(QueryField<*>::path)
@@ -164,7 +171,9 @@ internal class ClickHouseAccessPlan(
             )
             val extraConditions = postConditions(compiler)
             val extraGuards = postFloatGuards(effectiveTable, compiler)
+            val extraPredicateGuards = postPredicateGuards(effectiveTable, compiler)
             val hasFloatGuards = extraGuards.isNotEmpty() ||
+                extraPredicateGuards.isNotEmpty() ||
                 ClickHouseFloatGuards.floatColumnsIn(compiler, remainingFilter).isNotEmpty()
             val innerWhere = DatasetAccessSql.combineAnd(rowConditions, SqlAccessDialect.CLICKHOUSE)
             // When outer float guards are active alongside row-access restrictions, project the row gate so predicate
@@ -186,6 +195,7 @@ internal class ClickHouseAccessPlan(
                 gatePrefix = listOfNotNull(rowGateAlias),
                 postConditions = extraConditions,
                 postGuards = extraGuards,
+                postPredicateGuards = extraPredicateGuards,
             )
             return ClickHouseAccessPlan(fromSource, effectiveTable, outerWhere, hasMaskedColumns = true)
         }

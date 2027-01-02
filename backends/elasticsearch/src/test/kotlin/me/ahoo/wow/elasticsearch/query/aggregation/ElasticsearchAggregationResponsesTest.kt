@@ -50,18 +50,18 @@ internal class ElasticsearchAggregationResponsesTest {
             tieKey = listOf("aggregateId", "tenantId"),
             epochMillis = true,
         )
-        metric.value(1L, mapOf("anyDate" to topHits)).assert().isEqualTo(1_700_000_000_123L)
+        metric.value(1L, mapOf(metricAggregationName("anyDate") to topHits)).assert().isEqualTo(1_700_000_000_123L)
     }
 
     @Test
     fun `element-scoped ANY decodes long and boolean lterms buckets`() {
         val longAgg = longTerms(LongTermsBucket.of { it.key(42L).docCount(1L) })
         ElasticsearchAggregationMetric.Any("anyLong", "lines.qty")
-            .value(1L, mapOf("anyLong" to longAgg)).assert().isEqualTo(42L)
+            .value(1L, mapOf(metricAggregationName("anyLong") to longAgg)).assert().isEqualTo(42L)
 
         val boolAgg = longTerms(LongTermsBucket.of { it.key(1L).keyAsString("true").docCount(1L) })
         ElasticsearchAggregationMetric.Any("anyBool", "lines.active")
-            .value(1L, mapOf("anyBool" to boolAgg)).assert().isEqualTo(true)
+            .value(1L, mapOf(metricAggregationName("anyBool") to boolAgg)).assert().isEqualTo(true)
     }
 
     @Test
@@ -76,7 +76,7 @@ internal class ElasticsearchAggregationResponsesTest {
             )
         }
         ElasticsearchAggregationMetric.Any("anyDouble", "lines.price")
-            .value(1L, mapOf("anyDouble" to doubleAgg)).assert().isEqualTo(19.95)
+            .value(1L, mapOf(metricAggregationName("anyDouble") to doubleAgg)).assert().isEqualTo(19.95)
 
         val unmappedAgg = Aggregate.of { agg ->
             agg.umterms(
@@ -86,7 +86,7 @@ internal class ElasticsearchAggregationResponsesTest {
             )
         }
         ElasticsearchAggregationMetric.Any("anyMissing", "lines.missing")
-            .value(1L, mapOf("anyMissing" to unmappedAgg)).assert().isNull()
+            .value(1L, mapOf(metricAggregationName("anyMissing") to unmappedAgg)).assert().isNull()
     }
 
     @Test
@@ -95,7 +95,7 @@ internal class ElasticsearchAggregationResponsesTest {
             val metric = ElasticsearchAggregationMetric.Numeric("spread", function, "amount")
             fun decoded(json: String, count: Double) = metric.value(
                 5L,
-                mapOf("spread" to scripted(json), metric.valueCountAlias to valueCount(count)),
+                mapOf(metricAggregationName("spread") to scripted(json), metric.valueCountAlias to valueCount(count)),
             )
             decoded("1.4142135623730951", count = 5.0).assert().isEqualTo(1.4142135623730951)
             // A whole number may come without its fraction, and is a double all the same.

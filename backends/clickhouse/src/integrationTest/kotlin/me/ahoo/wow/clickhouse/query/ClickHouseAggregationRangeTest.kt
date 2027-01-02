@@ -76,10 +76,15 @@ class ClickHouseAggregationRangeTest {
     }
 
     @Test
-    fun `the sum of Int256 values should keep its own type`(): Unit = runBlocking {
-        val row = aggregate("range_int256", "Int256", listOf("-3", "1")).getOrThrow()
-        row.path("total").longValue().assert().isEqualTo(-2L)
-    }
+    fun `the sum of Int256 values stays exact when in range and fails on overflow while AVG widens to Float64`(): Unit =
+        runBlocking {
+            val row = aggregate("range_int256", "Int256", listOf("-3", "1")).getOrThrow()
+            row.path("total").decimalValue().assert().isEqualByComparingTo(BigDecimal("-2"))
+            row.path("mean").doubleValue().assert().isEqualTo(-1.0)
+            val max = BigInteger.TWO.pow(255).subtract(BigInteger.ONE).toString()
+            aggregate("range_int256_overflow", "Int256", listOf(max, "1")).exceptionOrNull().assert()
+                .isInstanceOf(QueryExecutionException::class.java)
+        }
 
     @Test
     fun `the sum and the mean of Decimal values past 128 bits should be exact`(): Unit = runBlocking {
