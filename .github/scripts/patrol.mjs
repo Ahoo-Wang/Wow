@@ -36,6 +36,9 @@ const MAIN =
   /^(api|core|backends|query|edge|compiler|host|extensions|migration|platform|typescript\/wow-[^/]+|test\/(matrix|tck[^/]*|test-[^/]+))\/(.+\/)?src\/(?!test\/|\w+Test\/|testFixtures\/)/;
 const SKIPPED = /\.(test|stories)\.tsx?$|\/generated\/|(?<!\.api)\.md$/;
 
+/** Whether `path` belongs to published main code (AGENTS.md). */
+export const isPublishedMain = path => !SKIPPED.test(path) && MAIN.test(path);
+
 /** The rules, and the part of a Skill that says what to do; its references follow the code. */
 const RULE =
   /(^|\/)(AGENTS|CONTRIBUTING|RELEASING|RULES|SKILL)\.md$|^documentation\/designs\/(constitution|principles|exceptions)\.md$/;
@@ -51,7 +54,7 @@ export const RAISED = ['Rule: ', '[Decision] ', '[Skill] '];
 const answering = (before, since) => [
   'Say why the rule or the Skill failed: missing, wrong, not worth its cost, never read, or read and broken. Each asks for another repair. When nobody raised a `Rule: ` issue since the last patrol, ask the owner what had to be said twice.',
   'Run the search that was written down for each.',
-  'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it. What a text scan can hold, and what concerns stored formats, isolation, permissions or contracts of several backends, has had its check the first time.',
+  'Count the fixes by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it. What a text scan can hold, and what concerns stored formats, isolation, permissions or contracts of several backends, has had its check the first time.',
   `Look at the two patrols before this one${before.map(({ number }) => ` #${number}`).join('') || ' (there is none yet)'}: what each change listed there promised, and whether the table shows it; for a Skill, its evals and the \`[Skill]\` issues. For a rule that went: did its mistake come back?`,
   `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business. If our own main code or pages grew: by what, and what can go?`,
   'Was a limit loosened, and why? Is a decision missing?',
@@ -70,11 +73,12 @@ export const isCode = title =>
  * cancelled is not seen.
  */
 export function results(since, changes, runs) {
+  const nonBot = changes.filter(({ bot }) => !bot);
   const lines = of => {
-    const sum = changes.reduce((all, change) => all + change[of], 0);
+    const sum = nonBot.reduce((all, change) => all + change[of], 0);
     return sum.toLocaleString('en', { signDisplay: 'exceptZero' });
   };
-  const code = changes.filter(({ title }) => isCode(title));
+  const code = nonBot.filter(({ title }) => isCode(title));
   const heads = new Map(
     code.map(({ headRefName }) => [headRefName, new Map()]),
   );
@@ -151,39 +155,35 @@ export function patrol({
   log(`${fixes} fixes since then`);
   if (!dryRun && fixes < PATROL.fixes && days < PATROL.atMost) return;
 
-  const changes = pulls
-    // Dependency bot updates from this repository are excluded; a fork may
-    // give its own branch the same name.
-    .filter(
-      pull =>
-        pull.isCrossRepository ||
-        !/^(renovate|dependabot)\//.test(pull.headRefName),
-    )
-    .map(pull => {
-      const { number, title, labels, headRefName, files: some } = pull;
-      // `gh pr list` stops at 100 files; fetch the rest via REST.
-      const files =
-        some.length < 100
-          ? some.map(file => ({ ...file, filename: file.path }))
-          : ask(
-              `api --paginate --slurp repos/{owner}/{repo}/pulls/${number}/files?per_page=100`,
-            ).flat();
-      return {
-        number,
-        title,
-        headRefName,
-        grown: files
-          .filter(
-            ({ filename }) => !SKIPPED.test(filename) && MAIN.test(filename),
-          )
-          .reduce((sum, f) => sum + f.additions - f.deletions, 0),
-        pages: files
-          .filter(file => /(?<!\.api)\.mdx?$/.test(file.filename))
-          .reduce((sum, f) => sum + f.additions - f.deletions, 0),
-        breaking: labels.some(({ name }) => name === 'breaking-change'),
-        touches: pattern => files.some(file => pattern.test(file.filename)),
-      };
-    });
+  const changes = pulls.map(pull => {
+    const { number, title, labels, headRefName, files: some } = pull;
+    // Dependency bot updates from this repository are excluded from results()
+    // counts, but stay visible to rule/limit/breaking patrol lists so a change
+    // on a bot-named branch never escapes audit; a fork may reuse the name.
+    const bot =
+      !pull.isCrossRepository && /^(renovate|dependabot)\//.test(headRefName);
+    // `gh pr list` stops at 100 files; fetch the rest via REST.
+    const files =
+      some.length < 100
+        ? some.map(file => ({ ...file, filename: file.path }))
+        : ask(
+            `api --paginate --slurp repos/{owner}/{repo}/pulls/${number}/files?per_page=100`,
+          ).flat();
+    return {
+      number,
+      title,
+      headRefName,
+      bot,
+      grown: files
+        .filter(({ filename }) => isPublishedMain(filename))
+        .reduce((sum, f) => sum + f.additions - f.deletions, 0),
+      pages: files
+        .filter(file => /(?<!\.api)\.mdx?$/.test(file.filename))
+        .reduce((sum, f) => sum + f.additions - f.deletions, 0),
+      breaking: labels.some(({ name }) => name === 'breaking-change'),
+      touches: pattern => files.some(file => pattern.test(file.filename)),
+    };
+  });
   const raised = [
     `--state open`,
     `--state closed --search closed:>=${since}`,

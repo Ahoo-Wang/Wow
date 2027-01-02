@@ -125,6 +125,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 - 规则文件（`AGENTS.md`、`CONTRIBUTING.md`、`RELEASING.md`、`RULES.md`）或设计页里的相对链接或锚点指不到地方；
 - 它们在反引号里点名的测试、脚本或工作流已经不在，或源码点名的设计页已经不在；设计页里写“没取”的那一行除外；
 - 根 `AGENTS.md` 的“Read this first”写了不存在的目录或页；
+- 规则文件或设计页超过其字节上限；
 - 设计页里的一条决定超过 1,000 字节。
 
 同一个作业还运行 `.github/scripts/docs-samples.mjs`（`pnpm check:docs-samples`）。`<!-- sample: <路径>[#<区域>] -->` 之后的代码块必须与仓库里的那个文件（去掉许可证头）或其中那个 `// region`、SQL `-- == <分节> ==` 或 JSON 点路径成员逐字相同；后端冻结示例与协议示例可将代码块留空，由 VitePress 在构建 HTML 与生成 Markdown/LLMs 产物时直接从源文件展开，无需在 Markdown 中保留第二份副本；文件由所属模块编译与测试。它同时校验中英文 `reference/protocols.md` 均包含所有消息信封与日志存储示例。带 `package` 或 `import` 行的 Kotlin 或 Java 代码块必须是这样的样例，或者标明 `<!-- sample: fragment -->`。展示 9.x 代码的块（迁移时会用到）改为标明 `<!-- sample: 9.x -->`。不是样例的 Kotlin 或 Java 代码块里，每个 `import me.ahoo.wow.…` 都必须是某个已发布模块 ABI 转储（`<模块>/api/*.api`）里的声明。它读取文档站的页面、根目录的 README 与 Skills。

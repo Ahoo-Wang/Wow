@@ -10,8 +10,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isCode, patrol, RAISED, results, RESULTS } from './patrol.mjs';
+import {
+  isCode,
+  isPublishedMain,
+  patrol,
+  RAISED,
+  results,
+  RESULTS,
+} from './patrol.mjs';
+import { ROOT } from './project-version.mjs';
 import { isFix, PATROL } from './release-admission.mjs';
+import { trackedFiles } from './repo-hygiene.mjs';
 
 const NOW = Date.parse('2027-01-20T06:30:00Z');
 
@@ -176,10 +185,6 @@ test('the issue lists what the patrol reads, by number', () => {
         ],
       }),
       pull(8, { files: Array(100).fill(file('a/b.md')) }),
-      pull(9, {
-        headRefName: 'renovate/x',
-        files: [file('.github/workflows/ci.yml')],
-      }),
       pull(10, { files: [file('skills/wow-develop/SKILL.md')] }),
       pull(11, { files: [file('typescript/AGENTS.md')] }),
       pull(12, { files: [file('skills/wow-develop/references/reads.md')] }),
@@ -247,18 +252,18 @@ test('the issue lists what the patrol reads, by number', () => {
   for (const [heading, text] of asks)
     assert.ok(text.trimEnd().endsWith(`\n\n${PATROL.unanswered}`), heading);
   assert.equal(body.split(PATROL.unanswered).length - 1, asks.length);
-  assert.match(body, /^115 pull requests merged .* 100 of them are fixes/);
+  assert.match(body, /^114 pull requests merged .* 100 of them are fixes/);
   assert.ok(
     asked.some(question => question.includes('/pulls/8/files')),
     'gh gives 100 files of a pull request, and the rest is asked for',
   );
 });
 
-test("a dependency bot's pull request is excluded, a fork's of that name is still listed", () => {
+test('bot-branch changes to CI/limits/rules stay visible in patrol lists while excluded from results counts', () => {
   const checks = 'Changes of CI, a build, a limit or an exception list';
-  for (const [what, about, expected] of [
-    ['same-repo bot', {}, []],
-    ["a fork's branch", { isCrossRepository: true }, [checks]],
+  for (const [what, about] of [
+    ['same-repo bot', {}],
+    ["a fork's branch", { isCrossRepository: true }],
   ])
     for (const headRefName of ['renovate/x', 'dependabot/x']) {
       const { body } = opened({
@@ -277,10 +282,30 @@ test("a dependency bot's pull request is excluded, a fork's of that name is stil
           .slice(-4)
           .filter(text => /^- #1\b/m.test(text))
           .map(text => text.split('\n')[0]),
-        expected,
+        [checks],
         `${what} on ${headRefName}`,
       );
     }
+});
+
+test('published main code matches the AGENTS.md table', () => {
+  const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8');
+  const [, row] = /^\| Published main code: ([^;]+);/m.exec(agents);
+  const named = [...row.matchAll(/`([^`]+)`/g)].map(
+    ([, name]) => new RegExp(`^${name.replace('*', '[^/]*')}/`),
+  );
+  const sources = trackedFiles(ROOT).filter(
+    path =>
+      /\/src\/main\/kotlin\/|^typescript\/[^/]+\/src\//.test(path) &&
+      !path.includes('/generated/'),
+  );
+  assert.ok(sources.length > 1000);
+  for (const path of sources)
+    assert.equal(
+      isPublishedMain(path),
+      named.some(name => name.test(path)),
+      path,
+    );
 });
 
 // As GitHub answers: one row a run, with the conclusion of its last attempt.

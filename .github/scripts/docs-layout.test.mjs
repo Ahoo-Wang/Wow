@@ -9,6 +9,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -17,7 +18,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { layoutProblems, limitOf, repositoryProblems } from './docs-layout.mjs';
+import {
+  layoutProblems,
+  limitOf,
+  repositoryProblems,
+  trackedFiles,
+} from './docs-layout.mjs';
 
 const allowed = [
   'README.md',
@@ -316,6 +322,35 @@ test('rule files and design pages stay within their byte limits', t => {
       '.github/AGENTS.md: 8193 bytes exceeds its 8192-byte limit; take out what a check already holds or another page already says',
     ],
   );
+});
+
+test('every rule file and design page has its limit matching documentation/designs/README.md', () => {
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const tracked = trackedFiles(root);
+  assert.deepEqual(
+    tracked.filter(file => /(^|\/)AGENTS\.md$/.test(file) && !limitOf(file)),
+    [],
+  );
+  assert.equal(limitOf('CONTRIBUTING.md'), 16384);
+  assert.equal(limitOf('.github/RULES.md'), 8192);
+  const readme = readFileSync(join(root, `${DESIGNS}/README.md`), 'utf8');
+  const rows = readme.matchAll(/^\| (\[.*?) \|.*\| .*?(\d+) KB/gm);
+  const pages = [...rows].flatMap(([, links, limit]) =>
+    [...links.matchAll(/\((.*?)\)/g)].map(([, page]) => [page, Number(limit)]),
+  );
+  assert.ok(pages.length > 10);
+  // A page the table does not name is one nobody is sent to.
+  assert.deepEqual(
+    pages.map(([page]) => `${DESIGNS}/${page}`).sort(),
+    tracked
+      .filter(
+        file => file.startsWith(`${DESIGNS}/`) && !file.endsWith('/README.md'),
+      )
+      .sort(),
+  );
+  for (const [page, limit] of pages)
+    assert.equal(limitOf(`${DESIGNS}/${page}`), limit * 1024, page);
+  assert.equal(limitOf(`${DESIGNS}/README.md`), undefined);
 });
 
 test('the repository follows the layout', () => {

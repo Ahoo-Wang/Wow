@@ -17,6 +17,9 @@ name: PR Safety
 on:
   pull_request_target:
     # Labels, since `allow-large-removal` lifts the 10% removal rule.
+    # `edited` is intentionally omitted: body/title edits do not govern safety,
+    # and a skipped job on `edited` would turn a failing required check green;
+    # a maintainer who retargets a pull request's base branch re-runs PR Safety.
     types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
 
 # No concurrency group: every event's run finishes. With one group a pull request and cancel-in-progress, two label
