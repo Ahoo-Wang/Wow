@@ -8,7 +8,7 @@ outline: deep
 
 ::: tip Kubernetes 四步上线主路径（无 Operator、无 ZooKeeper、无消费组）
 1. **从契约自动生成 values 与 Dockerfile：** 运行 `./gradlew :<server>:generateWowHelmValues :<server>:generateWowDockerfile`，直接从 Manifest 生成服务名、对端契约以及非 root JDK 25 Dockerfile。
-2. **编写环境专属 `values.yaml`：** 指定镜像、副本数、数据库密钥（`envFrom`）、Kafka 地址与 `networkPolicy.public` 网关选择器。
+2. **编写环境专属 `values.yaml`：** 指定镜像、副本数、数据库密钥（`envFrom`）、Kafka 地址与 `networkPolicy.public.from` 网关选择器。
 3. **用官方 OCI Chart 部署或升级：** 运行 `helm upgrade --install <release> oci://ghcr.io/ahoo-wang/wow-service --version <wow-version> -f build/wow/helm/values.yaml -f deploy/<service>/values.yaml --wait`（或通过 `generateWowKubernetes` 渲染纯 Kustomize 基础清单）。
 4. **开箱自带生产级护栏：** 自动推导 `terminationGracePeriodSeconds`（默认 170 秒）、非 root 只读根文件系统、严格 `NetworkPolicy` 隔离（含 CoSec `onlyGateway` 校验）、`PodDisruptionBudget`、Actuator 探针，以及可选的 HPA / KEDA / ServiceMonitor。
 :::
@@ -316,19 +316,10 @@ networkPolicy:
     # scraper `from` would have to admit; an internal port of the HTTP port's number. A statement you write in config,
     # settings or env instead is yours alone: the chart checks none of it.
     onlyGateway: false
-    # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
-    # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
-    # with a custom `from`.
-    gatewayNamespace: ""
-    # Set true when the gateway runs in the release's own namespace: omits namespaceSelector from the default `from`
-    # entry, admitting app.kubernetes.io/component: gateway pods in the release's namespace alone. Mutually exclusive
-    # with gatewayNamespace and with a custom `from`.
-    sameNamespace: false
     # Who reaches the public port: the gateway's pods, labelled app.kubernetes.io/component: gateway, in the gateway's
-    # namespace, which you name via gatewayNamespace, sameNamespace: true, or an explicit `from` here (the chart does
-    # not render while the default entry's namespace is empty). An entry names its namespace by
-    # kubernetes.io/metadata.name, the label Kubernetes sets to the namespace's name; leave the namespaceSelector out
-    # when the gateway runs in the release's own namespace.
+    # namespace, which you name here (the chart does not render while the default entry's namespace is empty). An entry
+    # names its namespace by kubernetes.io/metadata.name, the label Kubernetes sets to the namespace's name; leave the
+    # namespaceSelector out when the gateway runs in the release's own namespace.
     from:
       - namespaceSelector:
           matchLabels:
@@ -348,12 +339,18 @@ networkPolicy:
             app.kubernetes.io/name: prometheus
 ```
 
-- `<name>-public` 只放行网关所在命名空间中、带 `app.kubernetes.io/component: gateway` 标签的网关 Pod 访问 HTTP 端口。要点名这个命名空间：不点名 chart 就不渲染，因为只按 Pod 标签、不限命名空间的规则让每个命名空间的所有者都能给一个 Pod 打上网关的标签，而在网关模式下这条规则是服务唯一的认证。使用默认的网关标签时，设置 `networkPolicy.public.gatewayNamespace` 指明网关的命名空间，或在网关与 release 同命名空间时设置 `networkPolicy.public.sameNamespace: true`，不必重写 `from`；这两个选项彼此互斥，也与自定义的 `from` 互斥。要匹配其他标签或多个条目时，直接设置 `networkPolicy.public.from`：条目用 `kubernetes.io/metadata.name`（Kubernetes 设为命名空间名字的标签）点名命名空间，写在 `namespaceSelector` 的 `matchLabels` 里或写成 `In` 表达式；不带 `namespaceSelector` 的条目放行 release 自己命名空间的 Pod。`onlyGateway` 为真时每个条目都要点名命名空间；为假时任何规则都能渲染，只有默认值里未点名的那条不行，它不放行任何 Pod。空列表（`from: []`）向所有来源放行公开端口，用于客户端不经网关直接访问的服务，内部端口仍然受限；它与 `onlyGateway: true` 矛盾，两者同时设置会被拒绝。`from: null` 一律拒绝。
+- `<name>-public` 只放行网关所在命名空间中、带 `app.kubernetes.io/component: gateway` 标签的网关 Pod 访问 HTTP 端口。在 `networkPolicy.public.from` 中点名这个命名空间：不点名 chart 就不渲染，因为只按 Pod 标签、不限命名空间的规则让每个命名空间的所有者都能给一个 Pod 打上网关的标签，而在网关模式下这条规则是服务唯一的认证。条目用 `kubernetes.io/metadata.name`（Kubernetes 设为命名空间名字的标签）点名命名空间，写在 `namespaceSelector` 的 `matchLabels` 里或写成 `In` 表达式；不带 `namespaceSelector` 的条目放行 release 自己命名空间的 Pod。`onlyGateway` 为真时每个条目都要点名命名空间并按标签点名 Pod；为假时任何规则都能渲染，只有默认值里未点名的那条不行，它不放行任何 Pod。空列表（`from: []`）向所有来源放行公开端口，用于客户端不经网关直接访问的服务，内部端口仍然受限；它与 `onlyGateway: true` 矛盾，两者同时设置会被拒绝。`from: null` 一律拒绝。
 
   ```yaml
   networkPolicy:
     public:
-      gatewayNamespace: gateway
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
   ```
 
   你设置 `networkPolicy.public.onlyGateway: true`（且 `config`、`settings` 和 `env` 都没有自行声明 CoSec 边界）时，chart 向 CoSec 声明只有网关能访问公开端口，否则不声明：它默认关闭，因为这是 chart 看不到的网络事实。在这个声明写出之前（在这里，或在 `config`、`settings`、`env` 里），网关模式的服务不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`。`from` 只放行网关的 Pod、集群的网络插件执行 NetworkPolicy、且没有东西绕过 Pod 网络到达这些 Pod 后，再设置它（[以网关模式运行服务](./security#run-services-in-gateway-mode)）。由 chart 写出这个声明时，它还会设置 `SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server`，让服务记录客户端的地址而不是网关的地址：网关必须覆盖客户端发来的转发头。如果在 `config`、`settings` 或 `env` 中自行声明边界，需要记录客户端地址时请显式设置 `SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server`。你在 `config`、`settings` 或 `env` 中用这个键或已弃用的 `server.forward-headers-strategy` 自行设置的策略会保留；设在别处的，例如镜像里、`envFrom` 里或 `javaOpts` 的 `-D` 选项，chart 看不到（[记录客户端地址](./security#record-the-client-address)）。
