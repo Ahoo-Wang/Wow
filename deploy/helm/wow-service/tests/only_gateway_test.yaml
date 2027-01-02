@@ -71,6 +71,19 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "networkPolicy.public.from\\[0\\] names the gateway's namespace as \"\""
+  - it: refuses a whitespace-only gateway namespace with onlyGateway off too, as it admits no pod
+    set:
+      networkPolicy.public.onlyGateway: false
+      networkPolicy.public.from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: "   "
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.from\\[0\\] names the gateway's namespace as \"\", which admits no pod"
   - it: refuses onlyGateway for the gateway's pods in any namespace
     set:
       networkPolicy.public.from:
