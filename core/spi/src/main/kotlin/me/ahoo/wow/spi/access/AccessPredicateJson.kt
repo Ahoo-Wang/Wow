@@ -16,7 +16,10 @@ package me.ahoo.wow.spi.access
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessOperator
 import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.AccessValueType
+import me.ahoo.wow.api.access.accessValueTypeOf
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
@@ -63,8 +66,8 @@ object AccessPredicateJson {
             is AccessPredicate.Comparison -> {
                 obj.put("type", "comparison")
                 obj.put("attribute", predicate.attribute.name)
-                obj.put("valueType", valueTypeWireName(predicate.attribute.type))
-                obj.put("operator", operatorWireName(predicate.operator))
+                obj.put("valueType", WireNames.of(accessValueTypeOf(predicate.attribute.type)))
+                obj.put("operator", WireNames.of(predicate.operator))
                 if (predicate.operator.compares) {
                     val values = obj.putArray("values")
                     predicate.values.forEach { values.addScalar(it) }
@@ -102,23 +105,23 @@ object AccessPredicateJson {
     private fun decodeComparison(node: JsonNode): AccessPredicate.Comparison {
         val name = node.requireText("attribute")
         require(name.isNotBlank()) { "AccessPredicate comparison attribute is blank." }
-        val valueType = node.requireText("valueType")
+        val valueType = parseValueType(node.requireText("valueType"))
         val operator = parseOperator(node.requireText("operator"))
         val attribute: AccessAttribute<*, *> = when (name) {
             AccessAttribute.OWNER.name -> {
-                require(
-                    valueType == "string"
-                ) { "Built-in attribute owner requires valueType 'string', got $valueType." }
+                require(valueType == AccessValueType.STRING) {
+                    "Built-in attribute owner requires valueType 'string', got ${WireNames.of(valueType)}."
+                }
                 AccessAttribute.OWNER
             }
             AccessAttribute.SPACE.name -> {
-                require(
-                    valueType == "string"
-                ) { "Built-in attribute space requires valueType 'string', got $valueType." }
+                require(valueType == AccessValueType.STRING) {
+                    "Built-in attribute space requires valueType 'string', got ${WireNames.of(valueType)}."
+                }
                 AccessAttribute.SPACE
             }
             else -> {
-                val clazz = parseValueClass(valueType) as Class<Any>
+                val clazz = valueClassOf(valueType) as Class<Any>
                 if (operator.multiple) {
                     AccessAttribute.multiple<Any, Any>(name, clazz)
                 } else {
@@ -156,67 +159,43 @@ object AccessPredicateJson {
         }
     }
 
-    private fun parseScalar(node: JsonNode, valueType: String): Any = when (valueType) {
-        "string" -> {
+    fun parseScalar(node: JsonNode, valueType: AccessValueType): Any = when (valueType) {
+        AccessValueType.STRING -> {
             require(node.isString) { "Expected string value for STRING attribute, got ${node.nodeType}." }
             node.asString()
         }
-        "int" -> {
+        AccessValueType.INT -> {
             require(node.isIntegralNumber && node.canConvertToInt()) {
                 "Expected 32-bit integer value for INT attribute, got ${node.nodeType}."
             }
             node.intValue()
         }
-        "long" -> {
+        AccessValueType.LONG -> {
             require(node.isIntegralNumber && node.canConvertToLong()) {
                 "Expected 64-bit integer value for LONG attribute, got ${node.nodeType}."
             }
             node.longValue()
         }
-        "boolean" -> {
+        AccessValueType.BOOLEAN -> {
             require(node.isBoolean) { "Expected boolean value for BOOLEAN attribute, got ${node.nodeType}." }
             node.booleanValue()
         }
-        else -> throw IllegalArgumentException("Unknown AccessPredicate valueType: $valueType.")
     }
 
-    private fun valueTypeWireName(type: Class<*>): String = when (type) {
-        Int::class.javaObjectType -> "int"
-        Long::class.javaObjectType -> "long"
-        Boolean::class.javaObjectType -> "boolean"
-        else -> "string"
+    fun parseOperator(wire: String): AccessOperator =
+        requireNotNull(WireNames.entryOf<AccessOperator>(wire)) { "Unknown AccessOperator: $wire." }
+
+    fun parseValueType(wire: String): AccessValueType =
+        requireNotNull(WireNames.entryOf<AccessValueType>(wire)) { "Unknown AccessValueType: $wire." }
+
+    private fun valueClassOf(valueType: AccessValueType): Class<*> = when (valueType) {
+        AccessValueType.STRING -> String::class.java
+        AccessValueType.INT -> Int::class.javaObjectType
+        AccessValueType.LONG -> Long::class.javaObjectType
+        AccessValueType.BOOLEAN -> Boolean::class.javaObjectType
     }
 
-    private fun parseValueClass(wire: String): Class<*> = when (wire) {
-        "string" -> String::class.java
-        "int" -> Int::class.javaObjectType
-        "long" -> Long::class.javaObjectType
-        "boolean" -> Boolean::class.javaObjectType
-        else -> throw IllegalArgumentException("Unknown AccessPredicate valueType: $wire.")
-    }
-
-    private fun operatorWireName(operator: AccessOperator): String = when (operator) {
-        AccessOperator.EQUAL -> "equal"
-        AccessOperator.IN -> "in"
-        AccessOperator.STARTS_WITH -> "starts-with"
-        AccessOperator.IS_NULL -> "is-null"
-        AccessOperator.CONTAINS -> "contains"
-        AccessOperator.CONTAINS_ANY -> "contains-any"
-        AccessOperator.IS_EMPTY -> "is-empty"
-    }
-
-    private fun parseOperator(wire: String): AccessOperator = when (wire) {
-        "equal" -> AccessOperator.EQUAL
-        "in" -> AccessOperator.IN
-        "starts-with" -> AccessOperator.STARTS_WITH
-        "is-null" -> AccessOperator.IS_NULL
-        "contains" -> AccessOperator.CONTAINS
-        "contains-any" -> AccessOperator.CONTAINS_ANY
-        "is-empty" -> AccessOperator.IS_EMPTY
-        else -> throw IllegalArgumentException("Unknown AccessOperator: $wire.")
-    }
-
-    private fun JsonNode.requireChild(field: String): JsonNode {
+    fun JsonNode.requireChild(field: String): JsonNode {
         val child = get(field)
         require(child != null && !child.isMissingNode && !child.isNull) {
             "Missing required field '$field'."
@@ -224,7 +203,7 @@ object AccessPredicateJson {
         return child
     }
 
-    private fun JsonNode.requireText(field: String): String {
+    fun JsonNode.requireText(field: String): String {
         val child = requireChild(field)
         require(child.isString) { "Field '$field' must be a JSON string, not ${child.nodeType}." }
         return child.asString()

@@ -193,6 +193,18 @@ class WowJsonTest {
         WowEnums.TYPES.flatMap { it.enumConstants.toList() }.forEach { value ->
             WowJson.mapper.writeValueAsString(value).assert().matches("\"[a-z]+(-[a-z]+)*\"")
         }
+        Stage.entries.forEach {
+            WowEnums.tolerantStage(me.ahoo.wow.api.wire.WireNames.of(it)).assert().isEqualTo(it)
+        }
+        CommandResult.Status.entries.forEach {
+            WowEnums.tolerantStatus(me.ahoo.wow.api.wire.WireNames.of(it)).assert().isEqualTo(it)
+        }
+        me.ahoo.wow.api.result.FunctionKind.entries.forEach {
+            WowEnums.tolerantFunctionKind(me.ahoo.wow.api.wire.WireNames.of(it)).assert().isEqualTo(it)
+        }
+        WowEnums.tolerantStage("future").assert().isEqualTo(Stage.UNKNOWN)
+        WowEnums.tolerantStatus("future").assert().isEqualTo(CommandResult.Status.UNKNOWN)
+        WowEnums.tolerantFunctionKind("future").assert().isEqualTo(me.ahoo.wow.api.result.FunctionKind.UNKNOWN)
     }
 
     data class Tally(val byStage: Map<Stage, Int>, val byColour: Map<Colour, Int>)

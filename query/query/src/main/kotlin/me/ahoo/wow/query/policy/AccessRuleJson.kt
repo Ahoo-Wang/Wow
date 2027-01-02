@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.policy
 
-import me.ahoo.wow.api.access.AccessOperator
 import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.access.AccessValue
 import me.ahoo.wow.api.access.AccessValueType
@@ -21,7 +20,11 @@ import me.ahoo.wow.api.access.canonicalAccessRuleJson
 import me.ahoo.wow.api.access.sha256Hex
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
-import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.spi.access.AccessPredicateJson.parseOperator
+import me.ahoo.wow.spi.access.AccessPredicateJson.parseScalar
+import me.ahoo.wow.spi.access.AccessPredicateJson.parseValueType
+import me.ahoo.wow.spi.access.AccessPredicateJson.requireChild
+import me.ahoo.wow.spi.access.AccessPredicateJson.requireText
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -131,49 +134,6 @@ object AccessRuleJson {
             }
             else -> throw IllegalArgumentException("Unknown AccessValue type: $type.")
         }
-    }
-
-    private fun parseScalar(node: JsonNode, valueType: AccessValueType): Any = when (valueType) {
-        AccessValueType.STRING -> {
-            require(node.isString) { "Expected string literal for STRING attribute, got ${node.nodeType}." }
-            node.asString()
-        }
-        AccessValueType.INT -> {
-            require(node.isIntegralNumber && node.canConvertToInt()) {
-                "Expected 32-bit integer literal for INT attribute, got ${node.nodeType}."
-            }
-            node.intValue()
-        }
-        AccessValueType.LONG -> {
-            require(node.isIntegralNumber && node.canConvertToLong()) {
-                "Expected 64-bit integer literal for LONG attribute, got ${node.nodeType}."
-            }
-            node.longValue()
-        }
-        AccessValueType.BOOLEAN -> {
-            require(node.isBoolean) { "Expected boolean literal for BOOLEAN attribute, got ${node.nodeType}." }
-            node.booleanValue()
-        }
-    }
-
-    private fun parseOperator(wire: String): AccessOperator =
-        requireNotNull(WireNames.entryOf<AccessOperator>(wire)) { "Unknown AccessOperator: $wire." }
-
-    private fun parseValueType(wire: String): AccessValueType =
-        requireNotNull(WireNames.entryOf<AccessValueType>(wire)) { "Unknown AccessValueType: $wire." }
-
-    private fun JsonNode.requireChild(field: String): JsonNode {
-        val child = get(field)
-        require(child != null && !child.isMissingNode && !child.isNull) {
-            "Missing required field '$field'."
-        }
-        return child
-    }
-
-    private fun JsonNode.requireText(field: String): String {
-        val child = requireChild(field)
-        require(child.isString) { "Field '$field' must be a JSON string, not ${child.nodeType}." }
-        return child.asString()
     }
 
     /**

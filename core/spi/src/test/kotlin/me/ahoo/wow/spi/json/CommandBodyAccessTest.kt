@@ -22,12 +22,14 @@ import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
+import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.MapperFeature
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
@@ -169,6 +171,44 @@ class CommandBodyAccessTest {
     }
 
     data class Priced(val a: String, val price: Money)
+
+    /** A body whose getter-only collection/map has no backing field of its own name (Jackson setterless getter). */
+    class GetterOnlyContainers(
+        private val backingList: MutableList<String> = mutableListOf(),
+        private val backingMap: MutableMap<String, Int> = linkedMapOf(),
+    ) {
+        val items: MutableList<String> get() = backingList
+        val counts: MutableMap<String, Int> get() = backingMap
+    }
+
+    /** A body whose getter-only list is computed (immutable). */
+    data class ComputedList(val a: String) {
+        val tags: List<String> get() = listOf(a)
+    }
+
+    @Test
+    fun `getter-only containers are read only when USE_GETTERS_AS_SETTERS is enabled`() {
+        val json = """{"items":["apple"],"counts":{"k":1}}"""
+        // Jackson 3 disables USE_GETTERS_AS_SETTERS by default: neither WowJson, CommandBodyJson nor JsonNames reads them.
+        val defaultDecoded = WowJson.mapper.readValue(json, GetterOnlyContainers::class.java)
+        defaultDecoded.items.assert().isEmpty()
+        defaultDecoded.counts.assert().isEmpty()
+        CommandBodyJson.text(GetterOnlyContainers(mutableListOf("apple"), linkedMapOf("k" to 1)))
+            .assert().isEqualTo("{}")
+        CommandBodyJson.text(ComputedList("a")).assert().isEqualTo("""{"a":"a"}""")
+        JsonNames(WowJson.mapper).of(GetterOnlyContainers::class.java).assert()
+            .doesNotContain("items", "counts")
+        JsonNames(WowJson.mapper).of(ComputedList::class.java).assert()
+            .contains("a").doesNotContain("tags")
+
+        // When a custom mapper enables USE_GETTERS_AS_SETTERS, Jackson reads getter-only collections/maps and JsonNames agrees.
+        val getterSetterMapper = WowJson.builder().enable(MapperFeature.USE_GETTERS_AS_SETTERS).build()
+        val enabledDecoded = getterSetterMapper.readValue(json, GetterOnlyContainers::class.java)
+        enabledDecoded.items.assert().containsExactly("apple")
+        enabledDecoded.counts.assert().isEqualTo(mapOf("k" to 1))
+        JsonNames(getterSetterMapper).of(GetterOnlyContainers::class.java).assert()
+            .contains("items", "counts")
+    }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
