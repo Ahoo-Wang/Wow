@@ -151,17 +151,24 @@ private const val SPREAD_INIT = "state.count = 0L; state.mean = 0.0; state.squar
 /** Where [SPREAD_MAP] reads the double of an entry, a number's doc value. */
 private const val VALUE_OF_ENTRY = "VALUE_OF_ENTRY"
 
-private const val SIGNED_VALUE = "entry.doubleValue()"
+/**
+ * An `unsigned_long`'s doc value is the signed long of its bits: convert values >= 2^63 to the nearest binary64
+ * without double rounding by shifting right one bit with a sticky LSB before widening and multiplying by 2.0.
+ */
+private fun unsignedLongToDouble(bits: String): String =
+    "$bits < 0L ? (double) (($bits >>> 1) | ($bits & 1L)) * 2.0 : (double) $bits"
 
-/** An `unsigned_long`'s doc value is the signed long of its bits: one past 2^63 - 1 is 2^64 more than that. */
-private const val UNSIGNED_VALUE = "entry.longValue() < 0L ? entry.doubleValue() + 18446744073709551616.0 : entry.doubleValue()"
+private val UNSIGNED_VALUE =
+    "long bits = entry.longValue(); double number = ${unsignedLongToDouble("bits")};"
+
+private const val SIGNED_VALUE = "double number = entry.doubleValue();"
 
 /** Each value the document has, as `extended_stats` reads them: none of an unmapped field, or of one it lacks. */
 private const val SPREAD_MAP = """if (doc.containsKey(params.field)) {
     def entries = doc[params.field];
     for (int i = 0; i < entries.size(); i++) {
         Number entry = (Number) entries.get(i);
-        double number = $VALUE_OF_ENTRY;
+        $VALUE_OF_ENTRY
         long count = (long) state.count + 1L;
         double before = number - (double) state.mean;
         double mean = (double) state.mean + before / count;
@@ -312,8 +319,8 @@ internal class RuntimeExpressionCompiler(private val admitted: AdmittedQuery<*>)
             // Elasticsearch runtime_mappings expose unsigned_long doc values as a List without the `.value` shortcut.
             source.append("def $raw=doc[$fieldVariable].get(0);")
             source.append("if ($raw instanceof Number) {")
-            source.append("Number u$id=(Number)$raw;")
-            source.append("double $candidate=${UNSIGNED_VALUE.replace("entry", "u$id")};")
+            source.append("long b$id=((Number)$raw).longValue();")
+            source.append("double $candidate=${unsignedLongToDouble("b$id")};")
             source.append("if(Double.isFinite($candidate)){$value=$candidate;}")
             source.append("}")
         } else {
@@ -391,10 +398,7 @@ internal fun canonicalFloatRuntimeField(physicalPath: String): RuntimeField = Ru
 }
 
 private const val CANONICAL_FLOAT_SCRIPT = """String field = params.field;
-if (doc.containsKey(field)) {
-    def entries = doc[field];
-    for (int i = 0; i < entries.size(); i++) {
-        double value = ((Number) entries.get(i)).doubleValue();
-        if (Double.isFinite(value)) { emit(value + 0.0); }
-    }
+if (doc.containsKey(field) && doc[field].size() == 1) {
+    double value = ((Number) doc[field].value).doubleValue();
+    if (Double.isFinite(value)) { emit(value + 0.0); }
 }"""

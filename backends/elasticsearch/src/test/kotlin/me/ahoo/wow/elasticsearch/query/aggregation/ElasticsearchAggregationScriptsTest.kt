@@ -217,7 +217,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
             metric.initScript().text().assert().contains("state.count = 0L", "state.mean = 0.0", "state.squares = 0.0")
             metric.mapScript().text().assert()
                 .contains("doc.containsKey(params.field)", "double number = entry.doubleValue();")
-                .doesNotContain("VALUE_OF_ENTRY", "amount", UNSIGNED_RANGE)
+                .doesNotContain("VALUE_OF_ENTRY", "amount", ">>> 1")
             metric.combineScript().text().assert().isEqualTo("return state;")
             // A null fails the bucket script that reads it: no value at all answers 0, beside a value count of 0.
             metric.reduceScript().text().assert().contains("shard != null", "count == 0L ? 0.0 : squares / count")
@@ -240,7 +240,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
         numeric(schema, ofField).unsigned.assert().isFalse()
         numeric(unsigned, ofField).unsigned.assert().isTrue()
         numeric(unsigned, ofField).spread().mapScript().text().assert()
-            .contains("entry.longValue() < 0L ? entry.doubleValue() + $UNSIGNED_RANGE : entry.doubleValue()")
+            .contains("bits < 0L ? (double) ((bits >>> 1) | (bits & 1L)) * 2.0 : (double) bits")
         // What a runtime field computes is a double already.
         val computed = aggregationQuery { stddev(field("amount") * constant(2.0), "deviation") }
         numeric(unsigned, computed).unsigned.assert().isFalse()
@@ -332,10 +332,5 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
             maximumExpression(depth - 1),
             maximumExpression(depth - 1)
         )
-    }
-
-    private companion object {
-        /** 2^64, what a signed long lacks of the `unsigned_long` whose bits it shows as a negative number. */
-        const val UNSIGNED_RANGE = "18446744073709551616.0"
     }
 }

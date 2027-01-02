@@ -25,12 +25,9 @@ import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
-import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 
 /** Which integer columns' SUM and AVG accumulate wide, and which stay native under a bound on a group's rows. */
 class ClickHouseIntegerSumSqlTest {
@@ -45,12 +42,12 @@ class ClickHouseIntegerSumSqlTest {
     }
 
     @Test
-    fun `a wider column should accumulate in twice its bits and a 256-bit one refuses SUM while widening AVG`() {
+    fun `a wider column should accumulate in twice its bits and a 256-bit one guards SUM while widening AVG`() {
         compile("i64", AggregationFunction.SUM).assert().contains("sumOrNull(toInt128(`i64`)) AS __m0")
             .doesNotContain("__rows")
         compile("u128", AggregationFunction.AVG).assert().contains("avgOrNull(toInt256(`u128`)) AS __m0")
-        assertThrows<QuerySchemaValidationException> { compile("i256", AggregationFunction.SUM) }
-            .violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
+        compile("i256", AggregationFunction.SUM).assert()
+            .contains("sumOrNull(`i256`) AS __m0", "HAVING throwIf(", "overflowed 256-bit integer SUM")
         compile("i256", AggregationFunction.AVG).assert().contains("avgOrNull(toFloat64(`i256`)) AS __m0")
     }
 

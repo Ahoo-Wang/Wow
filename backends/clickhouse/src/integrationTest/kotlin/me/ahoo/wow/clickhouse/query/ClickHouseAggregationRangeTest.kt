@@ -33,12 +33,9 @@ import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
-import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
-import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
@@ -79,21 +76,15 @@ class ClickHouseAggregationRangeTest {
     }
 
     @Test
-    fun `the sum of Int256 values should be refused while AVG widens to Float64`(): Unit = runBlocking {
-        val failure = aggregate("range_int256", "Int256", listOf("-3", "1")).exceptionOrNull()
-        (failure as QuerySchemaValidationException).violation.assert()
-            .isInstanceOf(QueryViolation.StorageUnsupported::class.java)
-        val avg = aggregate(
-            "range_int256_avg",
-            "Int256",
-            listOf("-3", "1"),
-            listOf(
-                AggregationMetric.Numeric(AggregationFunction.AVG, AggregationExpression.Field(AMOUNT), "mean"),
-                AggregationMetric.Count("count"),
-            ),
-        ).getOrThrow()
-        avg.path("mean").doubleValue().assert().isEqualTo(-1.0)
-    }
+    fun `the sum of Int256 values stays exact when in range and fails on overflow while AVG widens to Float64`(): Unit =
+        runBlocking {
+            val row = aggregate("range_int256", "Int256", listOf("-3", "1")).getOrThrow()
+            row.path("total").decimalValue().assert().isEqualByComparingTo(BigDecimal("-2"))
+            row.path("mean").doubleValue().assert().isEqualTo(-1.0)
+            val max = BigInteger.TWO.pow(255).subtract(BigInteger.ONE).toString()
+            aggregate("range_int256_overflow", "Int256", listOf(max, "1")).exceptionOrNull().assert()
+                .isInstanceOf(QueryExecutionException::class.java)
+        }
 
     @Test
     fun `the sum and the mean of Decimal values past 128 bits should be exact`(): Unit = runBlocking {
@@ -234,9 +225,8 @@ class ClickHouseAggregationRangeTest {
             metrics = listOf(sumMetric),
             having = HavingExpression.Condition.of("total", ComparisonOperator.GT, boundary),
         )
-        assertThrows<QuerySchemaValidationException> {
-            single.backend.aggregate(QueryAdmission.Trusted.aggregate(sumQuery, single.schema())).toList()
-        }.violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
+        single.backend.aggregate(QueryAdmission.Trusted.aggregate(sumQuery, single.schema())).toList()
+            .assert().hasSize(1)
     }
 
     @Test

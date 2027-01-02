@@ -30,18 +30,15 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.NumericArithmetic
-import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
-import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.TimeUnit
 
 /**
  * Unit SQL and schema-adapter tests for ClickHouse query correctness:
  * - TERMS over UUID/Enum columns using string comparison order and nullable missingKey type alignment;
- * - 256-bit integer SUM refusal vs AVG Float64 promotion;
+ * - 256-bit integer SUM overflow guards vs AVG Float64 promotion;
  * - ungrouped constant Derived metric non-empty inner SELECT;
  * - honest Float64 AVG rounding across all integer widths;
  * - epoch date-function range guards across time units and timezones.
@@ -88,23 +85,36 @@ class ClickHouseQueryCorrectnessTest {
     }
 
     @Test
-    fun `256-bit integer SUM is refused while AVG widens to Float64 and MIN MAX stay exact`() {
+    fun `256-bit integer SUM emits exact limb overflow guards while AVG widens to Float64 and MIN MAX stay exact`() {
         listOf("i256", "u256").forEach { col ->
-            val sumFailure = assertThrows<QuerySchemaValidationException> {
-                compile(
-                    AggregationQuery(
-                        metrics = listOf(
-                            AggregationMetric.Numeric(
-                                AggregationFunction.SUM,
-                                AggregationExpression.Field(QueryField(col)),
-                                "total",
-                            ),
+            val sumSql = compile(
+                AggregationQuery(
+                    metrics = listOf(
+                        AggregationMetric.Numeric(
+                            AggregationFunction.SUM,
+                            AggregationExpression.Field(QueryField(col)),
+                            "total",
                         ),
                     ),
-                )
-            }
-            sumFailure.violation.assert().describedAs(col)
-                .isInstanceOf(QueryViolation.StorageUnsupported::class.java)
+                ),
+            )
+            sumSql.assert().describedAs(col)
+                .contains("sumOrNull(`$col`) AS __m0", "HAVING throwIf(", "overflowed 256-bit integer SUM")
+
+            val filteredSumSql = compile(
+                AggregationQuery(
+                    metrics = listOf(
+                        AggregationMetric.Numeric(
+                            AggregationFunction.SUM,
+                            AggregationExpression.Field(QueryField(col)),
+                            "filteredTotal",
+                            me.ahoo.wow.api.query.EqualFilter(QueryField("tenant_id"), "t1"),
+                        ),
+                    ),
+                ),
+            )
+            filteredSumSql.assert().describedAs("$col filtered")
+                .contains("sumIfOrNull(`$col`", "if(ifNull(", "overflowed 256-bit integer SUM")
 
             compile(
                 AggregationQuery(
@@ -217,8 +227,8 @@ class ClickHouseQueryCorrectnessTest {
     }
 
     @Test
-    fun `date-bucketing epoch guards handle unsigned wide integers and sub-hour DST margins`() {
-        // UInt256 epoch compares in UInt256; UInt64 nanoseconds widens to Int128; Lord Howe adds 1h lower margin.
+    fun `date-bucketing epoch guards handle unsigned wide integers and keep representable fractional-DST buckets`() {
+        // UInt256 epoch compares in UInt256; UInt64 nanoseconds widens to Int128; Lord Howe keeps 1900-01-01T00:00Z.
         val u256Sql = compile(
             AggregationQuery(
                 groupBy = listOf(
@@ -244,7 +254,7 @@ class ClickHouseQueryCorrectnessTest {
         )
         u64NsSql.assert()
             .contains("toInt64(intDiv(toInt128(`u64_ns`), 1000000)")
-            .contains("toInt256(`u64_ns`) < toInt256('-2208985200000000000')")
+            .contains("toInt256(`u64_ns`) < toInt256('-2208988800000000000')")
     }
 
     private fun compile(query: AggregationQuery, window: GroupWindow = GroupWindow.All): String {

@@ -99,56 +99,77 @@ class ElasticsearchQueryCorrectnessIntegrationTest {
             val type = AggregateType(ElasticsearchFixture.newContext(), "unsigned")
             val indexName = ElasticsearchFixture.names.snapshots(type.context, type.name)
             createSnapshotIndex(indexName, """{"big": {"type": "unsigned_long"}}""")
-            listOf("d1" to "9223372036854775808", "d2" to "18446744073709551615", "d3" to "100").forEach { (id, v) ->
+            listOf(
+                "d1" to "9223372036854775808",
+                "d2" to "18446744073709551615",
+                "d3" to "100",
+                "d_tie_down" to "9223372036854776832",
+                "d_above_half" to "9223372036854776833",
+                "d_tie_up" to "9223372036854778880",
+            ).forEach { (id, v) ->
                 val body = """{"aggregate_id":"$id","tenant_id":"t1","version":1,"deleted":false,"state":{"big":$v}}"""
                 indexRawJson(indexName, id, body)
             }
             val declaration = querySchema { field("state.big") { types(QueryValueType.INTEGER) } }
             val (schema, backend) = bindSnapshot(type, declaration)
             val bigField = AggregationExpression.Field(QueryField("state.big"))
-
-            backend.list(
-                QueryAdmission.Trusted.list(ListQuery(ExpressionFilter(bigField, ComparisonOperator.GT, 0.0)), schema)
-            )
-                .toList().map { it.path("aggregateId").asString() }.assert().containsExactlyInAnyOrder("d1", "d2", "d3")
-            backend.list(
-                QueryAdmission.Trusted.list(
-                    ListQuery(ExpressionFilter(bigField, ComparisonOperator.GTE, 9.0e18)),
-                    schema
-                )
-            )
-                .toList().map { it.path("aggregateId").asString() }.assert().containsExactlyInAnyOrder("d1", "d2")
-
-            val row = backend.aggregate(
-                QueryAdmission.Trusted.aggregate(
-                    AggregationQuery(
-                        metrics = listOf(
-                            AggregationMetric.Numeric(
-                                AggregationFunction.MIN,
-                                AggregationExpression.Binary(
-                                    AggregationExpressionOperator.ADD,
-                                    bigField,
-                                    AggregationExpression.Constant(0.0)
-                                ),
-                                "minVal",
-                            ),
-                            AggregationMetric.Numeric(
-                                AggregationFunction.MAX,
-                                AggregationExpression.Binary(
-                                    AggregationExpressionOperator.MULTIPLY,
-                                    bigField,
-                                    AggregationExpression.Constant(1.0)
-                                ),
-                                "maxVal",
-                            ),
-                        ),
-                    ),
-                    schema,
-                ),
-            ).toList().single()
-            row.path("minVal").asDouble().assert().isEqualTo(100.0)
-            row.path("maxVal").asDouble().assert().isGreaterThan(1.8e19)
+            assertUnsignedLongFiltersAndRounding(backend, schema, bigField)
         }
+
+    private suspend fun assertUnsignedLongFiltersAndRounding(
+        backend: me.ahoo.wow.query.backend.QueryBackend,
+        schema: me.ahoo.wow.query.schema.QueryModelSchema,
+        bigField: AggregationExpression.Field,
+    ) {
+        backend.list(
+            QueryAdmission.Trusted.list(ListQuery(ExpressionFilter(bigField, ComparisonOperator.GT, 0.0)), schema),
+        ).toList().map { it.path("aggregateId").asString() }.assert()
+            .containsExactlyInAnyOrder("d1", "d2", "d3", "d_tie_down", "d_above_half", "d_tie_up")
+        // 2^63 + 1025 (9223372036854776833) rounds to 2^63 + 2048 (9223372036854777856.0) without double rounding,
+        // while 2^63 + 1024 ties to even (2^63 = 9223372036854775808.0).
+        backend.list(
+            QueryAdmission.Trusted.list(
+                ListQuery(ExpressionFilter(bigField, ComparisonOperator.GT, 9223372036854775808.0)),
+                schema,
+            ),
+        ).toList().map { it.path("aggregateId").asString() }.assert()
+            .containsExactlyInAnyOrder("d2", "d_above_half", "d_tie_up")
+
+        val addZero = AggregationExpression.Binary(
+            AggregationExpressionOperator.ADD,
+            bigField,
+            AggregationExpression.Constant(0.0),
+        )
+        val mulOne = AggregationExpression.Binary(
+            AggregationExpressionOperator.MULTIPLY,
+            bigField,
+            AggregationExpression.Constant(1.0),
+        )
+        val row = backend.aggregate(
+            QueryAdmission.Trusted.aggregate(
+                AggregationQuery(
+                    filter = EqualFilter(QueryField("aggregateId"), "d_above_half"),
+                    metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MAX, addZero, "rounded")),
+                ),
+                schema,
+            ),
+        ).toList().single()
+        row.path("rounded").asDouble().assert().isEqualTo(9223372036854777856.0)
+
+        val bounds = backend.aggregate(
+            QueryAdmission.Trusted.aggregate(
+                AggregationQuery(
+                    metrics = listOf(
+                        AggregationMetric.Numeric(AggregationFunction.MIN, addZero, "minVal"),
+                        AggregationMetric.Numeric(AggregationFunction.MAX, mulOne, "maxVal"),
+                    ),
+                ),
+                schema,
+            ),
+        ).toList().single()
+        bounds.path("minVal").asDouble().assert().isEqualTo(100.0)
+        bounds.path("maxVal").asDouble().assert().isEqualTo(18446744073709551616.0)
+    }
 
     private suspend fun bindSnapshot(type: AggregateType, declaration: QuerySchemaDeclaration) =
         ElasticsearchSnapshotQueries(client, ElasticsearchFixture.names).let { queries ->
@@ -386,4 +407,57 @@ class ElasticsearchQueryCorrectnessIntegrationTest {
             Triple(2.0, 1L, 7.0),
         )
     }
+
+    @Test
+    fun `float arrays with more than 100 distinct values group and count natively without hitting script emit caps`(): Unit =
+        runBlocking {
+            val type = AggregateType(ElasticsearchFixture.newContext(), "float_array")
+            val indexName = ElasticsearchFixture.names.snapshots(type.context, type.name)
+            createSnapshotIndex(indexName, """{"scores": {"type": "double"}}""")
+            val values = (0..149).map { "$it.0" }
+            indexRawJson(
+                indexName,
+                "a1",
+                """{"aggregate_id":"a1","tenant_id":"t1","version":1,"deleted":false,""" +
+                    """"state":{"scores":[${values.joinToString(",")}]}}""",
+            )
+            val declaration = querySchema {
+                field("state.scores") {
+                    kind(me.ahoo.wow.api.query.QueryValueKind.ARRAY)
+                    items { types(QueryValueType.DECIMAL) }
+                }
+            }
+            val (schema, backend) = bindSnapshot(type, declaration)
+            val rows = backend.aggregate(
+                QueryAdmission.Trusted.aggregate(
+                    AggregationQuery(
+                        groupBy = listOf(AggregationGroup.Terms(QueryField("state.scores"), "score")),
+                        metrics = listOf(AggregationMetric.Count("n")),
+                        sort = listOf(Sort(QueryField("score"), Sort.Direction.ASC)),
+                        limit = 200,
+                    ),
+                    schema,
+                ),
+                GroupWindow.First(200),
+            ).toList()
+            rows.size.assert().isEqualTo(150)
+            rows.first().path("score").asDouble().assert().isEqualTo(0.0)
+            rows.last().path("score").asDouble().assert().isEqualTo(149.0)
+
+            val distinct = backend.aggregate(
+                QueryAdmission.Trusted.aggregate(
+                    AggregationQuery(
+                        metrics = listOf(
+                            AggregationMetric.DistinctCount(
+                                AggregationExpression.Field(QueryField("state.scores")),
+                                "d",
+                            ),
+                        ),
+                    ),
+                    schema,
+                ),
+                GroupWindow.All,
+            ).toList().single()
+            distinct.path("d").asLong().assert().isEqualTo(150L)
+        }
 }

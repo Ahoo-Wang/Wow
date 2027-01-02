@@ -375,8 +375,9 @@ private val IEEE_FLOATING_STORAGE_TYPES: Set<String> = setOf(
 )
 
 /**
- * Returns [field]'s physical path, or a request-local canonical double runtime field when Elasticsearch stores it as
- * an IEEE-754 float (`double`, `float`, `half_float`) so `-0.0` and `+0.0` merge before bucketing or cardinality.
+ * Returns [field]'s physical path, or a request-local canonical double runtime field when Elasticsearch stores a
+ * single-valued IEEE-754 float (`double`, `float`, `half_float`) so `-0.0` and `+0.0` merge before bucketing or
+ * cardinality without risking Elasticsearch's 100-value runtime-script emit cap on multi-valued arrays.
  */
 internal fun canonicalFloatField(
     field: QueryField<*>,
@@ -384,9 +385,10 @@ internal fun canonicalFloatField(
     admitted: AdmittedQuery<*>,
     runtimeMappings: MutableMap<String, RuntimeField>,
 ): String {
+    val resolved = admitted.field(field)
     val physicalPath = admitted.physicalPath(field)
-    val floating = admitted.field(field).storageTypes?.any { it.value in IEEE_FLOATING_STORAGE_TYPES } == true
-    if (!floating) return physicalPath
+    val floating = resolved.storageTypes?.any { it.value in IEEE_FLOATING_STORAGE_TYPES } == true
+    if (!floating || resolved.cardinality != QueryCardinality.SINGLE) return physicalPath
     runtimeMappings[runtimeFieldName] = canonicalFloatRuntimeField(physicalPath)
     return runtimeFieldName
 }

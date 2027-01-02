@@ -46,9 +46,7 @@ import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
-import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
-import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -232,7 +230,7 @@ class ClickHouseQueryCorrectnessIntegrationTest {
     }
 
     @Test
-    fun `Int256 and UInt256 refuse SUM while AVG avoids mod 2^256 wrap and MIN MAX remain exact`(): Unit =
+    fun `Int256 and UInt256 SUM stay exact when in range and refuse wrap while AVG avoids mod 2^256 wrap`(): Unit =
         runBlocking {
             val table = "ch_int256_overflow"
             ClickHouseContainers.execute("DROP TABLE IF EXISTS $db.$table")
@@ -241,35 +239,53 @@ class ClickHouseQueryCorrectnessIntegrationTest {
                     "ENGINE = MergeTree ORDER BY id",
             )
             val maxI256 = BigInteger.TWO.pow(255).subtract(BigInteger.ONE)
+            val minI256 = BigInteger.TWO.pow(255).negate()
             val maxU256 = BigInteger.TWO.pow(256).subtract(BigInteger.ONE)
             ClickHouseContainers.execute(
-                "INSERT INTO $db.$table VALUES ('r1', 't1', $maxI256, $maxU256), ('r2', 't1', $maxI256, $maxU256)",
+                "INSERT INTO $db.$table VALUES " +
+                    "('r1', 't_ovf', $maxI256, $maxU256), ('r2', 't_ovf', $maxI256, $maxU256), " +
+                    "('r3', 't_neg_ovf', $minI256, 0), ('r4', 't_neg_ovf', -1, 0), " +
+                    "('r5', 't_cancel', $maxI256, $maxU256), ('r6', 't_cancel', $maxI256, 0), " +
+                    "('r7', 't_cancel', ${maxI256.negate()}, 0)",
             )
             val bound = bind(datasetOf(table, nonNullInts = listOf("i256", "u256")))
             assertInt256Metrics(bound, "i256", maxI256)
             assertInt256Metrics(bound, "u256", maxU256)
+            assertThrows<QueryExecutionException> {
+                sumInt256(bound, "t_neg_ovf", "i256")
+            }.message.assert().contains("overflowed 256-bit integer SUM")
         }
 
-    private suspend fun assertInt256Metrics(bound: BoundDataset, col: String, expectedMax: BigInteger) {
+    private suspend fun sumInt256(bound: BoundDataset, tenant: String, col: String): BigInteger {
         val sumQuery = AggregationQuery(
+            filter = EqualFilter(QueryField("tenant_id"), tenant),
             metrics = listOf(
                 AggregationMetric.Numeric(
                     AggregationFunction.SUM,
                     AggregationExpression.Field(QueryField(col)),
-                    "total"
+                    "total",
                 ),
             ),
         )
-        assertThrows<QuerySchemaValidationException> {
-            bound.backend.aggregate(QueryAdmission.Trusted.aggregate(sumQuery, bound.schema), GroupWindow.All).toList()
-        }.violation.assert().describedAs(col).isInstanceOf(QueryViolation.StorageUnsupported::class.java)
+        return bound.backend.aggregate(QueryAdmission.Trusted.aggregate(sumQuery, bound.schema), GroupWindow.All)
+            .toList().single().path("total").bigIntegerValue()
+    }
+
+    private suspend fun assertInt256Metrics(bound: BoundDataset, col: String, expectedMax: BigInteger) {
+        assertThrows<QueryExecutionException> {
+            sumInt256(bound, "t_ovf", col)
+        }.message.assert().describedAs(col).contains("overflowed 256-bit integer SUM")
+
+        // Exact sum at the 256-bit boundary (including cancelling intermediate wrap on Int256) stays exact.
+        sumInt256(bound, "t_cancel", col).assert().describedAs("$col cancel").isEqualTo(expectedMax)
 
         val avgQuery = AggregationQuery(
+            filter = EqualFilter(QueryField("tenant_id"), "t_ovf"),
             metrics = listOf(
                 AggregationMetric.Numeric(
                     AggregationFunction.AVG,
                     AggregationExpression.Field(QueryField(col)),
-                    "mean"
+                    "mean",
                 ),
                 AggregationMetric.Numeric(AggregationFunction.MAX, AggregationExpression.Field(QueryField(col)), "hi"),
             ),
@@ -412,6 +428,11 @@ class ClickHouseQueryCorrectnessIntegrationTest {
         epochPart(bound, "t_2299_sh", "epoch_s", "Asia/Shanghai").single().path("hr").asInt().assert().isEqualTo(23)
         epochHist(bound, "t_2299", "epoch_s", "UTC", AggregationDateUnit.DAY).single()
             .path("bucket").asLong().assert().isEqualTo(Instant.parse("2299-12-31T00:00:00Z").toEpochMilli())
+        // Representable 1900 boundary in a fractional-DST zone (Australia/Lord_Howe was +10:00 in 1900).
+        epochHist(bound, "t_1900_lh", "epoch_s", "Australia/Lord_Howe", AggregationDateUnit.HOUR).single()
+            .path("bucket").asLong().assert().isEqualTo(Instant.parse("1900-01-01T00:00:00Z").toEpochMilli())
+        epochHist(bound, "t_1900_lh", "epoch_s", "Australia/Lord_Howe", AggregationDateUnit.MINUTE).single()
+            .path("bucket").asLong().assert().isEqualTo(Instant.parse("1900-01-01T00:30:00Z").toEpochMilli())
     }
 
     private suspend fun loadEpochBoundsDataset(): BoundDataset {
@@ -425,6 +446,7 @@ class ClickHouseQueryCorrectnessIntegrationTest {
         val rows = listOf(
             epochRow("y1899", "t_1899", Instant.parse("1899-12-31T23:59:59Z")),
             epochRow("y1900_utc", "t_1900", Instant.parse("1900-01-01T00:00:00Z")),
+            epochRow("y1900_lh", "t_1900_lh", Instant.parse("1900-01-01T00:30:00Z")),
             epochRow("y1900_ny", "t_1900_ny", Instant.parse("1900-01-01T05:00:00Z")),
             epochRow("y2299_sh", "t_2299_sh", Instant.parse("2299-12-31T15:59:59Z")),
             epochRow("y2299_utc", "t_2299", Instant.parse("2299-12-31T23:59:59Z")),

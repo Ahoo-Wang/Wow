@@ -13,14 +13,12 @@
 
 package me.ahoo.wow.clickhouse.query
 
-import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.schema.Temporal
 import java.math.BigInteger
-import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -44,7 +42,6 @@ internal object ClickHouseEpochBounds {
     private const val UTC_MAX_MILLI: Long = 10_413_791_999_999L
 
     private const val NANOS_PER_MILLI: Long = 1_000_000L
-    private const val MILLIS_PER_SECOND: Long = 1_000L
     private const val UINT256: String = "UInt256"
 
     /**
@@ -61,7 +58,6 @@ internal object ClickHouseEpochBounds {
                 group.field,
                 group.alias,
                 group.effectiveTimeZone(),
-                wallClockMarginSeconds(group),
                 admitted,
                 compiler,
             )
@@ -69,7 +65,6 @@ internal object ClickHouseEpochBounds {
                 group.field,
                 group.alias,
                 group.effectiveTimeZone(),
-                0L,
                 admitted,
                 compiler,
             )
@@ -77,28 +72,17 @@ internal object ClickHouseEpochBounds {
         }
     }
 
-    private fun wallClockMarginSeconds(group: AggregationGroup.DateHistogram): Long {
-        val zone = group.effectiveTimeZone()
-        val unitDuration = when (group.unit) {
-            AggregationDateUnit.HOUR -> Duration.ofHours(1)
-            AggregationDateUnit.MINUTE -> Duration.ofMinutes(1)
-            else -> return 0L
-        }
-        return if (zone.shiftsByWhole(unitDuration)) 0L else unitDuration.seconds
-    }
-
     private fun groupGuard(
         field: QueryField<*>,
         alias: String,
         timeZone: String,
-        lowerMarginSeconds: Long,
         admitted: AdmittedQuery<AggregationQuery>,
         compiler: ClickHouseFilterCompiler,
     ): Pair<String, String>? {
         val typed = compiler.columnOf(field)
         if (typed.temporal) return null
         val epoch = admitted.field(field).temporal as? Temporal.Epoch ?: return null
-        val (minRaw, maxRaw) = rawRange(epoch.timeUnit, ZoneId.of(timeZone), lowerMarginSeconds)
+        val (minRaw, maxRaw) = rawRange(epoch.timeUnit, ZoneId.of(timeZone))
         val col = compiler.column(field)
         val check = if (typed.baseType == UINT256) {
             if (minRaw > BigInteger.ZERO) {
@@ -113,10 +97,10 @@ internal object ClickHouseEpochBounds {
         return check to message
     }
 
-    internal fun rawRange(unit: TimeUnit, zone: ZoneId, lowerMarginSeconds: Long = 0L): Pair<BigInteger, BigInteger> {
+    internal fun rawRange(unit: TimeUnit, zone: ZoneId): Pair<BigInteger, BigInteger> {
         val localMinMilli = ZonedDateTime.of(LOCAL_MIN, zone).withLaterOffsetAtOverlap().toInstant().toEpochMilli()
         val localMaxMilli = ZonedDateTime.of(LOCAL_MAX, zone).withEarlierOffsetAtOverlap().toInstant().toEpochMilli()
-        val minMilli = maxOf(UTC_MIN_MILLI, localMinMilli) + lowerMarginSeconds * MILLIS_PER_SECOND
+        val minMilli = maxOf(UTC_MIN_MILLI, localMinMilli)
         val maxMilli = minOf(UTC_MAX_MILLI, localMaxMilli)
         val perUnitNanos = unit.toNanos(1)
         return when {

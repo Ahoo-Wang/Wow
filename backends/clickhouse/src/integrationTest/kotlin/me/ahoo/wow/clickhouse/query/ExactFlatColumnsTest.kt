@@ -52,16 +52,13 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
-import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.TestInstance
-import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
@@ -141,25 +138,13 @@ class ExactFlatColumnsTest {
                     // Nor does the number take the state's other columns with it.
                     rows.map { it.path("status").asString() }.assert().isEqualTo(List(COPIES) { "OPEN" })
                     val field = AggregationExpression.Field(QueryField(property))
-                    if (property in INTEGERS) {
-                        // BigInteger flat columns are Int256: MAX stays exact while unprovable 256-bit SUM is refused.
-                        val row = metrics(
-                            "held-$at",
-                            AggregationMetric.Numeric(AggregationFunction.MAX, field, "max"),
-                        )
-                        row.path("max").asString().assert().isEqualTo(plain(exact))
-                        assertThrows<QuerySchemaValidationException> {
-                            metrics("held-$at", AggregationMetric.Numeric(AggregationFunction.SUM, field, "sum"))
-                        }.violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
-                    } else {
-                        val row = metrics(
-                            "held-$at",
-                            AggregationMetric.Numeric(AggregationFunction.SUM, field, "sum"),
-                            AggregationMetric.Numeric(AggregationFunction.MAX, field, "max"),
-                        )
-                        row.path("sum").asString().assert().isEqualTo(plain(exact * COPIES.toBigDecimal()))
-                        row.path("max").asString().assert().isEqualTo(plain(exact))
-                    }
+                    val row = metrics(
+                        "held-$at",
+                        AggregationMetric.Numeric(AggregationFunction.SUM, field, "sum"),
+                        AggregationMetric.Numeric(AggregationFunction.MAX, field, "max"),
+                    )
+                    row.path("sum").asString().assert().isEqualTo(plain(exact * COPIES.toBigDecimal()))
+                    row.path("max").asString().assert().isEqualTo(plain(exact))
                     val equal = EqualFilter(QueryField(property), operand)
                     rows(AndFilter(listOf(TenantIdFilter("held-$at"), equal))).size.assert().isEqualTo(COPIES)
                 }

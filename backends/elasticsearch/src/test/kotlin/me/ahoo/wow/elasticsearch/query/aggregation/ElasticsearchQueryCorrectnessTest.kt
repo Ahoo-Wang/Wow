@@ -55,7 +55,7 @@ internal class ElasticsearchQueryCorrectnessTest : ElasticsearchAggregationCompi
             unsignedSchema,
         )
         requireNotNull(filter.script().script().source()).scriptString().assert()
-            .contains("longValue() < 0L", "18446744073709551616.0")
+            .contains("< 0L ? (double) ((", ">>> 1) | (", "& 1L)) * 2.0")
 
         val plan = compiler.compile(
             aggregationQuery {
@@ -66,7 +66,7 @@ internal class ElasticsearchQueryCorrectnessTest : ElasticsearchAggregationCompi
         )
         plan.runtimeMappings.values.forEach { runtime ->
             requireNotNull(runtime.script()?.source()).scriptString().assert()
-                .contains("longValue() < 0L", "18446744073709551616.0")
+                .contains("< 0L ? (double) ((", ">>> 1) | (", "& 1L)) * 2.0")
         }
     }
 
@@ -179,5 +179,28 @@ internal class ElasticsearchQueryCorrectnessTest : ElasticsearchAggregationCompi
         nativePlan.groupSources[1].value().histogram().field().assert().isEqualTo("scaled")
         (nativePlan.metrics.single() as ElasticsearchAggregationMetric.DistinctCount).field.assert().isEqualTo("qty")
         nativePlan.runtimeMappings.assert().isEmpty()
+    }
+
+    @Test
+    fun `multi-valued float arrays stay on native doc values to avoid runtime-field emit caps`() {
+        val arraySchema = ElasticsearchQuerySchemaAdapterFixtures.bind(
+            ElasticsearchQuerySchemaAdapterFixtures.logical(
+                "scores" to QueryValueSchema(
+                    QueryValueKind.ARRAY,
+                    items = QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.DECIMAL)),
+                ),
+            ),
+            TypeMapping.of { mapping -> mapping.properties("scores") { field -> field.double_ { it } } },
+        )
+        val arrayPlan = compiler.compile(
+            aggregationQuery {
+                terms("scores", "score")
+                distinctCount("scores", "uniqueScores")
+            },
+            arraySchema,
+        )
+        arrayPlan.runtimeMappings.assert().isEmpty()
+        arrayPlan.groupSources.single().value().terms().field().assert().isEqualTo("scores")
+        (arrayPlan.metrics.single() as ElasticsearchAggregationMetric.DistinctCount).field.assert().isEqualTo("scores")
     }
 }

@@ -50,9 +50,10 @@ import java.time.Duration
  * alias of the query ([ClickHouseTable.ownName]): a column or an alias named like one is never replaced by it. HAVING
  * compares a metric as ClickHouse computed it (exactly or in doubles), and a NULL metric satisfies no comparison, as
  * the protocol says. A metric is its
- * exact value or the query fails: SUM and AVG of an integer column up to 128 bits and of a `Decimal` of up to 38 digits
- * never wrap (256-bit integer SUM is refused and AVG widens to `Float64`), and a metric computed in floating point
- * that left the double range fails the statement instead of reaching the result as `NULL`.
+ * exact value or the query fails: SUM of an integer column up to 128 bits widens to a wider integer, 256-bit integer
+ * SUM is guarded against wrap in the inner `HAVING` while AVG widens to `Float64`, a `Decimal` of up to 38 digits
+ * widens to `Decimal256`, and a metric computed in floating point that left the double range fails the statement
+ * instead of reaching the result as `NULL`.
  * Windows and dense fill are the core's (`StorageSupport` RESIDUAL): they never arrive here.
  */
 internal class ClickHouseAggregationCompiler(
@@ -120,7 +121,8 @@ internal class ClickHouseAggregationCompiler(
                 add("$value AS ${ClickHouseSql.identifier(metric.alias)}")
             }
         }
-        val innerHaving = ClickHouseFloatGuards.metricHavingGuards(query, metricNames, filters)
+        val innerHaving = ClickHouseFloatGuards.metricHavingGuards(query, metricNames, filters) +
+            ClickHouseWideSumGuards.havingGuards(query, filters)
         val conditions = query.groupBy.withIndex()
             .filter { (_, group) -> group.dropsMissingKeys() }
             .map { "isNotNull(${groupNames[it.index]})" } +
@@ -403,10 +405,7 @@ internal class ClickHouseAggregationCompiler(
         return when {
             scale != null -> "toDecimal256($native, $scale)"
             column.family == ClickHouseTypeFamily.INTEGER && column.bits() >= MAX_BITS -> when (function) {
-                AggregationFunction.SUM -> throw QueryViolation.StorageUnsupported(
-                    "SUM of a 256-bit integer column",
-                    field,
-                ).rejection()
+                AggregationFunction.SUM -> native
                 else -> "toFloat64($native)"
             }
             column.family == ClickHouseTypeFamily.INTEGER && column.bits() > NARROW_BITS -> accumulated(column, native)
