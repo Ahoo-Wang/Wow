@@ -212,7 +212,7 @@ class InheritedPropertiesTest {
     private fun KotlinCompilation.fragment(): Manifest {
         val file = workingDir.walkTopDown()
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
-        return ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
+        return ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java))
     }
 
     /** The paths of the generated object's own constants. */

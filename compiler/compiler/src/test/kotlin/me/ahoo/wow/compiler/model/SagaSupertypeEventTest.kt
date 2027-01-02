@@ -121,7 +121,7 @@ class SagaSupertypeEventTest {
             val fragment = compilation.workingDir.walkTopDown().first { it.isFile && it.name == "shop-domain.json" }
             val manifest = ManifestTree.read(
                 jacksonObjectMapper().readValue(fragment, Map::class.java),
-                ManifestTree.REFUSE
+                ManifestTree.ReadMode.Strict
             )
             val subscription = manifest.contexts.single().subscriptions.single()
             subscription.name.assert().isEqualTo("StockSaga.onOrder")

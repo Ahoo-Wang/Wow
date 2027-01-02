@@ -38,7 +38,7 @@ class ManifestSchemaInvariantsTest {
     ) {
         val json = MAPPER.writeValueAsString(tree)
         val problems = SCHEMA.validate(json, InputFormat.JSON).map { it.toString() }
-        val read = runCatching { ManifestTree.read(MAPPER.readValue<Map<String, Any?>>(json), ManifestTree.REFUSE) }
+        val read = runCatching { ManifestTree.read(MAPPER.readValue<Map<String, Any?>>(json)) }
         read.isSuccess.assert().describedAs("$name: read ${read.exceptionOrNull()}").isEqualTo(reads)
         problems.isEmpty().assert().describedAs("$name: schema $problems").isEqualTo(reads)
     }
@@ -59,7 +59,7 @@ class ManifestSchemaInvariantsTest {
     ) {
         val json = MAPPER.writeValueAsString(tree)
         SCHEMA.validate(json, InputFormat.JSON).map { it.toString() }.assert().describedAs(name).isEmpty()
-        runCatching { ManifestTree.read(MAPPER.readValue<Map<String, Any?>>(json), ManifestTree.REFUSE) }
+        runCatching { ManifestTree.read(MAPPER.readValue<Map<String, Any?>>(json)) }
             .isFailure.assert().describedAs(name).isTrue()
     }
 

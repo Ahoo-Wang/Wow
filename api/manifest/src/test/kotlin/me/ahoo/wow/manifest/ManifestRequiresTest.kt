@@ -43,7 +43,7 @@ class ManifestRequiresTest {
         cases.size.assert().isEqualTo(7)
         cases.map { it as Map<*, *> }.forEach { case ->
             val manifest = case["manifest"] as Map<*, *>
-            assertThrows<IllegalArgumentException> { ManifestTree.read(manifest, ManifestTree.REFUSE) }
+            assertThrows<IllegalArgumentException> { ManifestTree.read(manifest, ManifestTree.ReadMode.Strict) }
                 .message.assert().describedAs(case["name"].toString())
                 .contains("${case["refused"]}, which this reader does not understand")
         }

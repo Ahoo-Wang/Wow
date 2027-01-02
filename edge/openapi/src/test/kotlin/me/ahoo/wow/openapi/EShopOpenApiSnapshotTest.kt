@@ -114,9 +114,9 @@ class EShopOpenApiSnapshotTest {
                 .use { it.readBytes() }
             val fragment = ManifestTree.read(
                 OpenApiChecks.mapper.readValue(bytes, Map::class.java),
-                ManifestTree.REFUSE
+                ManifestTree.ReadMode.Strict
             )
-            val contracts = ClassPathContracts.load(loader, ManifestTree.REFUSE) {
+            val contracts = ClassPathContracts.load(loader, ManifestTree.ReadMode.Strict) {
                 OpenApiChecks.mapper.readValue(it, Map::class.java)
             }.map { it.manifest }
             // A domain that depends on another contract is a service with another peer: list it in PEERS.

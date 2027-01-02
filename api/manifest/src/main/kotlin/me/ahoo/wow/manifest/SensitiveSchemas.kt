@@ -147,19 +147,6 @@ object SensitiveSchemas {
     fun holdsValues(key: String): Boolean = key in VALUES || key.startsWith(WOW_PREFIX)
 
     /**
-     * The schemas a schema holds below its key [key] in [value], each by its place below the key: the one place a walk
-     * here tells a keyword from a name. The object of a key that maps names to schemas (`properties`,
-     * `patternProperties`, `dependentSchemas`, `$defs`, …) holds one at each name (`.name`), whatever it is, so a
-     * property called `default` is a name, not a keyword; a key that holds values ([holdsValues]) holds none; any
-     * other key holds what it holds (`""`), an object a schema and a list schemas.
-     */
-    private fun held(key: String, value: Any?): List<Pair<String, Any?>> = when {
-        holdsValues(key) -> emptyList()
-        key in NAMED && value is Map<*, *> -> value.entries.map { (name, schema) -> ".$name" to schema }
-        else -> listOf("" to value)
-    }
-
-    /**
      * The keys of [schema] no walk reads in the shape they hold ([reads]) below which a sensitive value sits, through
      * the references a walk follows into [defs]; a key that holds values ([holdsValues]) is passed. No read masks such a
      * value: the build refuses it at generation, the reader refuses the schema, failing closed, and the compatibility
@@ -171,7 +158,7 @@ object SensitiveSchemas {
     /** The keys of [schema] no walk reads in the shape they hold ([reads]) below which [holds] finds a value. */
     internal fun unread(schema: Map<*, *>, holds: (Any?) -> Boolean): List<String> =
         schema.entries.mapNotNull { (key, value) ->
-            key.toString().takeIf { name -> !reads(schema, name) && held(name, value).any { (_, below) -> holds(below) } }
+            key.toString().takeIf { name -> !reads(schema, name) && SchemaWalk.children(name, value).any(holds) }
         }
 
     /**
@@ -196,7 +183,7 @@ object SensitiveSchemas {
                         reached[key] = defs[key]
                         reach(defs[key])
                     }
-                    node.forEach { (key, value) -> held(key.toString(), value).forEach { (_, below) -> reach(below) } }
+                    node.forEach { (key, value) -> SchemaWalk.children(key.toString(), value).forEach(::reach) }
                 }
                 is List<*> -> node.forEach(::reach)
             }
@@ -229,7 +216,7 @@ object SensitiveSchemas {
                 name in UNFOLLOWED || name == REF && !reads(node, name) -> listOf("$name $value at $at")
                 name == REF -> undefined(Manifest.schemaKey(value as String))
                     ?.let { listOf("$name $value at $at, $it") }.orEmpty()
-                else -> held(name, value).flatMap { (suffix, below) ->
+                else -> SchemaWalk.namedChildren(name, value).flatMap { (suffix, below) ->
                     unfollowed(below, if (place.isEmpty()) "$name$suffix" else "$place.$name$suffix", undefined)
                 }
             }
@@ -240,16 +227,16 @@ object SensitiveSchemas {
 
     /**
      * Whether [node], or a schema it holds or refers to through [defs], declares `x-wow-sensitive`, the definitions
-     * [seen] not entered again: by the schemas below each key ([held]), so a name is a name and a value holds none, and
-     * through lists at any depth. The reader asks it where it reads no further, below a name no query path takes and
-     * below a recursive reference, so a sensitive value there fails rather than be answered as stored.
+     * [seen] not entered again: by the schemas below each key ([SchemaWalk.children]), so a name is a name and a value
+     * holds none, and through lists at any depth. The reader asks it where it reads no further, below a name no query
+     * path takes and below a recursive reference, so a sensitive value there fails rather than be answered as stored.
      */
     fun holdsSensitive(node: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Boolean = when (node) {
         is Map<*, *> ->
             SENSITIVE in node ||
                 refKey(node)?.let { key -> key !in seen && holdsSensitive(defs[key], defs, seen + key) } == true ||
                 node.entries.any { (key, value) ->
-                    held(key.toString(), value).any { (_, below) -> holdsSensitive(below, defs, seen) }
+                    SchemaWalk.children(key.toString(), value).any { holdsSensitive(it, defs, seen) }
                 }
         is List<*> -> node.any { holdsSensitive(it, defs, seen) }
         else -> false
@@ -289,7 +276,7 @@ object SensitiveSchemas {
                 ?: (if (node[WRITE_ONLY] == true) "value" else null)
                 ?: refKey(node)?.takeIf { it !in seen }?.let { key -> writeOnlyIn(defs[key], defs, seen + key) }
                 ?: node.entries.firstNotNullOfOrNull { (key, value) ->
-                    held(key.toString(), value).firstNotNullOfOrNull { (_, below) -> writeOnlyIn(below, defs, seen) }
+                    SchemaWalk.children(key.toString(), value).firstNotNullOfOrNull { writeOnlyIn(it, defs, seen) }
                 }
         is List<*> -> node.firstNotNullOfOrNull { writeOnlyIn(it, defs, seen) }
         else -> null
@@ -409,8 +396,8 @@ object SensitiveSchemas {
         /** The first conflict at [schema], reached at [path] within the definitions [resolving], or below it. */
         fun collect(schema: Schema, path: String, resolving: Set<String>): String? {
             if (SENSITIVE in schema.tree) return own(schema, path, resolving)
-            return below(schema, path, resolving).firstNotNullOfOrNull { (child, at, within) ->
-                collect(child, at, within)
+            return schema.children(resolving).firstNotNullOfOrNull { child ->
+                collect(child.schema, child.pathFrom(path), child.resolvingFrom(resolving))
             }
         }
 
@@ -425,20 +412,6 @@ object SensitiveSchemas {
                 }
             }
         }
-
-        /** The schemas below [schema], each with its path and the definitions it is within. */
-        private fun below(schema: Schema, path: String, resolving: Set<String>) =
-            sequence<Triple<Schema, String, Set<String>>> {
-                schema.refKey?.takeIf { it !in resolving }?.let { key ->
-                    schema.owner[key]?.let { yield(Triple(it, path, resolving + key)) }
-                }
-                schema.properties.forEach { (name, child) ->
-                    yield(Triple(child, if (path.isEmpty()) name else "$path.$name", resolving))
-                }
-                (listOfNotNull(schema.items) + schema.prefixItems).forEach { yield(Triple(it, "$path[]", resolving)) }
-                (schema.additional as? Additional.Of)?.let { yield(Triple(it.schema, "$path{}", resolving)) }
-                (schema.parts + schema.alternatives).forEach { yield(Triple(it, path, resolving)) }
-            }
     }
 
     private fun List<Any?>.declared(): String = filterNotNull().joinToString(" ")

@@ -35,7 +35,7 @@ class InputComponentsTest {
             checkNotNull(javaClass.classLoader.getResourceAsStream(FIXTURE)) { "$FIXTURE is not on the class path" },
             Map::class.java,
         ),
-        ManifestTree.REFUSE,
+        ManifestTree.ReadMode.Strict,
     )
     private val document = ManifestOpenApi.write(manifest)
 

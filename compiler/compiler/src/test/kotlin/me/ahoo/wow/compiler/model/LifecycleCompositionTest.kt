@@ -125,7 +125,7 @@ class LifecycleCompositionTest {
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val aggregate = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
             .contexts.single().aggregates.single()
         aggregate.commands.single { it.name == "Close" }.produces.assert()
@@ -223,7 +223,7 @@ class LifecycleCompositionTest {
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val context = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE,
+            ManifestTree.ReadMode.Strict,
         ).contexts.single()
         val aggregate = context.aggregates.single()
         aggregate.events.map { it.name }.assert().containsExactly("Closed", "Opened", "Touched")

@@ -170,7 +170,7 @@ class CommittedManifestTest {
 
     private fun fragment(compilation: KotlinCompilation): Manifest = ManifestTree.read(
         jacksonObjectMapper().readValue(generated(compilation, "shop-domain.json")!!, Map::class.java),
-        ManifestTree.REFUSE,
+        ManifestTree.ReadMode.Strict,
     )
 
     private fun provider(compilation: KotlinCompilation, result: JvmCompilationResult): ModelProvider {

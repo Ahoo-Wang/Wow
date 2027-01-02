@@ -126,7 +126,7 @@ class StorageNamesTest {
         message: String,
     ) {
         assertThrows<IllegalArgumentException> {
-            ManifestTree.read(ManifestTree.write(manifest(context, aggregates)), ManifestTree.REFUSE)
+            ManifestTree.read(ManifestTree.write(manifest(context, aggregates)), ManifestTree.ReadMode.Strict)
         }.message.assert().contains(message)
     }
 
@@ -134,7 +134,7 @@ class StorageNamesTest {
     @MethodSource("accepted")
     fun `reading a Manifest should take names whose storage stays apart`(context: String, aggregates: List<String>) {
         val manifest = manifest(context, aggregates)
-        ManifestTree.read(ManifestTree.write(manifest), ManifestTree.REFUSE).assert().isEqualTo(manifest)
+        ManifestTree.read(ManifestTree.write(manifest), ManifestTree.ReadMode.Strict).assert().isEqualTo(manifest)
     }
 
     @Test
@@ -146,7 +146,9 @@ class StorageNamesTest {
             }
             root + ("contexts" to listOf(context + ("aggregates" to aggregates)))
         }
-        assertThrows<IllegalArgumentException> { ManifestTree.read(tree) {} }.message.assert()
+        assertThrows<IllegalArgumentException> {
+            ManifestTree.read(tree, ManifestTree.ReadMode.Lenient {})
+        }.message.assert()
             .contains("manifest.contexts[0].aggregates[0].name: the aggregate a._b_ is not a name")
     }
 }

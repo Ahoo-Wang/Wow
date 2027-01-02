@@ -59,7 +59,7 @@ import tools.jackson.databind.json.JsonMapper
  *   manages its indexes), and a stored value a mask cannot walk, at its read.
  *
  * Every fragment read at startup ([read]) is also held to the closed schema dialect ([ManifestTree.read] with
- * [ManifestTree.REFUSE]) across all `$defs` and inline route schemas, commands included (#10490); peer contracts warn
+ * [ManifestTree.ReadMode.Strict]) across all `$defs` and inline route schemas, commands included (#10490); peer contracts warn
  * on unknown `x-wow-*` keywords, enum values, or members while refusing plain out-of-dialect keywords and wrong types.
  *
  * Here each own state and event body is asked of [readers] (the read side's compile of a payload's masks); one a reader
@@ -97,7 +97,10 @@ class ManifestLoader(
             defect = defect ?: unread.defect
         }
         refuse(problems, defect)
-        val contracts = ClassPathContracts.load(classLoader, { manifestLogger.warn { it } }) {
+        val contracts = ClassPathContracts.load(
+            classLoader,
+            ManifestTree.ReadMode.Lenient { manifestLogger.warn { it } },
+        ) {
             mapper.readValue(it, Map::class.java)
         }
         // A context of whose classes the class path holds only some is a contract of another version than its types:
@@ -200,7 +203,7 @@ class ManifestLoader(
             } else {
                 // The node's own fragment is never newer than the node: what a reader would leave out fails the start.
                 val tree = mapper.readValue(bytes, Map::class.java)
-                return ManifestFragment(source, ManifestTree.read(tree, ManifestTree.REFUSE))
+                return ManifestFragment(source, ManifestTree.read(tree, ManifestTree.ReadMode.Strict))
             }
         } catch (malformed: JacksonException) {
             "is not JSON: ${malformed.originalMessage}"

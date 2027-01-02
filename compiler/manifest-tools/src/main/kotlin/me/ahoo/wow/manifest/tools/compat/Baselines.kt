@@ -118,7 +118,7 @@ internal data class Baseline(
             val eventUpgrades = EventUpgrades.read(file, tree[EVENT_UPGRADES])
             val legacy = LegacyRemovedFields.read(file, tree)
             val manifest = try {
-                ManifestTree.readRecorded(tree, ManifestTree.REFUSE)
+                ManifestTree.readRecorded(tree, ManifestTree.ReadMode.Strict)
             } catch (failure: IllegalArgumentException) {
                 unreadable(file, failure.message ?: "invalid Manifest structure", failure)
             } catch (failure: IllegalStateException) {

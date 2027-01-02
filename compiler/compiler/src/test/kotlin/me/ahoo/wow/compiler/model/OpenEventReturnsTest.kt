@@ -162,7 +162,7 @@ class OpenEventReturnsTest {
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val commands = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
             .contexts.single().aggregates.single().commands.associate { it.name to it.produces }
         // The alias names the event, not itself; a type parameter says nothing, as Any does.
@@ -187,7 +187,7 @@ class OpenEventReturnsTest {
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val commands = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
             .contexts.single().aggregates.single().commands.associate { it.name to it.produces }
         commands["Place"].assert().isEqualTo(listOf("Placed"))

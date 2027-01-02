@@ -79,7 +79,7 @@ class MountedAliasTest {
         result.classLoader.loadClass("sample.ScenarioKt").getMethod("mounted").invoke(null).assert()
             .isEqualTo("shop.customer.ImportCustomer=[crm.contact.ImportContact, shop.customer.LegacyImport]")
         val file = compilation.workingDir.walkTopDown().first { it.isFile && it.name == "shop-domain.json" }
-        ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
+        ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java))
             .contexts.single().aggregates.single().commands.single { it.name == "ImportCustomer" }
             .aliases.assert().containsExactly("LegacyImport", "crm.contact.ImportContact")
     }

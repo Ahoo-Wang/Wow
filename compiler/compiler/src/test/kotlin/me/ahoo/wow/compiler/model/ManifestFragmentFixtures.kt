@@ -120,6 +120,6 @@ internal object ManifestFragmentFixtures {
 
     fun read(file: File): Manifest = ManifestTree.read(
         jacksonObjectMapper().readValue(file, Map::class.java),
-        ManifestTree.REFUSE
+        ManifestTree.ReadMode.Strict
     )
 }

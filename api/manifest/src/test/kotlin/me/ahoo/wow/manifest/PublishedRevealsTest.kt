@@ -45,7 +45,7 @@ class PublishedRevealsTest {
                 ),
             ),
         )
-        fun published(tree: Map<*, *>) = ManifestTree.read(tree, ManifestTree.REFUSE).contexts.single().published
+        fun published(tree: Map<*, *>) = ManifestTree.read(tree).contexts.single().published
         published(tree).single().revealsDisplay.assert().isTrue()
         published(ManifestTree.write(Manifests.fragment())).single().revealsDisplay.assert().isFalse()
         revealing.contexts.single().published.single().toString().assert().contains("revealsDisplay=true")

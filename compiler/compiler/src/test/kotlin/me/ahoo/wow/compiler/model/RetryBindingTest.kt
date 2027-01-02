@@ -119,7 +119,7 @@ class RetryBindingTest {
             .first { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val subscriptions = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
             .contexts.single().subscriptions.associateBy { it.name }
         subscriptions.getValue("Notifier.onEvent").retry.assert().isEqualTo(

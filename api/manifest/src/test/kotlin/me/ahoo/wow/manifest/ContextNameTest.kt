@@ -45,13 +45,13 @@ class ContextNameTest {
     fun `reading a Manifest should refuse a context's name the table refuses, naming where it stands, and take the rest`() {
         cases("refused").forEach { name ->
             assertThrows<IllegalArgumentException> {
-                ManifestTree.read(ManifestTree.write(Manifests.fragment(name)), ManifestTree.REFUSE)
+                ManifestTree.read(ManifestTree.write(Manifests.fragment(name)), ManifestTree.ReadMode.Strict)
             }.message.assert().describedAs(name)
                 .startsWith("manifest.contexts[0].name: context name \"$name\" is not valid")
         }
         cases("accepted").forEach { name ->
             val manifest = Manifests.fragment(name)
-            ManifestTree.read(ManifestTree.write(manifest), ManifestTree.REFUSE).assert().isEqualTo(manifest)
+            ManifestTree.read(ManifestTree.write(manifest), ManifestTree.ReadMode.Strict).assert().isEqualTo(manifest)
         }
     }
 }

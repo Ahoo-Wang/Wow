@@ -25,21 +25,21 @@ import java.io.InputStream
 object ManifestJson {
     private val mapper = jacksonObjectMapper()
 
-    /** The Manifest [input] holds, one this build or an earlier one wrote: never newer than its reader ([ManifestTree.REFUSE]). */
-    fun read(input: InputStream): Manifest = read(input, ManifestTree.REFUSE)
+    /** The Manifest [input] holds, one this build or an earlier one wrote: never newer than its reader ([ManifestTree.ReadMode.Strict]). */
+    fun read(input: InputStream): Manifest = read(input, ManifestTree.ReadMode.Strict)
 
-    /** The Manifest [input] holds, what it holds that this reader does not know left out and told to [warn]. */
-    private fun read(input: InputStream, warn: (String) -> Unit): Manifest =
-        ManifestTree.read(mapper.readValue(input, Map::class.java), warn)
+    /** The Manifest [input] holds, read under [mode]. */
+    private fun read(input: InputStream, mode: ManifestTree.ReadMode): Manifest =
+        ManifestTree.read(mapper.readValue(input, Map::class.java), mode)
 
-    /** Reads [input] with [warn], naming [source] in any [IllegalArgumentException]. */
-    private fun read(input: InputStream, source: String, warn: (String) -> Unit): Manifest = try {
-        read(input, warn)
+    /** Reads [input] with [mode], naming [source] in any [IllegalArgumentException]. */
+    private fun read(input: InputStream, source: String, mode: ManifestTree.ReadMode): Manifest = try {
+        read(input, mode)
     } catch (invalid: IllegalArgumentException) {
         throw IllegalArgumentException("$source: ${invalid.message}", invalid)
     }
 
-    fun read(file: File): Manifest = file.inputStream().use { read(it, file.name, ManifestTree.REFUSE) }
+    fun read(file: File): Manifest = file.inputStream().use { read(it, file.name, ManifestTree.ReadMode.Strict) }
 
     fun write(manifest: Manifest, file: File) {
         file.parentFile.mkdirs()
@@ -55,7 +55,7 @@ object ManifestJson {
      */
     fun fragments(entry: File): List<ManifestFragment> =
         EntryResources.json(entry, Manifest.FRAGMENT_DIRECTORY) { source, input ->
-            ManifestFragment(source, read(input, "fragment $source", ManifestTree.REFUSE))
+            ManifestFragment(source, read(input, "fragment $source", ManifestTree.ReadMode.Strict))
         }
 
     /**
@@ -66,7 +66,10 @@ object ManifestJson {
      */
     fun contract(entry: File, warn: (String) -> Unit): ManifestFragment? =
         EntryResources.one(entry, PeerContracts.RESOURCE) { source, input ->
-            ManifestFragment(source, read(input, "contract $source") { warn("contract $source: $it") })
+            ManifestFragment(
+                source,
+                read(input, "contract $source", ManifestTree.ReadMode.Lenient { warn("contract $source: $it") }),
+            )
         }
 
     /**

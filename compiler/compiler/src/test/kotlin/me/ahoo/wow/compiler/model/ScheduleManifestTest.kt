@@ -200,7 +200,7 @@ class ScheduleManifestTest {
             ),
         )
         val tree = ManifestTree.write(manifest)
-        ManifestTree.read(tree, ManifestTree.REFUSE).assert().isEqualTo(manifest)
+        ManifestTree.read(tree).assert().isEqualTo(manifest)
         @Suppress("UNCHECKED_CAST")
         val aggregates = ((tree["contexts"] as List<Map<String, Any?>>).single()["aggregates"] as List<Map<String, Any?>>)
         aggregates.map { it.containsKey("schedules") }.assert().containsExactly(true, false)

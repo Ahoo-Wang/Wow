@@ -65,7 +65,7 @@ class SnapshotManifestTest {
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val aggregates = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
             .contexts.single().aggregates.associateBy { it.name }
         val ledger = aggregates.getValue("ledger")
@@ -111,7 +111,7 @@ class SnapshotManifestTest {
             .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val aggregates = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
             .contexts.single().aggregates.associateBy { it.name }
         aggregates.getValue("ledger").snapshot.assert().isEqualTo(SnapshotManifest(stateRevision = 3))

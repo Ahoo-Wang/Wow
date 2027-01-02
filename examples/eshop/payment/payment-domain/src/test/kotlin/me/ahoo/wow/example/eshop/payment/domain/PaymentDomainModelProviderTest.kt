@@ -31,7 +31,7 @@ class PaymentDomainModelProviderTest {
             .use { JsonMapper.builder().build().readValue(it, Map::class.java) }
         val commands = ManifestTree.read(
             tree,
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         ).contexts.single().aggregates.single().commands.associateBy {
             it.name
         }

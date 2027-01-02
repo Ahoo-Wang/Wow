@@ -60,7 +60,7 @@ class AccessAttributeManifestTest {
         )
         val read = ManifestTree.read(
             mapper.readValue(mapper.writeValueAsString(tree), Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
         read.assert().isEqualTo(manifest)
         read.contexts.single().aggregates[1].access.assert().isEqualTo(document.access)
@@ -72,7 +72,10 @@ class AccessAttributeManifestTest {
     @Test
     fun `an aggregate of an access attribute type a newer writer added is left out, and is told`() {
         val warnings = mutableListOf<String>()
-        val read = ManifestTree.read(withAccess(mapOf("name" to "region", "type" to "geo-point"))) { warnings += it }
+        val read = ManifestTree.read(
+            withAccess(mapOf("name" to "region", "type" to "geo-point")),
+            ManifestTree.ReadMode.Lenient { warnings += it },
+        )
         read.contexts.single().aggregates.assert().isEmpty()
         warnings.assert().anyMatch { it.contains("type: geo-point is unknown to this reader") }
         warnings.assert().anyMatch { it.contains("(document) is left out") }
@@ -82,7 +85,7 @@ class AccessAttributeManifestTest {
     fun `an access attribute whose name breaks the rule refuses the Manifest`() {
         listOf("Region", "region_code", "region-code", "owner", "space", "x".repeat(41)).forEach { name ->
             assertThrows<IllegalArgumentException> {
-                ManifestTree.read(withAccess(mapOf("name" to name, "type" to "string")), ManifestTree.REFUSE)
+                ManifestTree.read(withAccess(mapOf("name" to name, "type" to "string")), ManifestTree.ReadMode.Strict)
             }.message.assert().contains("access attribute name \"$name\"")
         }
     }

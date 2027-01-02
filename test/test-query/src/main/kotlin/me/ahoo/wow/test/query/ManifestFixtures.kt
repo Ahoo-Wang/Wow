@@ -106,7 +106,7 @@ internal fun defaultTestClassLoader(): ClassLoader =
     Thread.currentThread().contextClassLoader ?: Manifest::class.java.classLoader
 
 private fun loadPeerContracts(classLoader: ClassLoader): List<ManifestFragment> =
-    ClassPathContracts.load(classLoader, warn = {}) { bytes ->
+    ClassPathContracts.load(classLoader, ManifestTree.ReadMode.Lenient {}) { bytes ->
         WowJson.mapper.readValue(bytes, Map::class.java)
     }
 
@@ -115,7 +115,7 @@ internal fun readFragment(classLoader: ClassLoader, source: String): ManifestFra
         "The Manifest fragment $source is not on the class path."
     }
     val tree = WowJson.mapper.readValue(bytes, Map::class.java)
-    return ManifestFragment(source, ManifestTree.read(tree, ManifestTree.REFUSE))
+    return ManifestFragment(source, ManifestTree.read(tree, ManifestTree.ReadMode.Strict))
 }
 
 private fun missingPeerContractMessage(contracts: List<Manifest>, context: String): String {

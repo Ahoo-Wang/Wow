@@ -163,7 +163,7 @@ class DerivedCommandsTest {
         val fragment = compilation.workingDir.walkTopDown().first { it.isFile && it.name == "shop-domain.json" }
         val subscriptions = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
             .contexts.single().subscriptions.associateBy { it.name.substringAfter('.') }
         val payment = listOf(ref("peer.ConfirmPayment"), ref("peer.FailPayment"))
@@ -260,7 +260,7 @@ class DerivedCommandsTest {
         val fragment = compilation.workingDir.walkTopDown().first { it.isFile && it.name == "shop-domain.json" }
         val subscriptions = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
             .contexts.single().subscriptions.associateBy { it.name.substringAfter('.') }
         subscriptions.getValue("objects").derives.assert()
@@ -406,7 +406,7 @@ class DerivedCommandsTest {
         val fragment = compilation.workingDir.walkTopDown().first { it.isFile && it.name == "shop-domain.json" }
         val subscription = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
-            ManifestTree.REFUSE
+            ManifestTree.ReadMode.Strict
         )
             .contexts.single().subscriptions.single()
         subscription.calls.assert()

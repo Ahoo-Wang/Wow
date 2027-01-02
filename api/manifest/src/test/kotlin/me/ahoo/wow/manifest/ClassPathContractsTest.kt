@@ -31,7 +31,9 @@ class ClassPathContractsTest {
     private val mapper = jacksonObjectMapper()
 
     private fun read(loader: ClassLoader): List<ManifestFragment> =
-        ClassPathContracts.load(loader, ManifestTree.REFUSE) { bytes -> mapper.readValue(bytes, Map::class.java) }
+        ClassPathContracts.load(loader, ManifestTree.ReadMode.Strict) { bytes ->
+            mapper.readValue(bytes, Map::class.java)
+        }
 
     /** A class loader over the fixture directories `contract/<name>/`, each as an api jar would be on a class path. */
     private fun contractsLoader(vararg names: String): ClassLoader = URLClassLoader(
@@ -96,5 +98,42 @@ class ClassPathContractsTest {
             "requiring/${PeerContracts.RESOURCE} is not a Manifest: The aggregate shop.cart requires routes-v2, " +
                 "which this reader does not understand",
         )
+    }
+
+    @Test
+    fun `strict load refuses unknown x-wow keywords via strict dialect validation`(@TempDir directory: File) {
+        val contractFile = File(directory, PeerContracts.RESOURCE).apply {
+            parentFile.mkdirs()
+            writeText(
+                mapper.writeValueAsString(
+                    mapOf(
+                        "format" to Manifest.FORMAT,
+                        "contexts" to listOf(mapOf("name" to "shop")),
+                        "\$defs" to mapOf(
+                            "shop.Cart" to mapOf(
+                                "type" to "object",
+                                "x-wow-future" to true,
+                                "x-wow-later" to true,
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        }
+        val loader = URLClassLoader(arrayOf(directory.toURI().toURL()), null)
+        val problem = assertThrows<ContractException> { read(loader) }.problems.single()
+        problem.assert()
+            .contains(contractFile.toURI().toURL().toString())
+            .contains("The Manifest holds schemas outside Wow's schema dialect")
+            .contains("x-wow-future")
+            .contains("x-wow-later")
+
+        val warnings = mutableListOf<String>()
+        val loaded = ClassPathContracts.load(loader, ManifestTree.ReadMode.Lenient { warnings += it }) { bytes ->
+            mapper.readValue(bytes, Map::class.java)
+        }
+        loaded.single().manifest.contexts.single().name.assert().isEqualTo("shop")
+        warnings.assert().anyMatch { it.contains("x-wow-future") && it.contains(contractFile.toURI().toURL().toString()) }
+        warnings.assert().anyMatch { it.contains("x-wow-later") && it.contains(contractFile.toURI().toURL().toString()) }
     }
 }

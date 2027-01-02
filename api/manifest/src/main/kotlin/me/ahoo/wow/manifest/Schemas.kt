@@ -66,6 +66,47 @@ sealed interface Additional {
     data class Of(val schema: Schema) : Additional
 }
 
+/** One direct walked subschema child of a [Schema] (`$ref`, `allOf`, `anyOf`/`oneOf`, `properties`, `items`/`prefixItems`, `additionalProperties`). */
+@InternalWowApi
+sealed interface SchemaChild {
+    val schema: Schema
+
+    /** The `$defs` target referenced by `$ref` under [key]. */
+    @InternalWowApi
+    class Ref(val key: String, override val schema: Schema) : SchemaChild
+
+    /** A conjunction member (`allOf`). */
+    @InternalWowApi
+    class Part(override val schema: Schema) : SchemaChild
+
+    /** An alternative branch (`anyOf` or `oneOf`). */
+    @InternalWowApi
+    class Alternative(override val schema: Schema) : SchemaChild
+
+    /** A declared object property [name] (`properties`). */
+    @InternalWowApi
+    class Property(val name: String, override val schema: Schema) : SchemaChild
+
+    /** An array element schema (`items` or `prefixItems`). */
+    @InternalWowApi
+    class Item(override val schema: Schema) : SchemaChild
+
+    /** A dynamic map value schema (`additionalProperties` when a schema object). */
+    @InternalWowApi
+    class MapValue(override val schema: Schema) : SchemaChild
+
+    /** The path to this child below [parent] (`parent.name`, `parent[]`, `parent{}`, or `parent`). */
+    fun pathFrom(parent: String): String = when (this) {
+        is Property -> if (parent.isEmpty()) name else "$parent.$name"
+        is Item -> "$parent[]"
+        is MapValue -> "$parent{}"
+        is Ref, is Part, is Alternative -> parent
+    }
+
+    /** The set of resolving `$defs` keys when descending into this child from [resolving]. */
+    fun resolvingFrom(resolving: Set<String>): Set<String> = if (this is Ref) resolving + key else resolving
+}
+
 /** Typed view of the validation bounds and constraints on a [Schema]. */
 @InternalWowApi
 class SchemaBounds internal constructor(private val tree: Map<String, Any?>) {
@@ -299,6 +340,22 @@ class Schema internal constructor(
             group.filterNot { it.isNullAlternative }.singleOrNull()
         }
         (parts + singleBranches).forEach { addAll(it.layers(resolving)) }
+    }
+
+    /**
+     * Direct walked subschema children of this [Schema]: its `$ref` target (when not in [resolving]), `allOf` [parts],
+     * `anyOf`/`oneOf` [alternatives], `properties`, `items`, `prefixItems`, and `additionalProperties` schema.
+     */
+    fun children(resolving: Set<String> = emptySet()): List<SchemaChild> = buildList {
+        refKey?.takeIf { it !in resolving }?.let { key ->
+            owner[key]?.let { add(SchemaChild.Ref(key, it)) }
+        }
+        parts.forEach { add(SchemaChild.Part(it)) }
+        alternatives.forEach { add(SchemaChild.Alternative(it)) }
+        properties.forEach { (name, child) -> add(SchemaChild.Property(name, child)) }
+        items?.let { add(SchemaChild.Item(it)) }
+        prefixItems.forEach { add(SchemaChild.Item(it)) }
+        (additional as? Additional.Of)?.let { add(SchemaChild.MapValue(it.schema)) }
     }
 
     /** Raw lookup for a keyword on [tree]. */

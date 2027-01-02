@@ -42,7 +42,7 @@ fun contractsLoader(vararg names: String): ClassLoader = URLClassLoader(
 object ContractFixtures {
     /** The fixture peer contracts of `contract/inventory` (context inventory) and `contract/payment`. */
     val peers by lazy {
-        ClassPathContracts.load(contractsLoader("inventory", "payment"), ManifestTree.REFUSE) {
+        ClassPathContracts.load(contractsLoader("inventory", "payment"), ManifestTree.ReadMode.Strict) {
             JsonMapper.builder().build().readValue(it, Map::class.java)
         }
     }

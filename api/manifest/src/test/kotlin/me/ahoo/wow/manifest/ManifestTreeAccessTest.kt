@@ -31,7 +31,7 @@ class ManifestTreeAccessTest {
             },
         )
         assertThrows<IllegalArgumentException> {
-            ManifestTree.read(ManifestTree.write(sameCase), ManifestTree.REFUSE)
+            ManifestTree.read(ManifestTree.write(sameCase), ManifestTree.ReadMode.Strict)
         }.message.assert().contains("access attribute region more than once")
 
         val differingCase = base.copyWith(
@@ -50,13 +50,13 @@ class ManifestTreeAccessTest {
         )
         val json = mapper.writeValueAsString(ManifestTree.write(differingCase))
         assertThrows<IllegalArgumentException> {
-            ManifestTree.read(mapper.readValue(json, Map::class.java), ManifestTree.REFUSE)
+            ManifestTree.read(mapper.readValue(json, Map::class.java), ManifestTree.ReadMode.Strict)
         }.message.assert().contains("access attribute regioncode more than once")
 
         // Even when an entry carries an unknown type, duplicates are refused rather than silently left out.
         val withUnknownType = json.replace("\"type\":\"integer\"", "\"type\":\"blob\"")
         assertThrows<IllegalArgumentException> {
-            ManifestTree.read(mapper.readValue(withUnknownType, Map::class.java)) {}
+            ManifestTree.read(mapper.readValue(withUnknownType, Map::class.java), ManifestTree.ReadMode.Lenient {})
         }.message.assert().contains("access attribute regioncode more than once")
     }
 }
