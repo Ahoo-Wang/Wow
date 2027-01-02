@@ -36,6 +36,7 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleTick
 import me.ahoo.wow.api.schedule.TickOrigin
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.contextOf
@@ -263,7 +264,10 @@ class ScheduleSpecDslTest {
         // Its subscription reads its job's instances alone (ScheduleJobModel.instanceIds): each tick is its job's.
         val ref = ScheduleJobModel.refOf("billing", "invoice", "acme")
         val own = stateEvent(ref, JobState().apply { job = "invoice" }, JobTicked("t", 1, 0, 0))
-        handler.invoke(own, contextOf(FunctionKind.SAGA, own.ref.type.context, handler.name, own)).assert().hasSize(1)
+        handler.invoke(
+            own,
+            contextOf(FunctionKind.SAGA, own.ref.type.context, handler.name, own, codec = EventCodec()),
+        ).assert().hasSize(1)
     }
 
     @Test
@@ -289,20 +293,21 @@ class ScheduleSpecDslTest {
             stateEvent(ref, state, ticked, headers = mapOf(ScheduleJobs.TICK_ORIGIN to origin))
         val base = stateEvent(ref, state, ticked)
 
+        val codec = EventCodec()
         // Default: LIVE
-        binding.invoke(base, contextOf(FunctionKind.SAGA, "billing", binding.name, base))
+        binding.invoke(base, contextOf(FunctionKind.SAGA, "billing", binding.name, base, codec = codec))
         // Explicit REPLAYED header
         val replayed = withOrigin(TickOrigin.REPLAYED.name)
-        binding.invoke(replayed, contextOf(FunctionKind.SAGA, "billing", binding.name, replayed))
+        binding.invoke(replayed, contextOf(FunctionKind.SAGA, "billing", binding.name, replayed, codec = codec))
         // Explicit MANUAL header
         val manual = withOrigin(TickOrigin.MANUAL.name)
-        binding.invoke(manual, contextOf(FunctionKind.SAGA, "billing", binding.name, manual))
+        binding.invoke(manual, contextOf(FunctionKind.SAGA, "billing", binding.name, manual, codec = codec))
         // Fallback: @manual timer suffix without header
         val manualSuffix = stateEvent(ref, state, JobTicked("$ref#tick@manual", 2, 200L, 0))
-        binding.invoke(manualSuffix, contextOf(FunctionKind.SAGA, "billing", binding.name, manualSuffix))
+        binding.invoke(manualSuffix, contextOf(FunctionKind.SAGA, "billing", binding.name, manualSuffix, codec = codec))
         // Unknown header falls back to LIVE
         val unknown = withOrigin("UNKNOWN")
-        binding.invoke(unknown, contextOf(FunctionKind.SAGA, "billing", binding.name, unknown))
+        binding.invoke(unknown, contextOf(FunctionKind.SAGA, "billing", binding.name, unknown, codec = codec))
 
         seen.map { it.origin }.assert().containsExactly(
             TickOrigin.LIVE,

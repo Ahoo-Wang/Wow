@@ -124,7 +124,7 @@ fun rejectionContextOf(
     handler: RejectionBinding<*>,
     rejected: CommandReceipt.Rejected<*>,
     ids: Ids = IdGenerators.DEFAULT,
-): SagaContext = rejectionContextOf(handler, rejected, ids, CommandTypes.NONE)
+): SagaContext = rejectionContextOf(handler, rejected, ids, CommandTypes.NONE, codec = EventCodec())
 
 /**
  * The context an `@OnRejected` handler gets for [rejected], as [rejectionContextOf] gives it, whose commands without a
@@ -139,7 +139,7 @@ fun rejectionContextOf(
     commandTypes: CommandTypes,
     queries: ContextQueries = ContextQueries.NONE,
     calls: CommandCalls = CommandCalls.NONE,
-    codec: EventCodec = EventCodec(),
+    codec: EventCodec,
 ): SagaContext = ExecutionReceiptContext(
     // The receipt comes back to the saga's own context, which its execution names.
     ExecutionId(rejected.executionId.context, handler.name, rejected.executionId.ref, rejected.executionId.version),
@@ -195,7 +195,7 @@ class ExecutionReceiptContext(
     commandTypes: CommandTypes = CommandTypes.NONE,
     /** The handler's queries, of the commit's tenant. */
     private val contextQueries: ContextQueries = ContextQueries.NONE,
-    codec: EventCodec = EventCodec(),
+    codec: EventCodec,
     calls: CommandCalls = CommandCalls.NONE,
     /** What the handler declares it sends; null for a context built outside its binding. */
     sends: SagaSends? = null,

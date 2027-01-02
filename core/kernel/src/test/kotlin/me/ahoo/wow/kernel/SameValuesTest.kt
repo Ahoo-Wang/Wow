@@ -14,10 +14,9 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.kernel.CustomInclusionsTest.Passing
-import me.ahoo.wow.kernel.CustomInclusionsTest.Role
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.net.URI
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,8 +25,16 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.regex.Pattern
 
-/** What [SameValues] takes for the same; the build's own comparison is held to the same (`CustomInclusionProbeTest`). */
+/** What [SameValues] takes for the same. */
 class SameValuesTest {
+    enum class Role { UNKNOWN, BUYER, SELLER }
+
+    /** Its own `equals` passes over [role]. */
+    class Passing(val id: String, val role: Role = Role.BUYER) {
+        override fun equals(other: Any?): Boolean = other is Passing && other.id == id
+        override fun hashCode(): Int = id.hashCode()
+    }
+
     data class Note(val text: String)
     class Held(val note: Note)
 
@@ -46,10 +53,25 @@ class SameValuesTest {
     }
 
     @Test
-    fun `numbers should be the same by value, and no number should fail the comparison`() {
-        same(BigDecimal("5.00"), BigDecimal("5")).assert().isTrue()
-        same(BigDecimal("5.00"), 5).assert().isTrue()
+    fun `numbers should preserve BigDecimal scale, settle negative scale only, and never fail`() {
+        // Non-negative scales must match exactly (BigDecimal.equals semantics); scale-0 matches integer reads.
+        same(BigDecimal("1.0"), BigDecimal("1.0")).assert().isTrue()
+        same(BigDecimal("1.0"), BigDecimal("1.00")).assert().isFalse()
+        same(BigDecimal("5.00"), BigDecimal("5")).assert().isFalse()
+        same(BigDecimal("5.00"), 5).assert().isFalse()
         same(BigDecimal("5.00"), 6).assert().isFalse()
+        same(BigDecimal("5"), 5).assert().isTrue()
+        same(BigDecimal("5"), 5L).assert().isTrue()
+        same(BigDecimal("5"), BigInteger.valueOf(5)).assert().isTrue()
+        // Equal negative-scale decimals match each other, and settle to scale-0 decimals or integer types (#10418).
+        same(BigDecimal("1E+3"), BigDecimal("1E+3")).assert().isTrue()
+        same(BigDecimal("1E+3"), BigDecimal("10E+2")).assert().isFalse()
+        same(BigDecimal("1E+3"), BigDecimal("1000")).assert().isTrue()
+        same(BigDecimal("1E+3"), 1000).assert().isTrue()
+        same(BigDecimal("1E+3"), 1000L).assert().isTrue()
+        same(BigDecimal("1E+3"), BigInteger.valueOf(1000)).assert().isTrue()
+        same(BigDecimal("1E+3"), BigDecimal("1000.0")).assert().isFalse()
+        same(BigDecimal("1E+3"), 1000.0).assert().isFalse()
         // An integer is never read as a decimal.
         same(5, BigDecimal("5")).assert().isFalse()
         same(5, 5L).assert().isFalse()
@@ -62,6 +84,7 @@ class SameValuesTest {
         same(doubleArrayOf(Double.NaN, -0.0), doubleArrayOf(Double.NaN, 0.0)).assert().isTrue()
         listOf(Double.NaN, Double.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY).forEach { number ->
             same(BigDecimal.ONE, number).assert().describedAs("$number").isFalse()
+            same(BigDecimal("1E+3"), number).assert().describedAs("$number").isFalse()
             same(number, BigDecimal.ONE).assert().describedAs("$number").isFalse()
         }
     }
@@ -69,10 +92,10 @@ class SameValuesTest {
     @Test
     fun `the items of a set should be paired one to one`() {
         // Both built ones are the same as the one integer.
-        same(setOf(1, BigDecimal("1.0")), setOf(1, 7)).assert().isFalse()
+        same(setOf(1000, BigDecimal("1E+3")), setOf(1000, 7)).assert().isFalse()
         same(setOf(BigDecimal.ONE, Double.NaN), setOf(Double.NaN, BigDecimal.ONE)).assert().isTrue()
-        // The decimal takes the integer first, and gives it up for the only one that it is the same as.
-        same(linkedSetOf(BigDecimal("1.0"), 1), linkedSetOf(1, BigDecimal.ONE)).assert().isTrue()
+        // The negative-scale decimal takes the integer first, and gives it up for the only one that it is the same as.
+        same(linkedSetOf(BigDecimal("1E+3"), 1000), linkedSetOf(1000, BigDecimal("1000"))).assert().isTrue()
         same(linkedSetOf("a", "b", "c"), linkedSetOf("c", "a", "b")).assert().isTrue()
         same(setOf("a"), setOf("a", "b")).assert().isFalse()
         same(emptySet<Any>(), emptySet<Any>()).assert().isTrue()
@@ -85,7 +108,8 @@ class SameValuesTest {
         same(linkedMapOf("a" to 1, "b" to 2), linkedMapOf("b" to 2, "a" to 1)).assert().isTrue()
         same(mapOf("a" to 1, "b" to 2), mapOf("a" to 2, "b" to 1)).assert().isFalse()
         same(mapOf("a" to null), mapOf("b" to null)).assert().isFalse()
-        same(mapOf("a" to BigDecimal("1.0")), mapOf("a" to 1)).assert().isTrue()
+        same(mapOf("a" to BigDecimal("1E+3")), mapOf("a" to 1000)).assert().isTrue()
+        same(mapOf("a" to BigDecimal("1.0")), mapOf("a" to BigDecimal("1.00"))).assert().isFalse()
         // A key whose `equals` passes over its role is found in the other map all the same.
         val built = mapOf(Passing("a", Role.UNKNOWN) to 1)
         val read = mapOf(Passing("a", Role.BUYER) to 1)
@@ -140,8 +164,8 @@ class SameValuesTest {
         same(arrayOf(1), arrayOf(1, 2)).assert().isFalse()
         same(mapOf("a" to 1), listOf("a")).assert().isFalse()
         same(Role.BUYER, Role.SELLER).assert().isFalse()
-        same(linkedSetOf<Any>(BigDecimal("1.0"), 1), linkedSetOf<Any>(1, 1L)).assert().isTrue()
-        same(linkedSetOf<Any>(BigDecimal("1.0"), 1), linkedSetOf<Any>(1, 2L)).assert().isFalse()
+        same(linkedSetOf<Any>(BigDecimal("1E+3"), 1000), linkedSetOf<Any>(1000, 1000L)).assert().isTrue()
+        same(linkedSetOf<Any>(BigDecimal("1E+3"), 1000), linkedSetOf<Any>(1000, 2000L)).assert().isFalse()
         same(linkedSetOf<Any>(1, BigDecimal("1.0"), 3), linkedSetOf<Any>(BigDecimal("1.0"), 1, 2)).assert().isFalse()
     }
 }

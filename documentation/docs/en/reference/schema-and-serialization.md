@@ -73,8 +73,8 @@ Wow writes a state into snapshots, shared cluster states, and published state ev
 
 ### Values a filter or a nested container loses
 
-- **`@JsonInclude(CUSTOM)` filters** (`valueFilter`, `contentFilter`): a value a filter leaves out reads back as the one the class gives the property when the JSON has none, so a filter that leaves out any other value loses it. On states, events, and commands, the build gives each filter the values it can make of the property (the default, `null`, every enum constant and subtype, the constants the value's class names of itself, empty and zero values, and others), writes and reads back an instance holding each one left out, and compares it field by field, whatever an `equals` passes over. A filter that loses one fails the build; a filter that leaves out the default alone (`UNKNOWN`, `Contact.EMPTY`) passes, `internal` or not. Where no instance can be made, or the filter leaves out none of the values made, the build warns.
-- **The same check at commit:** a commit whose event, state, or scheduled command holds a value a filter would lose fails with nothing appended, naming the class, the property, and the filter, never the value. Stored history is still read: only what is committed on it is checked.
+- **`@JsonInclude(CUSTOM)` filters** (`valueFilter`, `contentFilter`): refused at build time on states, events, and commands (`schemaOverrides` does not excuse them; service route payloads remain exempt). Write the property always or use a standard `@JsonInclude` mode (`NON_NULL`, `NON_EMPTY`, `NON_DEFAULT`).
+- **Fail-fast serialization guard:** `StateJson`, `CommandBodyJson`, and the kernel's event/schedule mappers fail fast if a type carrying `@JsonInclude(CUSTOM)` or a single-pass iterable/stream is serialized outside build time, without constructing or invoking custom filters or draining iterators. Stored history is read normally (falling back from unreadable snapshots to log replay); only serializing a refused type fails.
 - **Nested nullable containers:** a constructor parameter whose container holds another with nullable contents (`List<List<String?>>`, `Map<String, List<Int?>>`), and a generic container given a nullable argument (`Page<String?>` of `class Page<T>(val items: List<T>)`), stop the build in states, events, commands, and route requests: Jackson refuses a `null` at every level when the first takes none, so a value holding one is written and never read again. Make the nested type non-null, or hold the inner container in a class of its own (`List<Row>` of `Row(val cells: List<String?>)`). A `List<String?>`, a `var` of the class body, and a property with a deserializer of its own read their nulls back and build. `schemaOverrides` lets none through.
 
 ## Custom serializers, value types, and unsupported shapes
@@ -88,9 +88,11 @@ A state, an event, or a command that holds one of these, at any depth, stops the
 | A flattened member: `@JsonUnwrapped` | A nested object, or its fields in the class that holds it |
 | An open object: `@JsonAnyGetter`, `@JsonAnySetter`, `@JsonAppend` | A `Map` property |
 | A reference wrapper: `Optional`, `OptionalInt`, `OptionalLong`, `OptionalDouble`, `AtomicReference`, and their subclasses | A nullable value, `T?` |
+| A custom inclusion filter: `@JsonInclude(CUSTOM)` (`valueFilter` or `contentFilter`) | Always written, or a standard `@JsonInclude` mode (`NON_NULL`, `NON_EMPTY`, `NON_DEFAULT`) |
+| A single-pass or non-collection iterable/stream: raw `Iterable`, `Sequence`, `Iterator`, `Stream` (`BaseStream`) | A standard `Collection`, `List`, or `Set` |
 
 - A service route's own request and response may hold them.
-- A schema declared of the class or the property that holds a shape excuses it. A flattened member is its owner's shape: a schema of the member, or of its class, excuses nothing.
+- A schema declared of the class or the property that holds a shape excuses it, except `@JsonInclude(CUSTOM)` (which runtime serialization unconditionally refuses). A flattened member is its owner's shape: a schema of the member, or of its class, excuses nothing.
 - The plain equivalent moves the value in the JSON: an event already stored needs a new `@Revision` with an `@Upgrade`, a state a raised `stateRevision`.
 - The rules of this page on any-setters, references, and unwrapped members hold for a route's payload, and for a class so excused.
 

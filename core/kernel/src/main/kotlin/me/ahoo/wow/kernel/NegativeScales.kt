@@ -66,7 +66,8 @@ internal class NegativeScales(private val mapper: JsonMapper) {
         val met = Met()
         try {
             writer.withAttribute(Met::class.java, met).writeValue(OutputStream.nullOutputStream(), value)
-        } catch (_: JacksonException) {
+        } catch (failure: JacksonException) {
+            StateJson.guardFailure(failure)?.let { throw it }
             // Its own writing tells of it, where it is written.
         }
         return met.negative

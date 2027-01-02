@@ -35,6 +35,7 @@ import me.ahoo.wow.client.WowClientOptions
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.internal.InternalServer
 import me.ahoo.wow.kernel.CommandTypes
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.ExecutionSagaContext
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.spi.id.IdGenerators
@@ -109,6 +110,7 @@ class TenantAloneScopeTest {
             event,
             IdGenerators.DEFAULT,
             CommandTypes.SIMPLE_NAMES,
+            EventCodec(),
         )
         val derived = saga.commandsOf(listOf(CommandRequest.to(cartModel.type.ref(OTHER, "c-3"), AddItem("apple"))))
             .single()

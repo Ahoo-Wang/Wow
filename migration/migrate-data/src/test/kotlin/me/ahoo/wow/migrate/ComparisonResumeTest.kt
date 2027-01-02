@@ -15,6 +15,7 @@ package me.ahoo.wow.migrate
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
@@ -79,7 +80,11 @@ class ComparisonResumeTest {
         source: NineXSnapshotSource = InMemoryNineXSnapshotSource(listOf(first, second), events),
         plan: MigrationPlan = NineXExample.plan,
     ): ComparisonReport =
-        StateComparison(source, events, plan, models, { log }, checkpoints, options, { printed += it }).compare(order)
+        StateComparison(source, events, plan, models, {
+            log
+        }, checkpoints, options, { printed += it }, codec = EventCodec()).compare(
+            order
+        )
 
     /** A comparison of [first] and [second] on [options], stopped after the first page. */
     private suspend fun stopped(options: CompareOptions) {
@@ -200,6 +205,7 @@ class ComparisonResumeTest {
                 { log },
                 checkpoints,
                 options(),
+                codec = EventCodec(),
             ).compare(order)
         }.exceptionOrNull().assert().isInstanceOf(IOException::class.java)
         checkpoints.load().comparisonOf(order)!!.also {
@@ -219,6 +225,7 @@ class ComparisonResumeTest {
             checkpoints,
             options(restart),
             { printed += it },
+            codec = EventCodec(),
         ).compare(order)
         val resumed = current()
         printed.assert().contains(

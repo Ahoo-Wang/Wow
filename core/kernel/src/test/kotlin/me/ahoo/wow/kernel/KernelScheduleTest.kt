@@ -336,7 +336,7 @@ class KernelScheduleTest {
     fun `a saga's schedule of a cron rule that cannot run fails its handling, recording no command`() {
         val execution = ExecutionId("test", "ReportSaga.onPlaced", ref, 1)
         val event = StateEvent(ref, 1, "c-1", "r-1", "test.order.Place", NOW, listOf(Placed(NOW)), Any())
-        val context = ExecutionSagaContext(execution, event, IdGenerators.DEFAULT, names)
+        val context = ExecutionSagaContext(execution, event, IdGenerators.DEFAULT, names, EventCodec())
         val request = CommandRequest.to(shipment.ref("t", "s-1"), Notify("report"))
         unrunnable.forEach { (rule, reason) ->
             assertThrownBy<Misuse.Argument> { context.schedule("report", rule, request) }

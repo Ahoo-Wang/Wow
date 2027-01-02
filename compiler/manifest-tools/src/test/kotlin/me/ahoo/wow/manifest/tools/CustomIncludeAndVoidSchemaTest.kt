@@ -25,6 +25,8 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.compat.SchemaReferences
 import me.ahoo.wow.manifest.tools.model.DescribedMember
@@ -153,6 +155,7 @@ class CustomIncludeAndVoidSchemaTest {
     private fun complete(
         state: Class<*>,
         event: Class<*>? = null,
+        response: Class<*>? = null,
         overrides: Map<String, String> = emptyMap(),
         defs: Map<String, Any?> = emptyMap(),
         classLoader: ClassLoader = javaClass.classLoader,
@@ -168,6 +171,13 @@ class CustomIncludeAndVoidSchemaTest {
                             events = listOfNotNull(event).map { EventManifest("Done", schema = schemaRef(it.name)) },
                         ),
                     ),
+                    routes = listOfNotNull(response).map {
+                        ServiceRouteManifest(
+                            name = "show",
+                            route = RouteManifest("GET", "/show"),
+                            response = mapOf("\$ref" to schemaRef(it.name)),
+                        )
+                    },
                 ),
             ),
             defs = defs,
@@ -181,8 +191,12 @@ class CustomIncludeAndVoidSchemaTest {
         DescribedMember.of(owner, owner.getDeclaredMethod(name), name)
 
     @Test
-    fun `accepts @JsonInclude(CUSTOM), keeps suppressed properties optional, and preserves enum in $defs`() {
-        val completed = complete(state = CiOrderState::class.java)
+    fun `refuses @JsonInclude(CUSTOM) on domain states while keeping it optional and preserving enum in $defs on service routes`() {
+        assertThrows<IllegalStateException> { complete(state = CiOrderState::class.java) }
+            .message.orEmpty().assert()
+            .contains("@JsonInclude(CUSTOM)", "${CiOrderState::class.java.name}#fallbackRole")
+
+        val completed = complete(state = CiNonNullClassCommand::class.java, response = CiOrderState::class.java)
         SchemaReferences.check(completed, "trade.json")
 
         val roleKey = "trade.CiPartnerRole"

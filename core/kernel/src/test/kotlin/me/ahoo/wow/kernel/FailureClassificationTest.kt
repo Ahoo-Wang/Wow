@@ -256,6 +256,7 @@ class FailureClassificationTest {
             stateEvent(order, Order("o-1"), OrderPlaced("n")),
             IdGenerators.DEFAULT,
             CommandTypes.NONE,
+            EventCodec(),
         )
     }
 

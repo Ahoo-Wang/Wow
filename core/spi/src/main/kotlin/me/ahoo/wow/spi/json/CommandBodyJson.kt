@@ -95,13 +95,17 @@ import tools.jackson.databind.util.IgnorePropertiesUtil
 @InternalWowApi
 object CommandBodyJson {
     /** The mapper that writes a command's body: Wow's configuration, writing what the body's class reads. */
-    private val mapper: JsonMapper = WowJson.builder().addModule(WrittenAsRead).build()
+    private val mapper: JsonMapper = StateJson.guardDomainWriting(
+        WowJson.builder().addModule(WrittenAsRead).build(),
+    )
 
     /**
      * The mapper that writes a value whole, where the writer cannot tell what its class reads: as Wow's JSON writes
      * it, its write-only properties in and its read-only ones out.
      */
-    private val whole: JsonMapper = WowJson.builder().addModule(AccessAsRead).build()
+    private val whole: JsonMapper = StateJson.guardDomainWriting(
+        WowJson.builder().addModule(AccessAsRead).build(),
+    )
 
     /**
      * The mapper that writes whole a value whose holder declares its type id as an existing property of it: as Wow's
@@ -109,7 +113,9 @@ object CommandBodyJson {
      * its getters holds the type id. In this one shape a computed or read-only property travels, so a node of the
      * release before whose class lacks it refuses it, as `main` wrote every shape.
      */
-    private val wholeWithTypeId: JsonMapper = WowJson.builder().addModule(WriteOnlyWritten).build()
+    private val wholeWithTypeId: JsonMapper = StateJson.guardDomainWriting(
+        WowJson.builder().addModule(WriteOnlyWritten).build(),
+    )
 
     /** [body] as the JSON tree this writer writes. */
     fun tree(body: Any): JsonNode = mapper.valueToTree(body)

@@ -115,7 +115,7 @@ suspend fun ProcessorBinding<*>.invokeShared(
     event: StateEvent<*>,
     ids: Ids,
     commandTypes: CommandTypes,
-    codec: EventCodec = EventCodec(),
+    codec: EventCodec,
     calls: (ExecutionId) -> CommandCalls = { CommandCalls.NONE },
     queries: ContextQueries = ContextQueries.NONE,
     dispatchBlocking: Boolean = true,

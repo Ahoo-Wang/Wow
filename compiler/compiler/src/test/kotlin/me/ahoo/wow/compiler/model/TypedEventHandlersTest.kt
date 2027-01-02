@@ -22,6 +22,7 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.compiler.model.source.ModelProviderSource
 import me.ahoo.wow.kernel.Dependencies
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.kernel.contextOf
 import me.ahoo.wow.manifest.ManifestTree
@@ -178,14 +179,17 @@ class TypedEventHandlersTest {
         }
         val saga = bindings.getValue("OrderSaga.onPlaced")
         saga.eventType.assert().isEqualTo(placed)
-        val derived = saga.invoke(stream, contextOf(FunctionKind.SAGA, stream.ref.type.context, saga.name, stream))
+        val codec = EventCodec()
+        val derived =
+            saga.invoke(stream, contextOf(FunctionKind.SAGA, stream.ref.type.context, saga.name, stream, codec = codec))
         // Two calls, one per OrderPlaced, in order, one context: each call's command told apart by its event (#6794).
         derived.map { it.body.toString() }.assert().containsExactly(
             "CancelOrder(reason=mug)",
             "CancelOrder(reason=hat)"
         )
         derived.map { it.id }.distinct().assert().hasSize(2)
-        val again = saga.invoke(stream, contextOf(FunctionKind.SAGA, stream.ref.type.context, saga.name, stream))
+        val again =
+            saga.invoke(stream, contextOf(FunctionKind.SAGA, stream.ref.type.context, saga.name, stream, codec = codec))
         again.map { it.id }.assert().isEqualTo(derived.map { it.id })
         seen.take(2).assert().containsExactly(
             "saga:0:mug:shop.OrderSaga.onPlaced:shop.order/t/o-1@2:0",
@@ -193,9 +197,13 @@ class TypedEventHandlersTest {
         )
         seen.clear()
         val bare = bindings.getValue("OrderSaga.onCancelled")
-        bare.invoke(stream, contextOf(FunctionKind.SAGA, stream.ref.type.context, bare.name, stream)).assert().isEmpty()
+        bare.invoke(stream, contextOf(FunctionKind.SAGA, stream.ref.type.context, bare.name, stream, codec = codec))
+            .assert().isEmpty()
         val board = bindings.getValue("OrderBoard.onOrder")
-        board.invoke(stream, contextOf(FunctionKind.PROJECT, stream.ref.type.context, board.name, stream))
+        board.invoke(
+            stream,
+            contextOf(FunctionKind.PROJECT, stream.ref.type.context, board.name, stream, codec = codec)
+        )
         seen.assert().containsExactly(
             "bare:late",
             "board:OrderPlaced(item=mug)",
@@ -260,8 +268,10 @@ class TypedEventHandlersTest {
             )
             listOf("Canceller.one", "Canceller.sequence").forEach { name ->
                 val saga = bindings.getValue(name)
-                suspend fun derive() =
-                    saga.invoke(stream, contextOf(FunctionKind.SAGA, stream.ref.type.context, saga.name, stream))
+                suspend fun derive() = saga.invoke(
+                    stream,
+                    contextOf(FunctionKind.SAGA, stream.ref.type.context, saga.name, stream, codec = EventCodec()),
+                )
                 val derived = derive()
                 derived.map { it.body.toString() }.assert().describedAs(name)
                     .containsExactly("CancelOrder(reason=mug)", "CancelOrder(reason=hat)")

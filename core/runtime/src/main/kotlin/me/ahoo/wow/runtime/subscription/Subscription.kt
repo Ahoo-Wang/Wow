@@ -552,7 +552,7 @@ fun interface EntryDecoder {
          * [models], upgrading older revisions on the way, and leaves out the events the model retired.
          * A stream of an aggregate with no model fails to decode.
          */
-        fun models(models: Collection<AggregateModel<*>>, codec: EventCodec = EventCodec()): EntryDecoder {
+        fun models(models: Collection<AggregateModel<*>>, codec: EventCodec): EntryDecoder {
             val byType: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
             return EntryDecoder { stream, position, transport ->
                 val model = checkNotNull(byType[stream.ref.type]) { "No model of ${stream.ref.type} to decode with." }

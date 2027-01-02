@@ -22,8 +22,8 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  * its `@JsonSetter` skips or replaces. The state's check ([UnheldStateMembers]) and the event's ([UnheldEventMembers])
  * ask the same.
  *
- * What a filter of the domain's leaves out (`CUSTOM`) is not theirs to ask: no rule says which values that is, and it
- * is asked of every member, not the assignable ones alone ([CustomInclusionProbe]).
+ * What a filter of the domain's leaves out (`CUSTOM`) is not theirs to ask: `@JsonInclude(CUSTOM)` on states, events,
+ * and commands is refused outright by [UnsupportedShapes].
  */
 internal object PartialHolds {
     private val UNSUPPRESSED = setOf(Node.Suppressed.NEVER, Node.Suppressed.CUSTOM)

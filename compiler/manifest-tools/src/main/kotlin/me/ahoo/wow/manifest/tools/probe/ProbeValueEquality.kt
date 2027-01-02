@@ -33,8 +33,7 @@ import java.util.regex.Pattern
 import java.lang.reflect.Array as JvmArray
 
 /**
- * Deep structural and JSON-fallback equality helpers for [StateSnapshotProbe], and the field-wise one of
- * [CustomInclusionProbe].
+ * Deep structural and JSON-fallback equality helpers for [StateSnapshotProbe] and [DeclaredTypeProbe].
  */
 internal object ProbeValueEquality {
     fun valuesEqual(actual: Any?, expected: Any?): Boolean = when {

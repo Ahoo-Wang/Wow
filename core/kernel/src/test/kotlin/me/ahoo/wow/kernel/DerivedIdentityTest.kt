@@ -155,7 +155,8 @@ class DerivedIdentityTest {
                 FunctionKind.SAGA,
                 execution.context,
                 execution.subscription,
-                event
+                event,
+                codec = EventCodec(),
             ) as ExecutionSagaContext
             order.forEach { key ->
                 if (key.startsWith("-")) {
@@ -214,6 +215,7 @@ class DerivedIdentityTest {
             placed,
             IdGenerators.DEFAULT,
             CommandTypes.SIMPLE_NAMES,
+            EventCodec(),
         ).commandsOf(skus.map { CommandRequest.builder(warehouse, Reserve(it)).requestId(it).build() })
         val log = InMemoryEventLog()
         val kernel = Kernel(log)

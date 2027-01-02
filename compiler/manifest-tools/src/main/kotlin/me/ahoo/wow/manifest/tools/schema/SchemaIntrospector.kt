@@ -26,7 +26,6 @@ import me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator
 import me.ahoo.wow.manifest.tools.generate.OverrideUsage
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.AnySetterValues
-import me.ahoo.wow.manifest.tools.probe.CustomInclusionProbe
 import me.ahoo.wow.manifest.tools.probe.DashNamedProperties
 import me.ahoo.wow.manifest.tools.probe.DeclaredTypeProbe
 import me.ahoo.wow.manifest.tools.probe.InternalSerializedProperties
@@ -188,8 +187,13 @@ internal class SchemaIntrospector(
         // An any-setter whose value type the Manifest does not describe, so a lost field or precision loss would go
         // unseen (#11115). Runs after structural round-trip checks so broken shapes keep their own error message.
         AnySetterValues.refuse(fragment, contract.types, models)
-        // A filter of a class's own that leaves out a value the read does not give back.
-        CustomInclusionProbe.refuse(contract.states + contract.events, contract.commands, models, warnOnce)
+        // Custom inclusion filters (@JsonInclude(CUSTOM)) are refused on states, events, and commands even with schemaOverrides.
+        UnsupportedShapes.refuseCustomInclusions(
+            contract.states + contract.events,
+            contract.commands,
+            declaredOverrides,
+            models,
+        )
         DeclaredTypeProbe.requireRoundTrips(
             contract.states + contract.events,
             contract.commands,

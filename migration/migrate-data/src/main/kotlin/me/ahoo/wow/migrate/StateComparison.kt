@@ -193,7 +193,7 @@ internal class StateComparison(
     private val checkpoints: CheckpointRepository,
     private val options: CompareOptions = CompareOptions(),
     private val report: (String) -> Unit = {},
-    private val codec: EventCodec = EventCodec(),
+    private val codec: EventCodec,
     private val clock: () -> Long = System::currentTimeMillis,
     private val running: () -> Boolean = { true },
 ) {

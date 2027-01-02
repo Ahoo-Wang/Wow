@@ -207,6 +207,7 @@ internal class ProcessorHandling(
             answering,
             queries,
             handler.sends,
+            codec = codec,
         )
         return runBlocking {
             attempt(handler, event) {
@@ -422,7 +423,7 @@ internal class ProcessorHandling(
     private suspend fun rejecting(handler: RejectionBinding<*>, rejected: CommandReceipt.Rejected<*>): Handled {
         val calls = ArrayList<Command<*>>()
         val acting = rejected.executionId.ref.tenantId
-        val context = rejectionContextOf(handler, rejected, ids, named, queries, answering(calls, acting))
+        val context = rejectionContextOf(handler, rejected, ids, named, queries, answering(calls, acting), codec)
         val derived = receipt(handler.blocking) { handler.invoke(rejected, context) }.map {
             it.admitted(acting).also { admitted -> derivedBy[admitted.id] = context.executionId }
         }
@@ -434,7 +435,7 @@ internal class ProcessorHandling(
             val calls = ArrayList<Command<*>>()
             val acting = committed.executionId.ref.tenantId
             val context =
-                committedContextOf(handler, committed, ids, named, queries, answering(calls, acting))
+                committedContextOf(handler, committed, ids, named, queries, answering(calls, acting), codec)
             val derived = runBlocking { receipt(handler.blocking) { handler.invoke(committed, context) } }.map {
                 it.admitted(acting).also { admitted -> derivedBy[admitted.id] = context.executionId }
             }

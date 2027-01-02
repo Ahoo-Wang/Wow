@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
@@ -73,6 +74,7 @@ class ImportWalkTest {
                 { log },
                 { InMemorySnapshotStore() },
                 checkpoints,
+                codec = EventCodec(),
             )
             writer.recordWalks(listOf(writer.writeAll(order)))
         }

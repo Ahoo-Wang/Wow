@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.migrate.UnstorableTextsTest.Companion.order
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.mongo.log.MongoEventLog
@@ -212,7 +213,16 @@ internal class UnstorableTextsStoreTest {
         val report: (String) -> Unit = { failed += it }
         try {
             EventStreamImporter(source, NineXExample.plan, { log }, checkpoints).importAll(ORDER)
-            SnapshotWriter(source, NineXExample.plan, models, { log }, { snapshots }, checkpoints, report = report)
+            SnapshotWriter(
+                source,
+                NineXExample.plan,
+                models,
+                { log },
+                { snapshots },
+                checkpoints,
+                codec = EventCodec(),
+                report = report,
+            )
                 .writeAll(ORDER)
             failed.firstOrNull()
         } catch (stopped: MigrationException) {

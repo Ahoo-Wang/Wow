@@ -106,7 +106,7 @@ fun committedContextOf(
     handler: CommittedBinding<*>,
     committed: CommandReceipt.Committed<*>,
     ids: Ids = IdGenerators.DEFAULT,
-): SagaContext = committedContextOf(handler, committed, ids, CommandTypes.NONE)
+): SagaContext = committedContextOf(handler, committed, ids, CommandTypes.NONE, codec = EventCodec())
 
 /**
  * The context an `@OnCommitted` handler gets for [committed], as [committedContextOf] gives it, whose commands without
@@ -121,7 +121,7 @@ fun committedContextOf(
     commandTypes: CommandTypes,
     queries: ContextQueries = ContextQueries.NONE,
     calls: CommandCalls = CommandCalls.NONE,
-    codec: EventCodec = EventCodec(),
+    codec: EventCodec,
 ): SagaContext = ExecutionReceiptContext(
     // The receipt comes back to the saga's own context, which its execution names.
     ExecutionId(committed.executionId.context, handler.name, committed.executionId.ref, committed.executionId.version),

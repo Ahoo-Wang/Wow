@@ -68,6 +68,7 @@ class SnapshotWriterTest {
         options,
         { reports += it },
         report = { printed += it },
+        codec = EventCodec(),
     )
 
     @Test
@@ -245,6 +246,7 @@ class SnapshotWriterTest {
             ImportOptions(pageSize = 1),
             report = { printed += it },
             running = { false },
+            codec = EventCodec(),
         )
 
         assertThrows<RunStopped> { stopping.writeAll(cart) }
@@ -351,14 +353,24 @@ class SnapshotWriterTest {
             val plain = object : EventLog by log {
                 override val accessWalks: AccessWalks? get() = null
             }
-            val writer = SnapshotWriter(events, NineXExample.plan, models, { plain }, { store }, checkpoints)
+            val writer = SnapshotWriter(
+                events,
+                NineXExample.plan,
+                models,
+                { plain },
+                { store },
+                checkpoints,
+                codec = EventCodec()
+            )
             val done = listOf(writer.writeAll(order), writer.writeAll(cart))
             done.map { it.written }.assert().containsExactly(1, 1)
             writer.recordWalks(done)
             log.accessWalks.walk(NineXExample.orderModel.type)!!.schema.assert().isEqualTo(IMPORTING)
             // A log that holds none of the types: nothing to record.
             val empty = InMemoryEventLog(4)
-            SnapshotWriter(events, NineXExample.plan, models, { empty }, { store }, checkpoints).recordWalks(done)
+            SnapshotWriter(events, NineXExample.plan, models, {
+                empty
+            }, { store }, checkpoints, codec = EventCodec()).recordWalks(done)
             empty.accessWalks.walk(NineXExample.orderModel.type).assert().isNull()
             // A claim the log does not record, and no walk recorded either: nothing to report.
             val refusing = object : EventLog by log {
@@ -373,7 +385,8 @@ class SnapshotWriterTest {
                 { refusing },
                 { store },
                 checkpoints,
-                report = { printed += it }
+                report = { printed += it },
+                codec = EventCodec(),
             )
                 .recordWalks(done)
             printed.assert().isEmpty()
@@ -572,6 +585,7 @@ class SnapshotWriterTest {
                 options = ImportOptions(pageSize = 2),
                 progress = { lines += it.render() },
                 clock = { now.also { now += 1_000L } },
+                codec = EventCodec(),
             ).writeAll(order)
 
             done.total.assert().isEqualTo(4L)

@@ -84,7 +84,7 @@ class OmittedRefsTest {
     )
 
     private fun saga(commandTypes: CommandTypes = types) =
-        ExecutionSagaContext(execution, event, IdGenerators.DEFAULT, commandTypes)
+        ExecutionSagaContext(execution, event, IdGenerators.DEFAULT, commandTypes, EventCodec())
 
     @Test
     fun `an execution's command without its type should go to the aggregate the contracts assign, in the commit's tenant`() {
@@ -164,7 +164,10 @@ class OmittedRefsTest {
             listOf(CommandRequest.of(Reserve("o-1"), "product-2"), CommandRequest.of(Reserve("o-1")))
         }
         val compensations = runBlocking {
-            onRejected.invoke(rejected, rejectionContextOf(onRejected, rejected, IdGenerators.DEFAULT, types))
+            onRejected.invoke(
+                rejected,
+                rejectionContextOf(onRejected, rejected, IdGenerators.DEFAULT, types, codec = EventCodec()),
+            )
         }
         compensations.map { it.ref }.assert().containsExactly(stock.ref("acme", "product-2"), stock.unassigned("acme"))
         compensations.first().causation.assert().isEqualTo(Causation("root", "c-1"))
@@ -210,7 +213,10 @@ class OmittedRefsTest {
             listOf(CommandRequest.of(Reserve("o-1"), "product-3"))
         }
         val confirmations = runBlocking {
-            onCommitted.invoke(committed, committedContextOf(onCommitted, committed, IdGenerators.DEFAULT, types))
+            onCommitted.invoke(
+                committed,
+                committedContextOf(onCommitted, committed, IdGenerators.DEFAULT, types, codec = EventCodec()),
+            )
         }
         confirmations.single().ref.assert().isEqualTo(stock.ref("acme", "product-3"))
         assertThrownBy<IllegalArgumentException> {
@@ -228,7 +234,8 @@ class OmittedRefsTest {
                 ExecutionId(instance.type.context, "StockSaga.onNightly", instance, 2),
                 ticked,
                 IdGenerators.DEFAULT,
-                types
+                types,
+                EventCodec(),
             )
         saga.derive(CommandRequest.of(Reserve("o-1"), "mug")).ref.assert().isEqualTo(stock.ref("acme", "mug"))
         saga.derive(CommandRequest.of(Reserve("o-2"))).ref.assert().isEqualTo(stock.unassigned("acme"))

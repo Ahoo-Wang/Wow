@@ -22,25 +22,8 @@ class KernelValueSemanticsTest : ValueSemanticsSpec() {
     override val excluded: Map<String, String> = emptyMap()
 
     override val excludedClasses: Map<String, String> = mapOf(
-        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$UnknownRole" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$NoneText" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$DefaultMapFilter" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$DefaultSetFilter" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$ThousandFilter" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$AlwaysThrowFilter" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionLossTest\$DropExplicitPort" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionLossTest\$DropSecret" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionLossTest\$FailThenOmitFilter" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionLossTest\$DropUpperEscape" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionLossTest\$PassThenOmit" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionsTest\$UnknownRole" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionsTest\$Zero" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionsTest\$NoneText" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionsTest\$DefaultMapFilter" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionsTest\$DefaultSetFilter" to FILTER_REASON,
-        "me.ahoo.wow.kernel.CustomInclusionsTest\$InFreeShapes" to
-            "test fixture holding an Optional field that ValueSemantics cannot synthesize",
-        "me.ahoo.wow.kernel.CustomInclusionsTest\$Passing" to
+        "me.ahoo.wow.kernel.CustomInclusionCommitTest\$CountingUnknownRole" to FILTER_REASON,
+        "me.ahoo.wow.kernel.SameValuesTest\$Passing" to
             "test fixture whose equals intentionally skips role to prove field-by-field comparison catches the loss",
     )
 

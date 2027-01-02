@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
@@ -127,26 +128,42 @@ internal class MigrationManifestCheckTest : MigrateDataFixtures() {
             EventStreamImporter(source, mismatchPlan, { log }, checkpoints).importAll(cart)
 
             assertThrows<MigrationException> {
-                DecodeCheck(source, mismatchPlan, models).check(cart)
+                DecodeCheck(source, mismatchPlan, models, codec = EventCodec()).check(cart)
             }.message.assert().contains(
                 "aggregate example.cart is of ownership TENANT in the Manifest, OWNER in the model"
             )
 
             assertThrows<MigrationException> {
-                SnapshotWriter(source, mismatchPlan, models, { log }, { store }, checkpoints).writeAll(cart)
+                SnapshotWriter(
+                    source,
+                    mismatchPlan,
+                    models,
+                    { log },
+                    { store },
+                    checkpoints,
+                    codec = EventCodec()
+                ).writeAll(cart)
             }.message.assert().contains(
                 "aggregate example.cart is of ownership TENANT in the Manifest, OWNER in the model"
             )
 
             assertThrows<MigrationException> {
-                StateComparison(nineXSnapshots, source, mismatchPlan, models, { log }, checkpoints).compare(cart)
+                StateComparison(
+                    nineXSnapshots,
+                    source,
+                    mismatchPlan,
+                    models,
+                    { log },
+                    checkpoints,
+                    codec = EventCodec()
+                ).compare(cart)
             }.message.assert().contains(
                 "aggregate example.cart is of ownership TENANT in the Manifest, OWNER in the model"
             )
 
             // A partial Manifest that lacks the aggregate is allowed by design.
             val partialPlan = MigrationPlan(NineXExample.map, Manifest())
-            DecodeCheck(source, partialPlan, models).check(cart).passed.assert().isTrue()
+            DecodeCheck(source, partialPlan, models, codec = EventCodec()).check(cart).passed.assert().isTrue()
         }
 
     @Test

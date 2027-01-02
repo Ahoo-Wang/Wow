@@ -17,6 +17,7 @@ import java.lang.reflect.Array
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.net.URI
 import java.net.URL
 import java.util.Collections
@@ -30,9 +31,10 @@ import java.util.regex.Pattern
 
 /**
  * Whether a value built in process and the one its JSON gives back are of one class and hold the same in every field,
- * whatever its marks; numbers by value, so a decimal's scale and a zero's sign say nothing. A class's own `equals` is not
- * asked, since it may pass over a member: a set's items and a map's entries are paired one to one by what they hold, a
- * key among it. One is of one comparison: it remembers the pairs it has met.
+ * whatever its marks; non-negative `BigDecimal` scales must match strictly (`BigDecimal.equals`), while negative-scale
+ * decimals settle to scale-0 decimals or integer types (`WholeDecimals`), and a zero's sign says nothing. A class's own
+ * `equals` is not asked, since it may pass over a member: a set's items and a map's entries are paired one to one by
+ * what they hold, a key among it. One is of one comparison: it remembers the pairs it has met.
  */
 internal class SameValues {
     private val met = IdentityHashMap<Any, MutableSet<Any>>()
@@ -54,13 +56,25 @@ internal class SameValues {
     }
 
     private fun areNumbersSame(built: Number, read: Number): Boolean = when {
-        // Where nothing says a decimal is meant, it reads as an integer.
-        built is BigDecimal -> read.toDecimal()?.let { built.compareTo(it) == 0 } == true
+        // Negative-scale decimals settle to scale-0 decimals or integer types; non-negative scales must match strictly.
+        built is BigDecimal -> isSameDecimal(built, read)
         built.javaClass != read.javaClass -> false
         built is Double || built is Float -> isSameDouble(built.toDouble(), read.toDouble())
         // Neither has an `equals` of its own.
         built is AtomicInteger || built is AtomicLong -> built.toLong() == read.toLong()
         else -> holdSame(built, read)
+    }
+
+    private fun isSameDecimal(built: BigDecimal, read: Number): Boolean = when {
+        read is BigDecimal && built == read -> true
+        built.scale() < 0 -> when (read) {
+            is BigDecimal -> read.scale() == 0 && built.compareTo(read) == 0
+            is Int, is Long, is BigInteger -> built.compareTo(BigDecimal(read.toString())) == 0
+            else -> false
+        }
+        built.scale() == 0 && (read is Int || read is Long || read is BigInteger) ->
+            built.compareTo(BigDecimal(read.toString())) == 0
+        else -> false
     }
 
     private fun areEntriesSame(built: Map<*, *>, read: Map<*, *>): Boolean =
@@ -133,9 +147,6 @@ internal class SameValues {
         val CONTAINERS = listOf(Map::class.java, List::class.java, Set::class.java)
 
         fun kindOf(value: Any): Class<*> = CONTAINERS.firstOrNull { it.isInstance(value) } ?: value.javaClass
-
-        /** This number as a decimal; null of one that is none, as `NaN` and an infinity are. */
-        fun Number.toDecimal(): BigDecimal? = this as? BigDecimal ?: toString().toBigDecimalOrNull()
 
         /** By value, so `-0.0` is `0.0`, whose sign a store drops, and a `NaN` is the other. */
         fun isSameDouble(built: Double, read: Double): Boolean = built == read || built.isNaN() && read.isNaN()

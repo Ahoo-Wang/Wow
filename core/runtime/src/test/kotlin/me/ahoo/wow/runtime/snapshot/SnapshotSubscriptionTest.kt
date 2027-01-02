@@ -196,10 +196,10 @@ class SnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         runtime.covers(SystemSubscriptions.SNAPSHOT, note.type).assert().isFalse()
         snapshots.subscription.name.assert().isEqualTo(SystemSubscriptions.SNAPSHOT)
         assertThrows<IllegalArgumentException> {
-            SnapshotSubscription("other", listOf(counter), store, kernel, log)
+            SnapshotSubscription("other", listOf(counter), store, kernel, log, codec)
         }
         assertThrows<IllegalArgumentException> {
-            SnapshotSubscription("shop", emptyList(), store, kernel, log)
+            SnapshotSubscription("shop", emptyList(), store, kernel, log, codec)
         }
     }
 }

@@ -170,6 +170,7 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
                 { store },
                 checkpoints,
                 report = reported::add,
+                codec = EventCodec(),
             )
 
             // Clean dual run completes the access walk for cart.
@@ -235,7 +236,16 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
             it.importAll(cart)
         }
         val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
-        val firstWriter = SnapshotWriter(initial, NineXExample.plan, models, { log }, { countingStore }, checkpoints)
+        val firstWriter =
+            SnapshotWriter(
+                initial,
+                NineXExample.plan,
+                models,
+                { log },
+                { countingStore },
+                checkpoints,
+                codec = EventCodec()
+            )
 
         // Brand-new clean Run 1 (newly claimed) never scans rebuilds.pending.
         firstWriter.recordWalks(listOf(firstWriter.writeAll(order), firstWriter.writeAll(cart)))
@@ -246,7 +256,16 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
             val current = checkNotNull(store.rebuilds.table(type))
             store.rebuilds.replace(type, current, current.finished()).assert().isTrue()
         }
-        val secondWriter = SnapshotWriter(initial, NineXExample.plan, models, { log }, { countingStore }, checkpoints)
+        val secondWriter =
+            SnapshotWriter(
+                initial,
+                NineXExample.plan,
+                models,
+                { log },
+                { countingStore },
+                checkpoints,
+                codec = EventCodec()
+            )
         secondWriter.recordWalks(listOf(secondWriter.writeAll(order), secondWriter.writeAll(cart)))
         pendingCalls.get().assert().isEqualTo(0)
 
@@ -306,6 +325,7 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
                 { countingStore },
                 checkpoints,
                 checkpointStore = { checkpointStore },
+                codec = EventCodec(),
             )
 
             writer().also { w -> w.recordWalks(listOf(w.writeAll(order), w.writeAll(cart))) }
@@ -396,6 +416,7 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
                 checkpoints,
                 report = reported::add,
                 checkpointStore = { checkpointStore },
+                codec = EventCodec(),
             )
 
             // Run 1 writes partial @Access row at epoch 0 with table == null; walk stays IMPORTING.
@@ -447,6 +468,7 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
                 checkpoints,
                 report = reported::add,
                 fingerprint = fp,
+                codec = EventCodec(),
             )
 
             // Run 1 writes cleanly; simulate a V10 node holding an open (incomplete) walk for the same schema.

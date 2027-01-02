@@ -98,7 +98,7 @@ internal class SnapshotWriter(
     private val checkpoints: CheckpointRepository,
     private val options: ImportOptions = ImportOptions(),
     private val progress: (SnapshotProgress) -> Unit = {},
-    private val codec: EventCodec = EventCodec(),
+    private val codec: EventCodec,
     private val report: (String) -> Unit = {},
     /** The most streams one stamp of an instance's history writes. */
     private val batch: Int = AccessStampOptions.DEFAULT_STAMP_BATCH,

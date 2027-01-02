@@ -631,11 +631,10 @@ class ContractShapesStep4Test {
         // 2. Write-only property inside @JsonUnwrapped
         assertThrows<IllegalStateException> { complete(event = S4UnwrappedPinEvent::class.java) }
             .message.orEmpty().assert().contains("pin")
-        // 3. @JsonInclude(CUSTOM) whose filter leaves out every value, which then reads back as the default. One that
-        // leaves out the default alone is accepted and kept optional (CustomIncludeAndVoidSchemaTest).
+        // 3. @JsonInclude(CUSTOM) is refused outright on states, events, and commands (UnsupportedShapes).
         assertThrows<IllegalStateException> { complete(event = S4CustomIncludeEvent::class.java) }
             .message.orEmpty().assert()
-            .contains("${S4CustomIncludeEvent::class.java.name}#pin", S4AlwaysExclude::class.java.name)
+            .contains("${S4CustomIncludeEvent::class.java.name}#pin", "@JsonInclude(CUSTOM)")
         // 4. Holder property @JsonIgnoreProperties(allowSetters = true)
         assertThrows<IllegalStateException> { complete(event = S4HolderIgnoredPinEvent::class.java) }
             .message.orEmpty().assert().contains("card.pin")

@@ -15,6 +15,7 @@ package me.ahoo.wow.migrate
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.spi.access.AccessValues
 import org.junit.jupiter.api.Test
@@ -190,7 +191,14 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
         listOf(false, true).forEach { keepsNul ->
             val reported = mutableListOf<DecodeFailure>()
             val plan = MigrationPlan(map(), manifest, keepsNul = keepsNul)
-            val report = DecodeCheck(source, plan, null, ImportOptions(readParallelism = 1), { reported += it })
+            val report = DecodeCheck(
+                source,
+                plan,
+                null,
+                ImportOptions(readParallelism = 1),
+                { reported += it },
+                codec = EventCodec()
+            )
                 .check(order)
             report.passed.assert().isFalse()
             report.unconverted.assert().isEqualTo(2)

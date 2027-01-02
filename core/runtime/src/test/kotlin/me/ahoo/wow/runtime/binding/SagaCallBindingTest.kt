@@ -555,6 +555,7 @@ class SagaCallBindingTest {
                 signal = { _, result -> signals += result },
                 commandTypes = shop.commandTypes,
                 caller = shop.caller,
+                codec = shop.codec,
             )
             val cart = CART.ref(TENANT, "ivy")
             val execution = ExecutionId(ORDER.context, mailingOnCommitted.name, ORDER.ref(TENANT, "o-w"), 1)

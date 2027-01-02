@@ -27,6 +27,7 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.compiler.model.source.ModelProviderSource
 import me.ahoo.wow.kernel.Dependencies
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.kernel.contextOf
@@ -136,14 +137,14 @@ class ScheduleJobBindingTest {
             val event = tick(ref, "invoice", 3)
             val derived = invoice.invoke(
                 event,
-                contextOf(FunctionKind.SAGA, event.ref.type.context, invoice.name, event)
+                contextOf(FunctionKind.SAGA, event.ref.type.context, invoice.name, event, codec = EventCodec())
             )
             derived.single().body.toString().assert().isEqualTo("IssueInvoices(tenantId=acme, slot=3)")
             val sweep = bindings.getValue("BillingSaga.sweep")
             val shard = tick(ref, "sweep", 1)
             sweep.invoke(
                 shard,
-                contextOf(FunctionKind.SAGA, shard.ref.type.context, sweep.name, shard)
+                contextOf(FunctionKind.SAGA, shard.ref.type.context, sweep.name, shard, codec = EventCodec())
             ).assert().isEmpty()
 
             val fragment = compilation.workingDir.walkTopDown()

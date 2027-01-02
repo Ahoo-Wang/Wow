@@ -18,6 +18,7 @@ import com.mongodb.client.model.Updates
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import org.bson.BsonTimestamp
@@ -199,6 +200,7 @@ class CommitTimeReadsTest {
             models,
             { log },
             checkpoints,
+            codec = EventCodec(),
             report = { printed += it },
         )
         comparison.compare(order).passed.assert().isTrue()

@@ -15,6 +15,7 @@ package me.ahoo.wow.migrate
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
@@ -76,6 +77,7 @@ class MongoNineXSnapshotSourceTest {
                 MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel)),
                 { log },
                 checkpoints,
+                codec = EventCodec(),
                 report = { printed += it },
             ).compare(order)
         }
@@ -114,8 +116,16 @@ class MongoNineXSnapshotSourceTest {
         val checkpoints = InMemoryCheckpointRepository()
         val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
         val printed = mutableListOf<String>()
-        val comparison =
-            StateComparison(source, streams, plan, models, { log }, checkpoints, report = { printed += it })
+        val comparison = StateComparison(
+            source,
+            streams,
+            plan,
+            models,
+            { log },
+            checkpoints,
+            codec = EventCodec(),
+            report = { printed += it },
+        )
         val reports = runBlocking {
             EventStreamImporter(streams, plan, { log }, checkpoints).importAll(order)
             List(2) { comparison.compare(order) }
@@ -240,6 +250,7 @@ class MongoNineXSnapshotSourceTest {
             checkpoints,
             CompareOptions(pageSize = pageSize),
             { printed += it },
+            codec = EventCodec(),
         )
         val reports = runBlocking {
             EventStreamImporter(streams, NineXExample.plan, { log }, checkpoints).importAll(order)
@@ -300,6 +311,7 @@ class MongoNineXSnapshotSourceTest {
                 { log },
                 checkpoints,
                 CompareOptions(sample = sample),
+                codec = EventCodec(),
             ).compare(order)
         }
         report.failed.assert().isEqualTo(3L)
@@ -339,6 +351,7 @@ class MongoNineXSnapshotSourceTest {
                 { log },
                 checkpoints,
                 CompareOptions(pageSize = 1),
+                codec = EventCodec(),
             ).compare(order)
             failedReport.failed.assert().isEqualTo(2L)
 
@@ -351,6 +364,7 @@ class MongoNineXSnapshotSourceTest {
                 { log },
                 checkpoints,
                 CompareOptions(pageSize = 1, restart = true),
+                codec = EventCodec(),
             ).compare(order)
             excludedReport.failed.assert().isEqualTo(0L)
             excludedReport.compared.assert().isEqualTo(0L)

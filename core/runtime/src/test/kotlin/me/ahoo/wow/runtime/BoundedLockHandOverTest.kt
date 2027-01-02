@@ -25,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -334,6 +335,7 @@ class BoundedLockHandOverTest {
             backends = gatedFactory,
             channel = LoopbackClusterChannel(),
             configured = fastNodeOptions(),
+            codec = EventCodec(),
             replayGate = ReplayGate.OPEN,
             deadlines = WaitDeadlines.SHARDED,
         )

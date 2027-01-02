@@ -101,7 +101,7 @@ internal class NodeAssembly(
     val admission: AdmissionPlugins = AdmissionPlugins(),
     subscriptions: SubscriptionFactory = SubscriptionFactory.NONE,
     /** The kernel's codec, shared with the snapshot subscriptions. */
-    codec: EventCodec = EventCodec(),
+    codec: EventCodec,
     /** The contracts of the [manifest] and its peers ([ContractDirectory.load] reads the peers on the class path). */
     val contracts: ContractDirectory = ContractDirectory(manifest),
     /** Where the subscriptions of other contexts' published streams read them; none by default. */

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.migrate.MigrateData.Companion.DIFFERS
 import me.ahoo.wow.migrate.MigrateData.Companion.FAILED
 import me.ahoo.wow.migrate.MigrateData.Companion.OK
@@ -127,6 +128,7 @@ internal class CompareCommand(
             checkpoints = checkpoints,
             options = compareOptions(config, sample, restart, connections.storeIdentities(plan.aggregates.keys)),
             report = out::println,
+            codec = EventCodec(),
             running = running,
         )
         return plan.aggregates.keys.map { comparison.compare(it) }

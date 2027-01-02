@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
@@ -60,6 +61,7 @@ class MissingOwnerImportTest {
             checkpoints,
             CompareOptions(),
             { printed += it },
+            codec = EventCodec(),
         ).compare(cart)
         report.compared.assert().isEqualTo(1)
         report.passed.assert().describedAs(printed.toString()).isTrue()

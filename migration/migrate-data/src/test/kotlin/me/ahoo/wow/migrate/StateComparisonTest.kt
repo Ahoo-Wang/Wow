@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
@@ -57,6 +58,7 @@ class StateComparisonTest {
         checkpoints,
         options,
         { printed += it },
+        codec = EventCodec(),
     )
 
     private fun planWith(map: String) = MigrationPlan(MigrationMap.read(map), NineXExample.manifest)
@@ -172,6 +174,7 @@ class StateComparisonTest {
             { log },
             checkpoints,
             report = { printed += it },
+            codec = EventCodec(),
         ).compare(order)
         printed.filter { it.startsWith("DIFFERS") }.assert().isEmpty()
         report.passed.assert().isTrue()
@@ -251,9 +254,18 @@ class StateComparisonTest {
         runTest {
             imported()
             val source = InMemoryNineXSnapshotSource(NineXExample.snapshots(), events)
-            fun comparison() = StateComparison(source, events, NineXExample.plan, models, { log }, checkpoints, report = {
-                printed += it
-            })
+            fun comparison() = StateComparison(
+                source,
+                events,
+                NineXExample.plan,
+                models,
+                { log },
+                checkpoints,
+                report = {
+                    printed += it
+                },
+                codec = EventCodec(),
+            )
             comparison().compare(order).passed.assert().isTrue()
             comparison().compare(order).render().assert().startsWith(
                 "example-service.order compared again: 0 instances changed since the last comparison or differing " +
@@ -348,6 +360,7 @@ class StateComparisonTest {
                 checkpoints,
                 CompareOptions(fingerprint = "b"),
                 { printed += it },
+                codec = EventCodec(),
             ).compare(order).changed.assert().isNull()
             printed.assert().contains(
                 "example-service.order is compared in full again: the 9.x store has no commit-time index to read what " +
@@ -363,7 +376,9 @@ class StateComparisonTest {
             CompareOptions(sample = (1 until CompareOptions.ALL).first { !CompareOptions(sample = it).sampled(id) })
         val source = InMemoryNineXSnapshotSource(NineXExample.snapshots(), events)
         fun comparison() =
-            StateComparison(source, events, NineXExample.plan, models, { log }, checkpoints, options, { printed += it })
+            StateComparison(source, events, NineXExample.plan, models, {
+                log
+            }, checkpoints, options, { printed += it }, codec = EventCodec())
         comparison().compare(order).compared.assert().isEqualTo(0)
         source.put(changed("order-snapshot.json") { node -> node.put("snapshotTime", System.currentTimeMillis()) })
         comparison().compare(order).also {
@@ -390,6 +405,7 @@ class StateComparisonTest {
             checkpoints,
             CompareOptions(pageSize = 100),
             { printed += it },
+            codec = EventCodec(),
         )
         comparison().compare(
             order
@@ -436,6 +452,7 @@ class StateComparisonTest {
             MigrationModels(emptyList()),
             { log },
             checkpoints,
+            codec = EventCodec(),
         )
         assertThrows<MigrationException> { without.compare(order) }.message!!.assert()
             .contains("No V10 model of example.order")
@@ -476,6 +493,7 @@ class StateComparisonTest {
             options = CompareOptions(pageSize = 2),
             report = { lines += it },
             clock = { now.also { now += 1_000L } },
+            codec = EventCodec(),
         ).compare(order)
 
         report.total.assert().isEqualTo(4L)
@@ -524,7 +542,9 @@ class StateComparisonTest {
                     return log.read(ref, fromVersion, toVersion)
                 }
             }
-            fun comparison() = StateComparison(copying, events, NineXExample.plan, models, { counting }, checkpoints)
+            fun comparison() = StateComparison(copying, events, NineXExample.plan, models, {
+                counting
+            }, checkpoints, codec = EventCodec())
             comparison().compare(order).passed.assert().isTrue()
             source.put(changed("order-snapshot.json") { node -> node.put("snapshotTime", System.currentTimeMillis()) })
             comparison().compare(order).also {

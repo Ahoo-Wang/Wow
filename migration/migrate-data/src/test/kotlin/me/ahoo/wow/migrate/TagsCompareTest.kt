@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.AddressChanged
@@ -52,6 +53,7 @@ internal class TagsCompareTest : TagsMigrationFixtures() {
             checkpoints,
             CompareOptions(restart = true),
             { printed += it },
+            codec = EventCodec(),
         )
         // The 9.x snapshot holds the team values in another order, and the derived level and channel.
         comparison(snapshot(6, SNAPSHOT_TAGS)).compare(order).passed.assert().isTrue()
@@ -104,6 +106,7 @@ internal class TagsCompareTest : TagsMigrationFixtures() {
             checkpoints,
             CompareOptions(restart = true),
             { printed += it },
+            codec = EventCodec(),
         )
         comparison("""["$over"]""").compare(order).passed.assert().isTrue()
         printed.none { it.startsWith("DIFFERS") }.assert().isTrue()

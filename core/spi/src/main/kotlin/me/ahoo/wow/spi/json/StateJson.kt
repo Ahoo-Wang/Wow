@@ -14,13 +14,54 @@
 package me.ahoo.wow.spi.json
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.ObjectIdGenerator
+import com.fasterxml.jackson.annotation.ObjectIdResolver
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.decide.Misuse
+import tools.jackson.core.JsonGenerator
+import tools.jackson.core.io.SerializedString
+import tools.jackson.databind.BeanDescription
+import tools.jackson.databind.DeserializationConfig
+import tools.jackson.databind.JavaType
+import tools.jackson.databind.KeyDeserializer
+import tools.jackson.databind.PropertyName
+import tools.jackson.databind.PropertyNamingStrategy
+import tools.jackson.databind.SerializationConfig
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.cfg.HandlerInstantiator
 import tools.jackson.databind.cfg.MapperConfig
+import tools.jackson.databind.deser.ValueInstantiator
 import tools.jackson.databind.introspect.Annotated
+import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.introspect.JacksonAnnotationIntrospector
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
+import tools.jackson.databind.jsontype.TypeIdResolver
+import tools.jackson.databind.jsontype.TypeResolverBuilder
+import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.module.SimpleModule
+import tools.jackson.databind.ser.AnyGetterWriter
+import tools.jackson.databind.ser.BeanPropertyWriter
+import tools.jackson.databind.ser.BeanSerializerBuilder
+import tools.jackson.databind.ser.ValueSerializerModifier
+import tools.jackson.databind.ser.VirtualBeanPropertyWriter
+import tools.jackson.databind.ser.bean.BeanSerializerBase
+import tools.jackson.databind.ser.bean.UnwrappingBeanPropertyWriter
+import tools.jackson.databind.ser.jdk.IterableSerializer
+import tools.jackson.databind.ser.jdk.IteratorSerializer
+import tools.jackson.databind.type.ArrayType
+import tools.jackson.databind.type.CollectionLikeType
+import tools.jackson.databind.type.CollectionType
+import tools.jackson.databind.type.MapLikeType
+import tools.jackson.databind.type.MapType
+import tools.jackson.databind.util.Converter
+import tools.jackson.databind.util.NameTransformer
 import java.security.MessageDigest
+import java.util.stream.BaseStream
 
 /**
  * An aggregate's state as JSON, as Wow writes and reads it ([mapper], from [WowJson]'s configuration), and the
@@ -63,7 +104,63 @@ object StateJson {
                 .addAbstractTypeMapping(Set::class.java, LinkedHashSet::class.java)
                 .addAbstractTypeMapping(Map::class.java, LinkedHashMap::class.java),
         )
+        .addModule(RejectCustomInclusion)
+        .handlerInstantiator(RejectCustomInclusionInstantiator(null))
         .build()
+
+    /**
+     * Ensures [mapper] rejects `@JsonInclude(JsonInclude.Include.CUSTOM)` when serializing, failing fast without
+     * constructing or invoking custom inclusion filters. Idempotent: returns [mapper] unchanged when already guarded.
+     */
+    fun guardCustomInclusion(mapper: JsonMapper): JsonMapper =
+        if (mapper === this.mapper ||
+            mapper.registeredModules().any { it.moduleName == RejectCustomInclusion.moduleName }
+        ) {
+            mapper
+        } else {
+            val existing = mapper.serializationConfig().handlerInstantiator
+            val instantiator = if (existing is RejectCustomInclusionInstantiator) {
+                existing
+            } else {
+                RejectCustomInclusionInstantiator(existing)
+            }
+            mapper.rebuild()
+                .addModule(RejectCustomInclusion)
+                .handlerInstantiator(instantiator)
+                .build()
+        }
+
+    /**
+     * Ensures [mapper] rejects both `@JsonInclude(JsonInclude.Include.CUSTOM)` and single-pass iterables/streams
+     * (`Iterable`, `Sequence`, `Iterator`, `BaseStream`) when serializing domain values, failing fast before
+     * constructing filters or draining iterators. Idempotent.
+     */
+    fun guardDomainWriting(mapper: JsonMapper): JsonMapper {
+        val customGuarded = guardCustomInclusion(mapper)
+        return if (customGuarded.registeredModules().any { it.moduleName == RejectSinglePass.moduleName }) {
+            customGuarded
+        } else {
+            customGuarded.rebuild().addModule(RejectSinglePass).build()
+        }
+    }
+
+    /** The [Misuse.State] thrown by [RejectCustomInclusion] inside [failure]'s cause chain, or null if none. */
+    fun customInclusionFailure(failure: Throwable): Misuse.State? =
+        guardFailure(failure)
+
+    /** The [Misuse.State] thrown by [RejectCustomInclusion] (custom inclusion or single-pass) in [failure]'s chain. */
+    fun guardFailure(failure: Throwable): Misuse.State? =
+        generateSequence(failure) { it.cause }
+            .take(MAX_CAUSE_DEPTH)
+            .filterIsInstance<Misuse.State>()
+            .firstOrNull {
+                val message = it.message
+                message != null && (CUSTOM_INCLUSION_MARKER in message || SINGLE_PASS_MARKER in message)
+            }
+
+    /** Unwraps a fail-fast container/single-pass serializer back to Jackson's original serializer for introspection. */
+    fun unwrapGuardSerializer(serializer: ValueSerializer<*>): ValueSerializer<*> =
+        if (serializer is GuardSerializer) serializer.delegate else serializer
 
     /**
      * Identifies the shape of [stateType]'s JSON as [mapper] serializes it: the first 64 bits of the SHA-256 hash, as
@@ -146,6 +243,9 @@ object StateJson {
 
     /** The hex characters of a fingerprint: the hash's first 8 bytes. */
     private const val FINGERPRINT_CHARS = 16
+    private const val MAX_CAUSE_DEPTH = 16
+    private const val CUSTOM_INCLUSION_MARKER = "@JsonInclude(CUSTOM)"
+    private const val SINGLE_PASS_MARKER = "Single-pass iterable/stream"
 
     /** The description [fingerprint] hashes. */
     fun shape(stateType: Class<*>, mapper: JsonMapper = this.mapper): String = StateShape(mapper).of(stateType)
@@ -154,4 +254,350 @@ object StateJson {
     fun isPlatform(rawClass: Class<*>): Boolean = PLATFORM_PACKAGES.any { rawClass.name.startsWith(it) }
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+
+    private fun JsonInclude.Value?.isCustom(): Boolean = this != null &&
+        (valueInclusion == JsonInclude.Include.CUSTOM || contentInclusion == JsonInclude.Include.CUSTOM)
+
+    private fun customInclusionMessage(owner: String, property: String?): String {
+        val where = if (property != null) "$owner#$property" else owner
+        return "$CUSTOM_INCLUSION_MARKER is not supported on domain models ($where). " +
+            "Remove @JsonInclude(CUSTOM) and write the property always or use a standard @JsonInclude mode."
+    }
+
+    private fun singlePassMessage(owner: String): String =
+        "$SINGLE_PASS_MARKER is not supported on domain models ($owner). " +
+            "Hold elements in a standard Collection, List, or Set instead of raw Iterable, Sequence, Iterator, or Stream."
+
+    /** Sentinel filter whose `equals(null)` is false and never matches any domain value. */
+    private val NO_OP_FILTER: Any = Any()
+
+    /**
+     * Prevents Jackson from constructing domain `@JsonInclude(CUSTOM)` filter classes during serializer resolution,
+     * keeping introspection side-effect-free and delegating every other handler instantiation to [delegate].
+     */
+    private class RejectCustomInclusionInstantiator(
+        private val delegate: HandlerInstantiator?,
+    ) : HandlerInstantiator() {
+        override fun includeFilterInstance(
+            config: SerializationConfig,
+            forProperty: BeanPropertyDefinition?,
+            filterClass: Class<*>,
+        ): Any = NO_OP_FILTER
+
+        override fun deserializerInstance(
+            config: DeserializationConfig,
+            annotated: Annotated,
+            deserClass: Class<*>,
+        ): ValueDeserializer<*>? = delegate?.deserializerInstance(config, annotated, deserClass)
+
+        override fun keyDeserializerInstance(
+            config: DeserializationConfig,
+            annotated: Annotated,
+            keyDeserClass: Class<*>,
+        ): KeyDeserializer? = delegate?.keyDeserializerInstance(config, annotated, keyDeserClass)
+
+        override fun serializerInstance(
+            config: SerializationConfig,
+            annotated: Annotated,
+            serClass: Class<*>,
+        ): ValueSerializer<*>? = delegate?.serializerInstance(config, annotated, serClass)
+
+        override fun typeResolverBuilderInstance(
+            config: MapperConfig<*>,
+            annotated: Annotated,
+            builderClass: Class<*>,
+        ): TypeResolverBuilder<*>? = delegate?.typeResolverBuilderInstance(config, annotated, builderClass)
+
+        override fun typeIdResolverInstance(
+            config: MapperConfig<*>,
+            annotated: Annotated,
+            resolverClass: Class<*>,
+        ): TypeIdResolver? = delegate?.typeIdResolverInstance(config, annotated, resolverClass)
+
+        override fun valueInstantiatorInstance(
+            config: MapperConfig<*>,
+            annotated: Annotated,
+            resolverClass: Class<*>,
+        ): ValueInstantiator? = delegate?.valueInstantiatorInstance(config, annotated, resolverClass)
+
+        override fun objectIdGeneratorInstance(
+            config: MapperConfig<*>,
+            annotated: Annotated,
+            implClass: Class<*>,
+        ): ObjectIdGenerator<*>? = delegate?.objectIdGeneratorInstance(config, annotated, implClass)
+
+        override fun resolverIdGeneratorInstance(
+            config: MapperConfig<*>,
+            annotated: Annotated,
+            implClass: Class<*>,
+        ): ObjectIdResolver? = delegate?.resolverIdGeneratorInstance(config, annotated, implClass)
+
+        override fun namingStrategyInstance(
+            config: MapperConfig<*>,
+            annotated: Annotated,
+            implClass: Class<*>,
+        ): PropertyNamingStrategy? = delegate?.namingStrategyInstance(config, annotated, implClass)
+
+        override fun converterInstance(
+            config: MapperConfig<*>,
+            annotated: Annotated,
+            implClass: Class<*>,
+        ): Converter<*, *>? = delegate?.converterInstance(config, annotated, implClass)
+
+        override fun virtualPropertyWriterInstance(
+            config: MapperConfig<*>,
+            implClass: Class<*>,
+        ): VirtualBeanPropertyWriter? = delegate?.virtualPropertyWriterInstance(config, implClass)
+    }
+
+    /**
+     * Fail-fast Jackson module rejecting [JsonInclude.Include.CUSTOM] (value or content inclusion) and single-pass
+     * iterables when serialized.
+     *
+     * Wraps [BeanPropertyWriter] / [AnyGetterWriter] / [UnwrappingBeanPropertyWriter] rather than replacing
+     * [BeanSerializerBase], and wraps container/single-pass serializers via [GuardSerializer], so build-time
+     * introspection (`WrittenModel`, [fingerprint]) still reads bean, unwrapping, container, and property metadata.
+     */
+    private object RejectCustomInclusion : SimpleModule("wow-reject-custom-inclusion") {
+        override fun setupModule(context: SetupContext) {
+            super.setupModule(context)
+            context.addSerializerModifier(RejectCustomInclusionModifier)
+        }
+    }
+
+    /**
+     * Fail-fast Jackson module rejecting single-pass iterables/streams (`Iterable`, `Sequence`, `Iterator`,
+     * `BaseStream`) before iteration when serializing domain values through `EventCodec` or `SettledCommands`.
+     */
+    private object RejectSinglePass : SimpleModule("wow-reject-single-pass") {
+        override fun setupModule(context: SetupContext) {
+            super.setupModule(context)
+            context.addSerializerModifier(RejectSinglePassModifier)
+        }
+    }
+
+    private object RejectSinglePassModifier : ValueSerializerModifier() {
+        override fun modifySerializer(
+            config: SerializationConfig,
+            beanDesc: BeanDescription.Supplier,
+            serializer: ValueSerializer<*>,
+        ): ValueSerializer<*> {
+            val raw = beanDesc.get().beanClass
+            return if (isSinglePass(raw, serializer)) {
+                GuardSerializer(serializer, singlePassMessage(raw.name))
+            } else {
+                serializer
+            }
+        }
+
+        private fun isSinglePass(raw: Class<*>, serializer: ValueSerializer<*>): Boolean =
+            serializer is IterableSerializer ||
+                serializer is IteratorSerializer ||
+                Sequence::class.java.isAssignableFrom(raw) ||
+                Iterator::class.java.isAssignableFrom(raw) ||
+                BaseStream::class.java.isAssignableFrom(raw)
+    }
+
+    private object RejectCustomInclusionModifier : ValueSerializerModifier() {
+        override fun updateBuilder(
+            config: SerializationConfig,
+            beanDesc: BeanDescription.Supplier,
+            builder: BeanSerializerBuilder,
+        ): BeanSerializerBuilder {
+            val description = beanDesc.get()
+            val owner = description.beanClass.name
+            val classCustom = config.annotationIntrospector
+                .findPropertyInclusion(config, description.classInfo)
+                .isCustom()
+            val anyAccessor = description.findAnyGetter()
+            val anyCustom = anyAccessor != null &&
+                config.annotationIntrospector.findPropertyInclusion(config, anyAccessor).isCustom()
+            var changed = false
+            val updated = builder.properties.map { writer ->
+                wrapWriter(config, writer, owner, classCustom, anyCustom, anyAccessor)?.also { changed = true }
+                    ?: writer
+            }
+            if (changed) {
+                builder.setProperties(updated)
+            }
+            return builder
+        }
+
+        override fun modifyMapSerializer(
+            config: SerializationConfig,
+            valueType: MapType,
+            beanDesc: BeanDescription.Supplier,
+            serializer: ValueSerializer<*>,
+        ): ValueSerializer<*> = rejectIfClassCustom(config, beanDesc, serializer)
+
+        override fun modifyMapLikeSerializer(
+            config: SerializationConfig,
+            valueType: MapLikeType,
+            beanDesc: BeanDescription.Supplier,
+            serializer: ValueSerializer<*>,
+        ): ValueSerializer<*> = rejectIfClassCustom(config, beanDesc, serializer)
+
+        override fun modifyCollectionSerializer(
+            config: SerializationConfig,
+            valueType: CollectionType,
+            beanDesc: BeanDescription.Supplier,
+            serializer: ValueSerializer<*>,
+        ): ValueSerializer<*> = rejectIfClassCustom(config, beanDesc, serializer)
+
+        override fun modifyCollectionLikeSerializer(
+            config: SerializationConfig,
+            valueType: CollectionLikeType,
+            beanDesc: BeanDescription.Supplier,
+            serializer: ValueSerializer<*>,
+        ): ValueSerializer<*> = rejectIfClassCustom(config, beanDesc, serializer)
+
+        override fun modifyArraySerializer(
+            config: SerializationConfig,
+            valueType: ArrayType,
+            beanDesc: BeanDescription.Supplier,
+            serializer: ValueSerializer<*>,
+        ): ValueSerializer<*> = rejectIfClassCustom(config, beanDesc, serializer)
+
+        override fun modifySerializer(
+            config: SerializationConfig,
+            beanDesc: BeanDescription.Supplier,
+            serializer: ValueSerializer<*>,
+        ): ValueSerializer<*> {
+            if (serializer is BeanSerializerBase) return serializer
+            return rejectIfClassCustom(config, beanDesc, serializer)
+        }
+
+        private fun rejectIfClassCustom(
+            config: SerializationConfig,
+            beanDesc: BeanDescription.Supplier,
+            serializer: ValueSerializer<*>,
+        ): ValueSerializer<*> {
+            val description = beanDesc.get()
+            return if (config.annotationIntrospector.findPropertyInclusion(config, description.classInfo).isCustom()) {
+                GuardSerializer(serializer, customInclusionMessage(description.beanClass.name, null))
+            } else {
+                serializer
+            }
+        }
+
+        private fun wrapWriter(
+            config: SerializationConfig,
+            writer: BeanPropertyWriter,
+            owner: String,
+            classCustom: Boolean,
+            anyCustom: Boolean,
+            anyAccessor: AnnotatedMember?,
+        ): BeanPropertyWriter? = when {
+            writer is AnyGetterWriter && (classCustom || anyCustom) ->
+                RejectingAnyGetterWriter(writer, anyAccessor ?: writer.member, owner, writer.name)
+            else -> {
+                val propCustom = writer.findPropertyInclusion(config, writer.type.rawClass).isCustom()
+                if (classCustom || propCustom) {
+                    val propName = if (propCustom) writer.name else null
+                    if (writer is UnwrappingBeanPropertyWriter) {
+                        val transformer =
+                            config.annotationIntrospector.findUnwrappingNameTransformer(config, writer.member)
+                                ?: NameTransformer.NOP
+                        RejectingUnwrappingPropertyWriter(writer, transformer, owner, propName)
+                    } else {
+                        RejectingPropertyWriter(writer, owner, propName)
+                    }
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    private class GuardSerializer(
+        val delegate: ValueSerializer<*>,
+        private val message: String,
+    ) : ValueSerializer<Any>() {
+        override fun serialize(value: Any, gen: JsonGenerator, ctxt: SerializationContext) {
+            throw Misuse.State(message)
+        }
+
+        override fun serializeWithType(
+            value: Any,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+            typeSer: TypeSerializer,
+        ) {
+            throw Misuse.State(message)
+        }
+
+        override fun acceptJsonFormatVisitor(visitor: JsonFormatVisitorWrapper, typeHint: JavaType) {
+            delegate.acceptJsonFormatVisitor(visitor, typeHint)
+        }
+    }
+
+    private class RejectingPropertyWriter private constructor(
+        base: BeanPropertyWriter,
+        newName: PropertyName?,
+        private val owner: String,
+        private val property: String?,
+    ) : BeanPropertyWriter(base, newName ?: base.fullName) {
+        constructor(base: BeanPropertyWriter, owner: String, property: String?) : this(base, null, owner, property)
+
+        override fun serializeAsProperty(bean: Any, gen: JsonGenerator, ctxt: SerializationContext) {
+            throw Misuse.State(customInclusionMessage(owner, property))
+        }
+
+        override fun serializeAsElement(bean: Any, gen: JsonGenerator, ctxt: SerializationContext) {
+            throw Misuse.State(customInclusionMessage(owner, property))
+        }
+
+        override fun _new(newName: PropertyName): BeanPropertyWriter =
+            RejectingPropertyWriter(this, newName, owner, property)
+
+        override fun unwrappingWriter(transformer: NameTransformer): BeanPropertyWriter =
+            RejectingUnwrappingPropertyWriter(
+                UnwrappingBeanPropertyWriter(this, transformer),
+                transformer,
+                owner,
+                property,
+            )
+    }
+
+    private class RejectingUnwrappingPropertyWriter : UnwrappingBeanPropertyWriter {
+        private val owner: String
+        private val property: String?
+
+        constructor(
+            base: UnwrappingBeanPropertyWriter,
+            transformer: NameTransformer,
+            owner: String,
+            property: String?,
+        ) : super(base, transformer, SerializedString(base.name)) {
+            this.owner = owner
+            this.property = property
+        }
+
+        private constructor(
+            base: RejectingUnwrappingPropertyWriter,
+            transformer: NameTransformer,
+            newName: SerializedString,
+        ) : super(base, transformer, newName) {
+            this.owner = base.owner
+            this.property = base.property
+        }
+
+        override fun serializeAsProperty(bean: Any, gen: JsonGenerator, ctxt: SerializationContext) {
+            throw Misuse.State(customInclusionMessage(owner, property))
+        }
+
+        override fun _new(transformer: NameTransformer, newName: SerializedString): UnwrappingBeanPropertyWriter =
+            RejectingUnwrappingPropertyWriter(this, transformer, newName)
+    }
+
+    private class RejectingAnyGetterWriter(
+        base: AnyGetterWriter,
+        accessor: AnnotatedMember,
+        private val owner: String,
+        private val property: String?,
+    ) : AnyGetterWriter(base, base, accessor, base.serializer) {
+        override fun serializeAsProperty(bean: Any, gen: JsonGenerator, ctxt: SerializationContext) {
+            throw Misuse.State(customInclusionMessage(owner, property))
+        }
+    }
 }

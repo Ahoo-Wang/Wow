@@ -19,6 +19,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.SnapshotTail
@@ -370,6 +371,8 @@ internal fun <S : Any> EventCodec.decodeFitting(
     } catch (failure: JacksonException) {
         DecodedSnapshot.Undecodable(FailureReasons.DEFAULT.reasonOf(failure), whole = false)
     } catch (failure: IllegalArgumentException) {
+        DecodedSnapshot.Undecodable(FailureReasons.DEFAULT.reasonOf(failure), whole = true)
+    } catch (failure: Misuse.State) {
         DecodedSnapshot.Undecodable(FailureReasons.DEFAULT.reasonOf(failure), whole = true)
     }
 }

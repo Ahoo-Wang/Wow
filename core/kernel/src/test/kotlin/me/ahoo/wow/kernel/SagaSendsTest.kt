@@ -74,7 +74,8 @@ class SagaSendsTest {
             handler.name,
             placed,
             calls = calls,
-            sends = handler.sends
+            sends = handler.sends,
+            codec = EventCodec(),
         )
 
     private suspend fun SagaContext.sendEach(event: Any) {
@@ -144,7 +145,7 @@ class SagaSendsTest {
     }
 
     @Test
-    fun `a receipt's handler and a job's should get the saga's context, sending what they declare`(): Unit =
+    fun `a receipt's handler should get the saga's context, sending what it declares`(): Unit =
         runBlocking {
             val rejected = CommandReceipt.Rejected<Add>(
                 "c-1",
@@ -164,8 +165,14 @@ class SagaSendsTest {
                 context.sendEach(receipt)
                 emptyList()
             }
-            val context =
-                rejectionContextOf(onRejected, rejected, IdGenerators.DEFAULT, CommandTypes.SIMPLE_NAMES, calls = calls)
+            val context = rejectionContextOf(
+                onRejected,
+                rejected,
+                IdGenerators.DEFAULT,
+                CommandTypes.SIMPLE_NAMES,
+                calls = calls,
+                codec = EventCodec(),
+            )
             onRejected.invoke(rejected, context).map { it.body::class }
                 .assert().containsExactly(SetSchedule::class, CancelSchedule::class)
             called.single().body.assert().isEqualTo(Reserve(1))
@@ -177,7 +184,11 @@ class SagaSendsTest {
             thrown<UndeclaredSendException> {
                 runBlocking { silent.invoke(rejected, rejectionContextOf(silent, rejected)) }
             }.member.assert().isEqualTo("schedules")
+        }
 
+    @Test
+    fun `a job's handler should get the saga's context, sending what it declares`(): Unit =
+        runBlocking {
             val nightly = ScheduleJob("nightly", ScheduleRule.Cron("0 0 3 * * *"), JobScope.SYSTEM)
             val job = ProcessorBinding.schedule(
                 "CartSaga",
@@ -194,11 +205,17 @@ class SagaSendsTest {
                 JobState().apply { this.job = "nightly" },
                 JobTicked("t", 1, 0, 0),
             )
-            job.invoke(
+            val jobContext = contextOf(
+                FunctionKind.SAGA,
+                tick.ref.type.context,
+                job.name,
                 tick,
-                contextOf(FunctionKind.SAGA, tick.ref.type.context, job.name, tick, calls = calls, sends = job.sends)
+                calls = calls,
+                sends = job.sends,
+                codec = EventCodec(),
             )
+            job.invoke(tick, jobContext)
                 .map { it.body::class }.assert().containsExactly(SetSchedule::class, CancelSchedule::class)
-            called.assert().hasSize(2)
+            called.single().body.assert().isEqualTo(Reserve(1))
         }
 }

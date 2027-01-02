@@ -78,7 +78,7 @@ class ReceiptsSourceDedupTest : CommandIntakeFixtures() {
         ) { _, _ -> emptyList() }
         val sales = salesNode(saga = saga).also { it.start() }.context(SALES)
         val derived = DerivedCommands(sales.models, sales.coordinator, admission = sales.admission)
-        val sagaReceipts = SagaReceipts(listOf(saga), derived, PARTITIONS, context = SALES)
+        val sagaReceipts = SagaReceipts(listOf(saga), derived, PARTITIONS, context = SALES, codec = sales.codec)
         val contracts = ContractDirectory(salesManifest(), listOf(peer(stockManifest())))
         return Receipts(SALES, contracts, sagaReceipts)
     }

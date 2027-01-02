@@ -13,12 +13,24 @@
 
 package me.ahoo.wow.spi.json
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonFormat
+import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.stream.Stream
 
 /** The shape of a state's JSON and its fingerprint (finding R5.A-19: the kernel and the Manifest's generator share it). */
 class StateJsonTest {
@@ -77,5 +89,163 @@ class StateJsonTest {
         )
             .tags
         tags.toList().assert().containsExactly(Tag.VIP, Tag.FROZEN)
+    }
+
+    class CountingFilter {
+        init {
+            constructions++
+        }
+
+        override fun equals(other: Any?): Boolean {
+            invocations++
+            return other == "skip"
+        }
+
+        override fun hashCode(): Int = 0
+
+        companion object {
+            @Volatile
+            var constructions: Int = 0
+
+            @Volatile
+            var invocations: Int = 0
+        }
+    }
+
+    class ThrowingFilter {
+        init {
+            error("CUSTOM filter constructor must never be invoked")
+        }
+    }
+
+    data class CustomValueFiltered(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = CountingFilter::class)
+        val label: String = "keep",
+    )
+
+    data class CustomThrowingFiltered(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = ThrowingFilter::class)
+        val label: String = "keep",
+    )
+
+    data class CustomContentFiltered(
+        @get:JsonInclude(content = JsonInclude.Include.CUSTOM, contentFilter = CountingFilter::class)
+        val tags: Map<String, String> = mapOf("a" to "keep"),
+    )
+
+    @JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = CountingFilter::class)
+    data class CustomClassFiltered(val label: String = "keep")
+
+    @JsonInclude(content = JsonInclude.Include.CUSTOM, contentFilter = ThrowingFilter::class)
+    class CustomMapSubclass : LinkedHashMap<String, String>()
+
+    @JsonInclude(content = JsonInclude.Include.CUSTOM, contentFilter = ThrowingFilter::class)
+    class CustomListSubclass : ArrayList<String>()
+
+    data class CustomWriteOnlyCommand(
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = ThrowingFilter::class)
+        val secret: String = "keep",
+    )
+
+    class CustomAnyGetterFiltered(private val extra: Map<String, String>) {
+        @JsonAnyGetter
+        @JsonInclude(content = JsonInclude.Include.CUSTOM, contentFilter = CountingFilter::class)
+        fun all(): Map<String, String> = extra
+    }
+
+    @JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = CountingFilter::class)
+    class CustomClassAnyGetterFiltered(private val extra: Map<String, String>) {
+        @JsonAnyGetter
+        fun all(): Map<String, String> = extra
+    }
+
+    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    data class CustomArrayShapeFiltered(
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = CountingFilter::class)
+        val label: String = "keep",
+    )
+
+    data class CustomUnwrappedHost(
+        @get:JsonUnwrapped(prefix = "p_")
+        val inner: CustomValueFiltered = CustomValueFiltered("keep"),
+    )
+
+    data class PlainInner(val label: String = "keep")
+
+    data class CustomUnwrappedProperty(
+        @get:JsonUnwrapped(prefix = "p_")
+        @get:JsonInclude(JsonInclude.Include.CUSTOM, valueFilter = CountingFilter::class)
+        val inner: PlainInner = PlainInner("keep"),
+    )
+
+    @Test
+    fun `StateJson mapper fails fast on @JsonInclude(CUSTOM) without constructing or invoking the filter, while QueryProtocolJson keeps AggregationJson working`() {
+        CountingFilter.constructions = 0
+        CountingFilter.invocations = 0
+        val customMap = CustomMapSubclass().apply { put("a", "keep") }
+        val customList = CustomListSubclass().apply { add("keep") }
+        listOf(
+            CustomValueFiltered("keep") to CustomValueFiltered::class.java.name,
+            CustomThrowingFiltered("keep") to CustomThrowingFiltered::class.java.name,
+            CustomContentFiltered(mapOf("a" to "keep")) to CustomContentFiltered::class.java.name,
+            CustomClassFiltered("keep") to CustomClassFiltered::class.java.name,
+            customMap to CustomMapSubclass::class.java.name,
+            customList to CustomListSubclass::class.java.name,
+            CustomAnyGetterFiltered(mapOf("a" to "keep")) to CustomAnyGetterFiltered::class.java.name,
+            CustomClassAnyGetterFiltered(mapOf("a" to "keep")) to CustomClassAnyGetterFiltered::class.java.name,
+            CustomArrayShapeFiltered("keep") to CustomArrayShapeFiltered::class.java.name,
+            CustomUnwrappedHost(CustomValueFiltered("keep")) to CustomValueFiltered::class.java.name,
+            CustomUnwrappedProperty(PlainInner("keep")) to CustomUnwrappedProperty::class.java.name,
+        ).forEach { (value, ownerName) ->
+            val failure = assertThrows<RuntimeException> { StateJson.mapper.writeValueAsString(value) }
+            val misuse = StateJson.guardFailure(failure)
+            misuse.assert().describedAs(ownerName).isNotNull()
+            misuse!!.message.orEmpty().assert().describedAs(ownerName).contains("@JsonInclude(CUSTOM)", ownerName)
+        }
+        StateJson.guardFailure(Misuse.State("unrelated")).assert().isNull()
+
+        // CommandBodyJson also fails fast on write-only @JsonInclude(CUSTOM) without constructing the filter.
+        val bodyFailure = assertThrows<RuntimeException> { CommandBodyJson.text(CustomWriteOnlyCommand("secret")) }
+        StateJson.guardFailure(bodyFailure).assert().isNotNull()
+
+        // guardCustomInclusion is idempotent on already-guarded mappers.
+        val guardedWow = StateJson.guardCustomInclusion(WowJson.mapper)
+        StateJson.guardCustomInclusion(guardedWow).assert().isSameAs(guardedWow)
+
+        // Fail-fast serializer guard must never construct or probe values through the filter.
+        CountingFilter.constructions.assert().isEqualTo(0)
+        CountingFilter.invocations.assert().isEqualTo(0)
+
+        // Introspection (fingerprint / shape) still works on StateJson.mapper without constructing filters.
+        StateJson.fingerprint(CustomThrowingFiltered::class.java).assert().hasSize(16)
+        StateJson.fingerprint(CustomMapSubclass::class.java).assert().hasSize(16)
+
+        // Wow's own QueryProtocolJson AggregationJson mixin (@JsonInclude(CUSTOM) MatchAllFilterExclusion) stays intact.
+        val countJson = QueryProtocolJson.mapper.writeValueAsString(AggregationMetric.Count("n", MatchAllFilter))
+        countJson.assert().doesNotContain("filter")
+    }
+
+    @Test
+    fun `StateJson guardDomainWriting fails fast on single-pass iterables and streams without draining them`() {
+        val domainMapper = StateJson.guardDomainWriting(StateJson.mapper)
+        StateJson.guardDomainWriting(domainMapper).assert().isSameAs(domainMapper)
+        val drained = AtomicBoolean(false)
+        val oneShot = Iterable {
+            drained.set(true)
+            listOf("a").iterator()
+        }
+        listOf<Any>(
+            oneShot,
+            sequenceOf("a", "b"),
+            listOf("a").iterator(),
+            Stream.of("a"),
+        ).forEach { value ->
+            val failure = assertThrows<RuntimeException> { domainMapper.writeValueAsString(value) }
+            val misuse = StateJson.guardFailure(failure)
+            misuse.assert().describedAs(value.javaClass.name).isNotNull()
+            misuse!!.message.orEmpty().assert().contains("Single-pass iterable/stream")
+        }
+        drained.get().assert().isFalse()
     }
 }
