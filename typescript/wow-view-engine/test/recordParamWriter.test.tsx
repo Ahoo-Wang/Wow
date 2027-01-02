@@ -36,6 +36,7 @@ const standingAt = (
 ): ViewRouter => ({
   location: { pathname: '/orders', search, state: { s: 1 } },
   go,
+  href: path => path,
 });
 
 describe('the record parameter, by the definition that wrote it', () => {

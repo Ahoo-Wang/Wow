@@ -362,6 +362,20 @@ describe('one lane loading more', () => {
       );
       expect(answer.kind === 'record' && answer.view).toBe(data.view);
     }
+    const bareProjection = { ...data.view };
+    delete bareProjection.askedAt;
+    const loadedFromBare = await executeLanePage(
+      context,
+      config,
+      bareProjection,
+      lanesOf(runtime)[0]!.id,
+      data.issues,
+      new AbortController(),
+    );
+    expect(
+      loadedFromBare.kind === 'record' &&
+        typeof loadedFromBare.view.askedAt === 'number',
+    ).toBe(true);
     runtime.dispose();
   });
 
@@ -421,12 +435,21 @@ describe('one lane loading more', () => {
     expect(cursor).toHaveBeenCalledTimes(beforeCount);
 
     const lead = lanesOf(runtime)[0]!;
+    const beforeRows = lead.rows.length;
     runtime.loadLane(lead.id);
-    await vi.waitFor(() =>
-      expect(cursor.mock.calls.length).toBeGreaterThan(beforeCount),
-    );
+    await vi.waitFor(() => {
+      expect(cursor.mock.calls.length).toBeGreaterThan(beforeCount);
+      expect(lanesOf(runtime)[0]?.rows.length).toBeGreaterThan(beforeRows);
+    });
     const nextPageFilter = cursor.mock.calls[beforeCount]?.[0].filter;
     expect(nextPageFilter).toEqual(firstPageFilter);
+
+    const currentData = runtime.getSnapshot().result?.data;
+    expect(currentData?.kind).toBe('record');
+    if (currentData?.kind === 'record') {
+      const cloned = { ...currentData.view };
+      expect(cloned.askedAt).toBe(beforeMidnight.getTime());
+    }
 
     // Refresh starts a fresh window at the new clock time.
     const beforeRefresh = cursor.mock.calls.length;

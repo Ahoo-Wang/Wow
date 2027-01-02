@@ -42,23 +42,6 @@ import type { ProjectedView } from './source.js';
 import type { KernelContext } from './execute.js';
 
 /**
- * The clock moment each kanban projection's first page was compiled at
- * (#9896): later `loadLane` pages resolve relative dates against that same
- * moment so crossing midnight mid-scroll stays inside one time window.
- */
-const kanbanAskedAt = new WeakMap<RecordProjection, Date>();
-
-/** Carries a kanban projection's pinned moment across a drawn-only redraw. */
-export function carryKanbanAskedAt(
-  from: RecordProjection,
-  to: RecordProjection,
-): RecordProjection {
-  const askedAt = kanbanAskedAt.get(from);
-  if (askedAt) kanbanAskedAt.set(to, askedAt);
-  return to;
-}
-
-/**
  * A kanban's result: every lane's first page and the lane
  * aggregation, asked together in the one slot the view's query has.
  *
@@ -108,8 +91,10 @@ export async function executeKanban(
           })
       : null,
   ]);
-  const view = projectKanban(definition, config, pages, rows, context.limits);
-  kanbanAskedAt.set(view, filterContext.now);
+  const view: RecordProjection = {
+    ...projectKanban(definition, config, pages, rows, context.limits),
+    askedAt: filterContext.now.getTime(),
+  };
   const issues: Issue[] = [];
   if (counts && rows === null)
     issues.push(
@@ -147,9 +132,9 @@ export async function executeLanePage(
   issues: ProjectedView['issues'],
   controller: AbortController,
 ): Promise<ProjectedView> {
-  const pinnedNow = kanbanAskedAt.get(view) ?? context.environment.now();
+  const askedAt = view.askedAt ?? context.environment.now().getTime();
   const filterContext: FilterCompileContext = {
-    now: pinnedNow,
+    now: new Date(askedAt),
     timeZone: context.environment.timeZone,
   };
   const { definition } = context;
@@ -167,16 +152,18 @@ export async function executeLanePage(
     controller,
     freshness,
   );
-  const appended = appendLane(
-    definition,
-    config,
-    view,
-    id,
-    next.page,
-    next.index,
-    context.limits,
-  );
-  kanbanAskedAt.set(appended, pinnedNow);
+  const appended: RecordProjection = {
+    ...appendLane(
+      definition,
+      config,
+      view,
+      id,
+      next.page,
+      next.index,
+      context.limits,
+    ),
+    askedAt,
+  };
   return {
     kind: 'record',
     view: appended,

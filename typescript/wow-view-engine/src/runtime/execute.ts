@@ -62,12 +62,7 @@ import {
   type QueryFailureReporter,
   type QueryReadOperation,
 } from './failure/failures.js';
-import {
-  FreshnessCollector,
-  pageFreshnessOf,
-  rememberPageFreshness,
-} from './freshness.js';
-import { pageAskedAtOf, rememberPageAskedAt } from './pageAskedAt.js';
+import { FreshnessCollector } from './freshness.js';
 import {
   resultIssues,
   type ProjectedView,
@@ -193,12 +188,14 @@ async function executeRecord(
   const pageLevel = pageRead.settle();
 
   const index = 'index' in target ? target.index : 1;
-  const view = projectRecord(definition, config, result, {
-    pageIndex: index,
-    limits: context.limits,
-  });
-  rememberPageFreshness(view, pageLevel);
-  rememberPageAskedAt(view, filterContext.now);
+  const view: RecordProjection = {
+    ...projectRecord(definition, config, result, {
+      pageIndex: index,
+      limits: context.limits,
+    }),
+    pageFreshness: pageLevel,
+    askedAt: filterContext.now.getTime(),
+  };
   const summaries = summaryRow(context, config, result.list, rows);
   return {
     kind: 'record',
@@ -228,12 +225,15 @@ export async function executeSummaries(
   controller: AbortController,
 ): Promise<ProjectedView> {
   const filterContext: FilterCompileContext = {
-    now: pageAskedAtOf(view) ?? context.environment.now(),
+    now:
+      view.askedAt === undefined
+        ? new Date(context.environment.now().getTime())
+        : new Date(view.askedAt),
     timeZone: context.environment.timeZone,
   };
   const { definition, kinds, source } = context;
   const totals = compileSummaries(definition, config, kinds, filterContext);
-  const freshness = new FreshnessCollector(pageFreshnessOf(view));
+  const freshness = new FreshnessCollector(view.pageFreshness ?? null);
   const summaryRead = totals ? freshness.prepare(controller.signal) : null;
   const rows =
     totals && summaryRead

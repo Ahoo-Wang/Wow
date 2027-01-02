@@ -47,11 +47,7 @@ import {
 } from '../src/react/index.js';
 import { useRecordDetail } from '../src/react/useRecordDetail.js';
 import type { RecordProjection } from '../src/record/index.js';
-import {
-  freshnessIssue,
-  rememberPageFreshness,
-  shownFreshness,
-} from '../src/runtime/freshness.js';
+import { freshnessIssue, shownFreshness } from '../src/runtime/freshness.js';
 import type { ProjectedView } from '../src/runtime/source.js';
 import { DataWorkbench } from '../src/ui/index.js';
 import { FreshnessNote } from '../src/ui/kit/FreshnessNote.js';
@@ -125,17 +121,20 @@ function engineOver(
 }
 
 describe('how fresh the result on screen is', () => {
-  const record = (issues: ProjectedView['issues'] = []) =>
+  const record = (
+    issues: ProjectedView['issues'] = [],
+    pageFreshness?: ReadFreshness,
+  ) =>
     ({
       kind: 'record',
-      view: {} as RecordProjection,
+      view: (pageFreshness ? { pageFreshness } : {}) as RecordProjection,
       issues,
     }) as Extract<ProjectedView, { kind: 'record' }>;
 
-  it('is what the page query said, whatever its summary row found since', () => {
-    const data = record([freshnessIssue('behind')!]);
-    rememberPageFreshness(data.view, 'current');
-    expect(shownFreshness(data)).toBe('current');
+  it('is what the page query said, whatever its summary row found since, even after object spread', () => {
+    const data = record([freshnessIssue('behind')!], 'current');
+    const cloned = { ...data, view: { ...data.view } };
+    expect(shownFreshness(cloned)).toBe('current');
   });
 
   it('is what the result says of itself where no one page made it', () => {

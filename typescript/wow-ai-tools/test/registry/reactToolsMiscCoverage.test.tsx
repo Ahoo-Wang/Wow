@@ -503,6 +503,7 @@ describe('ViewHost, DatasetWorkbench, EmbeddedDashboard, EmbeddedView, and Recor
     const mockRouter: ViewRouter = {
       location: { pathname: '/', search: '', state: null },
       go: vi.fn(),
+      href: path => path,
     };
     const { engine } = makeEngineWithBoardsAndOrders();
 

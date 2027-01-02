@@ -563,7 +563,7 @@ describe('routerNavigate URL safety (#8349)', () => {
     const navigate = routerNavigate(() => ({
       location: { pathname: '/', search: '', state: null },
       go,
-      replace: vi.fn(),
+      href: path => path,
     }));
 
     try {

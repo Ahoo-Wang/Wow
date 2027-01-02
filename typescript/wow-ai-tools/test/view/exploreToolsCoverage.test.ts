@@ -219,7 +219,11 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
     const go = vi.fn();
     registry.setHostContext({
       engine,
-      router: { location: { pathname: '/', search: '', state: null }, go },
+      router: {
+        location: { pathname: '/', search: '', state: null },
+        go,
+        href: path => path,
+      },
     });
     const routerNav = (await explore.execute(
       { action: 'navigate', navigation: { path: '/orders/all' } },

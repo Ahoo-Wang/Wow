@@ -22,6 +22,8 @@ import {
 import { useState } from 'react';
 import {
   createMemoryRouter,
+  HashRouter,
+  MemoryRouter,
   RouterProvider,
   type InitialEntry,
 } from 'react-router';
@@ -41,6 +43,7 @@ import { useReactRouter } from '../src/react-router/index.js';
 import { DataWorkbench, ViewHost } from '../src/ui/index.js';
 import {
   readAddressViews,
+  stripViewFromPath,
   VIEWS_PARAM,
 } from '../src/ui/workbench/viewAddress.js';
 import { memorySource } from '../src/testing/index.js';
@@ -95,6 +98,7 @@ function renderRouted(
   start: InitialEntry,
   options: {
     viewsInAddress?: boolean;
+    basename?: string;
     loader?: () => Promise<null> | null;
   } = {},
 ) {
@@ -123,7 +127,10 @@ function renderRouted(
         element: <Shell />,
       },
     ],
-    { initialEntries: [start] },
+    {
+      ...(options.basename ? { basename: options.basename } : {}),
+      initialEntries: [start],
+    },
   );
   const view = render(<RouterProvider router={router} />);
   return { router, view };
@@ -216,6 +223,7 @@ describe('shared URL filter warnings and copy-link safety', () => {
               state: options?.state,
             });
           },
+          href: path => path,
         };
         return (
           <ViewHost
@@ -353,7 +361,7 @@ describe('shared URL filter warnings and copy-link safety', () => {
     engine.dispose();
   });
 
-  it('refuses Copy link while a deferred router loader has not yet committed or browser address disagrees', async () => {
+  it('refuses Copy link while a deferred router loader has not yet committed, then copies router.href under basename and hash routers', async () => {
     const { engine, liveRecord } = createEngine();
     const copied: string[] = [];
     const originalHref = window.location.href;
@@ -369,7 +377,8 @@ describe('shared URL filter warnings and copy-link safety', () => {
     try {
       let gate: ReturnType<typeof deferred<null>> | null = null;
       const loader = () => (gate ? gate.promise : null);
-      const { router } = renderRouted(engine, '/orders', {
+      const { router } = renderRouted(engine, '/console/orders', {
+        basename: '/console',
         viewsInAddress: true,
         loader,
       });
@@ -390,7 +399,7 @@ describe('shared URL filter warnings and copy-link safety', () => {
       });
       expect(router.state.location.search).toBe('');
 
-      // Held back in deferred loader: Copy link refuses to copy `/orders`.
+      // Held back in deferred loader: Copy link refuses to copy stale unfiltered location.
       fireEvent.click(
         screen.getByRole('button', { name: 'More view actions' }),
       );
@@ -404,8 +413,8 @@ describe('shared URL filter warnings and copy-link safety', () => {
       );
       expect(writeText).not.toHaveBeenCalled();
 
-      // Release loader: MemoryRouter has `?views=...`, but window.location.href
-      // still has no search (just like an uncommitted browser navigation).
+      // Release loader: router.href('/orders?views=...') resolves directly with
+      // the mounted `/console` basename even while window.location.href is at `/`.
       const release = gate;
       gate = null;
       await act(async () => {
@@ -418,62 +427,6 @@ describe('shared URL filter warnings and copy-link safety', () => {
         ).toEqual(paidFilter),
       );
 
-      // Because window.location.href disagrees with router.location.search, Copy link still refuses!
-      fireEvent.click(
-        screen.getByRole('button', { name: 'More view actions' }),
-      );
-      fireEvent.click(
-        await screen.findByRole('menuitem', { name: 'Copy link' }),
-      );
-      await waitFor(() =>
-        expect(
-          document.querySelector('[data-slot="more-said"]')?.textContent,
-        ).toMatch(/could not be copied/i),
-      );
-      expect(writeText).not.toHaveBeenCalled();
-
-      // Even with the SAME query string on a DIFFERENT pathname, Copy link refuses!
-      window.history.replaceState(
-        null,
-        '',
-        `/customers${router.state.location.search}`,
-      );
-      fireEvent.click(
-        screen.getByRole('button', { name: 'More view actions' }),
-      );
-      fireEvent.click(
-        await screen.findByRole('menuitem', { name: 'Copy link' }),
-      );
-      await waitFor(() =>
-        expect(
-          document.querySelector('[data-slot="more-said"]')?.textContent,
-        ).toMatch(/could not be copied/i),
-      );
-      expect(writeText).not.toHaveBeenCalled();
-
-      // Under a hash router with an outer document query string, matching hash route succeeds!
-      window.history.replaceState(
-        null,
-        '',
-        `/app?lang=en#/orders${router.state.location.search}`,
-      );
-      fireEvent.click(
-        screen.getByRole('button', { name: 'More view actions' }),
-      );
-      fireEvent.click(
-        await screen.findByRole('menuitem', { name: 'Copy link' }),
-      );
-      await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
-      expect(copied).toHaveLength(1);
-      expect(copied[0]).toContain('#/orders?views=');
-      copied.length = 0;
-
-      // Once browser URL matches router location, Copy link copies the exact filtered URL.
-      window.history.replaceState(
-        null,
-        '',
-        `/orders${router.state.location.search}`,
-      );
       fireEvent.click(
         screen.getByRole('button', { name: 'More view actions' }),
       );
@@ -483,23 +436,271 @@ describe('shared URL filter warnings and copy-link safety', () => {
       await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
       expect(copied).toHaveLength(1);
       const parsed = new URL(copied[0]!);
+      expect(parsed.pathname).toBe('/console/orders');
       expect(readAddressViews(parsed.search)['orders-1']?.filter).toEqual(
         paidFilter,
       );
 
-      // Reopening the copied link in a fresh tab reproduces the filtered rows.
+      // Reopening the copied basename link in a fresh router reproduces the filtered rows.
       cleanup();
       engine.dispose();
       const fresh = createEngine();
       renderRouted(
         fresh.engine,
         { pathname: parsed.pathname, search: parsed.search },
-        { viewsInAddress: true },
+        { basename: '/console', viewsInAddress: true },
       );
       await waitFor(() => {
         expect(screen.getAllByRole('row')).toHaveLength(3);
       });
+      cleanup();
       fresh.engine.dispose();
+
+      // Under a HashRouter with basename, outer document query string, and an
+      // inner route fragment, router.href preserves both `?lang=en` and `#details`.
+      copied.length = 0;
+      window.history.replaceState(
+        null,
+        '',
+        '/portal?lang=en#/console/orders#details',
+      );
+      const hashed = createEngine();
+      function HashShell() {
+        const hashRouter = useReactRouter();
+        return (
+          <ViewHost
+            engine={hashed.engine}
+            router={hashRouter}
+            colorMode="host"
+            viewsInAddress
+          >
+            <DataWorkbench definitionId="orders" />
+          </ViewHost>
+        );
+      }
+      render(
+        <HashRouter basename="/console">
+          <HashShell />
+        </HashRouter>,
+      );
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      act(() => {
+        const rt = hashed.liveRecord();
+        rt.edit({ filter: paidFilter });
+        rt.apply();
+      });
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+      await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
+      expect(copied).toHaveLength(1);
+      const hashedUrl = new URL(copied[0]!);
+      expect(hashedUrl.pathname).toBe('/portal');
+      expect(hashedUrl.search).toBe('?lang=en');
+      expect(hashedUrl.hash.startsWith('#/console/orders?views=')).toBe(true);
+      expect(hashedUrl.hash.endsWith('#details')).toBe(true);
+      const hashQueryEnd = hashedUrl.hash.lastIndexOf('#details');
+      const hashSearch = hashedUrl.hash.slice(
+        hashedUrl.hash.indexOf('?'),
+        hashQueryEnd,
+      );
+      expect(readAddressViews(hashSearch)['orders-1']?.filter).toEqual(
+        paidFilter,
+      );
+      cleanup();
+      hashed.engine.dispose();
+
+      // A path router with a fragment keeps `#panel` across address sync and Copy link.
+      copied.length = 0;
+      const fragmented = createEngine();
+      const { router: fragmentedRouter } = renderRouted(
+        fragmented.engine,
+        { pathname: '/console/orders', search: '', hash: '#panel' },
+        { basename: '/console', viewsInAddress: true },
+      );
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      act(() => {
+        const rt = fragmented.liveRecord();
+        rt.edit({ filter: paidFilter });
+        rt.apply();
+      });
+      await waitFor(() =>
+        expect(fragmentedRouter.state.location.hash).toBe('#panel'),
+      );
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+      await waitFor(() => expect(screen.getByText('Link copied')).toBeTruthy());
+      expect(copied).toHaveLength(1);
+      const fragmentedUrl = new URL(copied[0]!);
+      expect(fragmentedUrl.pathname).toBe('/console/orders');
+      expect(fragmentedUrl.hash).toBe('#panel');
+      expect(
+        readAddressViews(fragmentedUrl.search)['orders-1']?.filter,
+      ).toEqual(paidFilter);
+      expect(
+        stripViewFromPath(
+          `${fragmentedUrl.pathname}${fragmentedUrl.search}${fragmentedUrl.hash}`,
+          'orders-1',
+        ),
+      ).toBe('/console/orders#panel');
+      cleanup();
+      fragmented.engine.dispose();
+
+      // An in-memory router with no shareable document URL (`href` returning `null`)
+      // withholds Copy link rather than copying a non-restorable page URL.
+      const memoryOnly = createEngine();
+      const memoryOnlyRouter: ViewRouter = {
+        location: { pathname: '/orders', search: '', state: null },
+        go: () => {},
+        href: () => null,
+      };
+      render(
+        <ViewHost
+          engine={memoryOnly.engine}
+          router={memoryOnlyRouter}
+          colorMode="host"
+        >
+          <DataWorkbench definitionId="orders" />
+        </ViewHost>,
+      );
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      const moreTrigger = screen.queryByRole('button', {
+        name: 'More view actions',
+      });
+      if (moreTrigger) {
+        fireEvent.click(moreTrigger);
+        await screen.findByRole('menu');
+        expect(
+          screen.queryByRole('menuitem', { name: 'Copy link' }),
+        ).toBeNull();
+      }
+      cleanup();
+      memoryOnly.engine.dispose();
+
+      // The React Router adapter itself withholds Copy link when declared
+      // memory-only (`useReactRouter({ shareable: false })`).
+      const embeddedMemory = createEngine();
+      function EmbeddedMemoryShell() {
+        const memoryRouter = useReactRouter({ shareable: false });
+        return (
+          <ViewHost
+            engine={embeddedMemory.engine}
+            router={memoryRouter}
+            colorMode="host"
+          >
+            <DataWorkbench definitionId="orders" />
+          </ViewHost>
+        );
+      }
+      render(
+        <MemoryRouter initialEntries={['/orders']}>
+          <EmbeddedMemoryShell />
+        </MemoryRouter>,
+      );
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      const embeddedMore = screen.queryByRole('button', {
+        name: 'More view actions',
+      });
+      if (embeddedMore) {
+        fireEvent.click(embeddedMore);
+        await screen.findByRole('menu');
+        expect(
+          screen.queryByRole('menuitem', { name: 'Copy link' }),
+        ).toBeNull();
+      }
+      cleanup();
+      embeddedMemory.engine.dispose();
+
+      // A custom router whose `href` throws during render (e.g. decodeURIComponent
+      // on `#50%`) never unmounts the workbench or discards an unsaved draft.
+      const throwing = createEngine();
+      let setBadHash!: () => void;
+      function ThrowingRouterHost() {
+        const [hash, setHash] = useState('');
+        setBadHash = () => setHash('#50%');
+        const customRouter: ViewRouter = {
+          location: { pathname: '/orders', search: '', hash, state: null },
+          go: () => {},
+          href: path => {
+            decodeURIComponent(path);
+            return path;
+          },
+        };
+        return (
+          <ViewHost
+            engine={throwing.engine}
+            router={customRouter}
+            colorMode="host"
+          >
+            <DataWorkbench definitionId="orders" />
+          </ViewHost>
+        );
+      }
+      render(<ThrowingRouterHost />);
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      const draftRuntime = throwing.liveRecord();
+      act(() => {
+        draftRuntime.edit({ filter: paidFilter });
+      });
+      expect(draftRuntime.getSnapshot().dirty).toBe(true);
+      expect(draftRuntime.getSnapshot().draft.filter).toEqual(paidFilter);
+      act(() => {
+        setBadHash();
+      });
+      expect(screen.getAllByRole('row')).toHaveLength(4);
+      expect(throwing.liveRecord()).toBe(draftRuntime);
+      expect(draftRuntime.disposed).toBe(false);
+      expect(draftRuntime.getSnapshot().dirty).toBe(true);
+      expect(draftRuntime.getSnapshot().draft.filter).toEqual(paidFilter);
+      const throwingMore = screen.queryByRole('button', {
+        name: 'More view actions',
+      });
+      if (throwingMore) {
+        fireEvent.click(throwingMore);
+        await screen.findByRole('menu');
+        expect(
+          screen.queryByRole('menuitem', { name: 'Copy link' }),
+        ).toBeNull();
+      }
+      cleanup();
+      throwing.engine.dispose();
+
+      // A custom router returning a malformed URL fails gracefully without throwing.
+      const broken = createEngine();
+      const brokenRouter: ViewRouter = {
+        location: { pathname: '/orders', search: '', state: null },
+        go: () => {},
+        href: () => 'http://[invalid',
+      };
+      render(
+        <ViewHost engine={broken.engine} router={brokenRouter} colorMode="host">
+          <DataWorkbench definitionId="orders" />
+        </ViewHost>,
+      );
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+      copied.length = 0;
+      fireEvent.click(
+        screen.getByRole('button', { name: 'More view actions' }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Copy link' }),
+      );
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-slot="more-said"]')?.textContent,
+        ).toMatch(/could not be copied/i),
+      );
+      expect(copied).toHaveLength(0);
+      broken.engine.dispose();
     } finally {
       window.history.replaceState(null, '', originalHref);
     }

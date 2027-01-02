@@ -61,7 +61,7 @@ export function AppHost({ engine, children }: { engine: ViewEngine; children: Re
 |---|---|
 | `engine` | The application's engine, built once. An inner host without one uses the outer one's |
 | `bindings` | What each resource does in this host (`bind`) — its route, how its records are read, the commands on its records; an inner host's wins by id |
-| `router` | The router port: `useReactRouter()` from `/react-router`, or two members over another router. With it the engine keeps the address: every way off a board or a view goes through the route of the resource it leads to; a workbench opens the address's `?view=` and writes it back; a bound resource's record detail follows `?id=` where `?idOf=` names its definition (a bare `?id=` only where one definition's workbench is on the page), and a workbench that opens another view through the address drops both; a view handed over, and a board's filters and tab, travel as the history entry's state |
+| `router` | The router port: `useReactRouter()` from `/react-router`, or three members over another router. With it the engine keeps the address: every way off a board or a view goes through the route of the resource it leads to; a workbench opens the address's `?view=` and writes it back; a bound resource's record detail follows `?id=` where `?idOf=` names its definition (a bare `?id=` only where one definition's workbench is on the page), and a workbench that opens another view through the address drops both; a view handed over, and a board's filters and tab, travel as the history entry's state |
 | `boardsInAddress` | Whether a board's filters and tab are kept in the address's search too (`?boards=`), so a link opens the board on the same filters: the daily report sent as a link. Off by default, since a board's filters spelled into the search are long; the outer host's when left out; nothing without a `router` |
 | `characterKeys` | Whether the three single-character keys act: `/` puts the keyboard in a view's search box, and J and K step through the records of a record's detail, each while the keyboard is inside the view or the detail and never in a field. On by default; a host whose users speak their commands, or whose page has keys of its own, turns them off, and the surface then neither answers nor announces them (WCAG 2.1.4). The outer host's when left out |
 | `navigate` | Every way off in the host's own hands instead of the router's: handed resolved through the route of the resource it leads to (`ViewRoute`); a URL, and a resource with no route, as it came |
@@ -121,16 +121,19 @@ export interface ViewBinding extends ViewBindingOptions {
 
 ## Router port {#api-ViewRouter}
 
-`ViewRouter` is the host's router as the engine reads and moves it, whichever library it is. Its contract is the object's identity: **a new `ViewRouter` object whenever `location` changes, and the same object while it does not.** `ViewHost` hands it down through context, and everything that reads the address — the open view, the open record, a board's filters and tab — re-reads it when, and only when, the object is new. A router mutated in place is never seen to move; one rebuilt on every render reads the address anew on every render. Build it with `useMemo` over the location's parts, as `useReactRouter` does. `go` is read at the moment it is called, so it may be a new function each time.
+`ViewRouter` is the host's router as the engine reads and moves it, whichever library it is. Its contract is the object's identity: **a new `ViewRouter` object whenever `location` changes, and the same object while it does not.** `ViewHost` hands it down through context, and everything that reads the address — the open view, the open record, a board's filters and tab — re-reads it when, and only when, the object is new. A router mutated in place is never seen to move; one rebuilt on every render reads the address anew on every render. Build it with `useMemo` over the location's parts, as `useReactRouter` does. `go` and `href` are read at the moment they are called, so they may be new functions each time.
 
-`useReactRouter()` (the `/react-router` entry) hands React Router to `ViewHost`'s `router`, inside its `RouterProvider` (or any router component): paths relative to its `basename`, as its own links are. React Router is an optional peer that only this entry loads.
+`useReactRouter()` (the `/react-router` entry) hands React Router to `ViewHost`'s `router`, inside its `RouterProvider` (or any router component): paths relative to its `basename`, as its own links are. Pass `{ shareable: false }` when mounted inside an in-memory `MemoryRouter` with no shareable document URL (`href` returns `null`, withholding Copy link). React Router is an optional peer that only this entry loads.
 
 ```ts
 export interface ViewRouter {
   go(path: string, options?: { state?: unknown; replace?: boolean }): void;
+  href(path: string): string | null;
   readonly location: ViewLocation;
 }
-export declare function useReactRouter(): ViewRouter;
+export declare function useReactRouter(options?: {
+  shareable?: boolean;
+}): ViewRouter;
 ```
 
 ## Declared actions {#api-actions}

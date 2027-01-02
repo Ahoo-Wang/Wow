@@ -112,6 +112,8 @@ export interface ViewLocation {
   pathname: string;
   /** The search, with its `?`, or empty. */
   search: string;
+  /** The fragment, with its `#`, or empty/absent. */
+  hash?: string;
   /** The state of the history entry, as the router keeps it. */
   state: unknown;
 }
@@ -120,7 +122,7 @@ export interface ViewLocation {
  * The router port (host-integration.md 4.2): the host's router as the
  * engine reads and moves it — the one bridge to it, whichever library it
  * is. `/react-router`'s `useReactRouter` is one; a host on another router
- * writes these two members over it.
+ * writes these three members over it.
  *
  * The contract is the object's identity: **a new `ViewRouter` object
  * whenever `location` changes, and the same object while it does not.**
@@ -129,8 +131,8 @@ export interface ViewLocation {
  * re-reads it when, and only when, the object is new. A router mutated in
  * place is never seen to move; one rebuilt on every render reads the
  * address anew on every render. Build it with `useMemo` over the
- * location's parts, as `useReactRouter` does. `go` is read at the moment
- * it is called, so it may be a new function each time.
+ * location's parts, as `useReactRouter` does. `go` and `href` are read at
+ * the moment they are called, so they may be new functions each time.
  */
 export interface ViewRouter {
   /** Where the router is now: a new object, in a new router, as it moves. */
@@ -141,6 +143,14 @@ export interface ViewRouter {
    * entry rather than adding one.
    */
   go(path: string, options?: { state?: unknown; replace?: boolean }): void;
+  /**
+   * The href a link to `path` — the host's path, its search and hash
+   * included, as `go` takes it — wears in the document (including any
+   * router `basename` or `#` hash prefix), or `null` when the router keeps
+   * its address in memory alone and has no shareable document URL.
+   * Relative hrefs resolve against the document's URL.
+   */
+  href(path: string): string | null;
 }
 
 /**

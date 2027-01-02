@@ -112,5 +112,6 @@ export function sceneRouter(story: string | undefined): ViewRouter {
       state: null,
     },
     go: path => window.top?.location.assign(new URL(path, location.href)),
+    href: path => new URL(path, location.href).href,
   };
 }

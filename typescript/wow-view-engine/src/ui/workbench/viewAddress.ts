@@ -248,7 +248,7 @@ export function writeAddressViews(
   }
 
   return {
-    path: `${location.pathname}${search}`,
+    path: `${location.pathname}${search}${location.hash ?? ''}`,
     search,
     state: nextRouteState,
     inSearch,
@@ -257,19 +257,22 @@ export function writeAddressViews(
 
 /**
  * Removes `viewKey` from `?views=` in `path` (if present), keeping every other
- * search parameter and every other view's entry intact. Used when switching a
- * workbench to a different view so the new view's URL starts clean while
- * Browser Back returns to the previous entry with its `?views=` intact.
+ * search parameter, any `#` fragment, and every other view's entry intact. Used
+ * when switching a workbench to a different view so the new view's URL starts
+ * clean while Browser Back returns to the previous entry with its `?views=` intact.
  */
 export function stripViewFromPath(
   path: string,
   viewKey: string | null,
 ): string {
   if (!viewKey) return path;
-  const queryAt = path.indexOf('?');
+  const hashAt = path.indexOf('#');
+  const beforeHash = hashAt < 0 ? path : path.slice(0, hashAt);
+  const hash = hashAt < 0 ? '' : path.slice(hashAt);
+  const queryAt = beforeHash.indexOf('?');
   if (queryAt < 0) return path;
-  const pathname = path.slice(0, queryAt);
-  const search = path.slice(queryAt);
+  const pathname = beforeHash.slice(0, queryAt);
+  const search = beforeHash.slice(queryAt);
   const existing = readAddressViews(search);
   if (!(viewKey in existing)) return path;
   delete existing[viewKey];
@@ -277,7 +280,7 @@ export function stripViewFromPath(
   if (Object.keys(existing).length === 0) params.delete(VIEWS_PARAM);
   else params.set(VIEWS_PARAM, JSON.stringify(existing));
   const next = params.toString();
-  return next ? `${pathname}?${next}` : pathname;
+  return `${next ? `${pathname}?${next}` : pathname}${hash}`;
 }
 
 export interface AddressedViewStateOptions {
@@ -366,8 +369,7 @@ export function useAddressedViewState({
       setStatus(current =>
         current.omittedFromAddress ||
         current.droppedAddressInput ||
-        current.pendingAddressSync ||
-        current.expectedPath !== null
+        current.pendingAddressSync
           ? CLEAN_ADDRESS_SYNC
           : current,
       );
@@ -378,8 +380,7 @@ export function useAddressedViewState({
       setStatus(current =>
         current.omittedFromAddress === next.omittedFromAddress &&
         current.droppedAddressInput === next.droppedAddressInput &&
-        current.pendingAddressSync === next.pendingAddressSync &&
-        current.expectedPath === next.expectedPath
+        current.pendingAddressSync === next.pendingAddressSync
           ? current
           : next,
       );
@@ -443,7 +444,7 @@ export function useAddressedViewState({
     if (!keepDropped) hydratedDropped.current = null;
 
     const diff = extractViewEphemeralState(appliedConfig, savedConfig);
-    const currentPath = `${location.pathname}${location.search}`;
+    const currentPath = `${location.pathname}${location.search}${location.hash ?? ''}`;
     const currentState = routeStateOf(location);
     const written = writeAddressViews(location, viewKey, diff, {
       ...(maxParamLength === undefined ? {} : { maxParamLength }),
@@ -457,7 +458,6 @@ export function useAddressedViewState({
         omittedFromAddress,
         droppedAddressInput: keepDropped,
         pendingAddressSync,
-        expectedPath: written.path,
       });
       if (
         written.search === activePending.targetSearch &&
@@ -486,7 +486,6 @@ export function useAddressedViewState({
         omittedFromAddress,
         droppedAddressInput: keepDropped,
         pendingAddressSync: false,
-        expectedPath: written.path,
       });
       return;
     }
@@ -495,7 +494,6 @@ export function useAddressedViewState({
       omittedFromAddress,
       droppedAddressInput: keepDropped,
       pendingAddressSync,
-      expectedPath: written.path,
     });
     pendingWrite.current = {
       targetSearch: written.search,
@@ -583,6 +581,5 @@ function hydrateFromAddress({
     omittedFromAddress: hasOmittedAddressState(location, viewKey),
     droppedAddressInput,
     pendingAddressSync: false,
-    expectedPath: `${location.pathname}${location.search}`,
   };
 }

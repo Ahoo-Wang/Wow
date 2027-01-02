@@ -433,6 +433,7 @@ describe('#9931 item 5: ViewHost and DatasetWorkbench clean up surface host cont
     const router: ViewRouter = {
       location: { pathname: '/orders', search: '', state: null },
       go: () => {},
+      href: path => path,
     };
     const messages = { 'orders.title': 'Orders' };
     const { host, context } = recordingHost();

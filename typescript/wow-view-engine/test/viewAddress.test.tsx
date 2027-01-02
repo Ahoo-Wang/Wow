@@ -1072,6 +1072,7 @@ describe('DataWorkbench URL state sync (UI-19 / #9286)', () => {
         go(path, options) {
           sent.push({ path, state: options?.state });
         },
+        href: path => path,
       };
       return (
         <ViewHost

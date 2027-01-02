@@ -233,7 +233,7 @@ export const BINDINGS = [
 > [!TIP] 在 Vitest 中测试 React Router 7
 > 在 Vitest（`vmForks` 等模块运行环境）配合 `react-router` 7+ 测试调用 `useReactRouter()` 的组件时，请在 `vite.config.ts` 或 `vitest.config.ts` 中配置 `test.server.deps.inline: [/@ahoo-wang\/wow-view-engine/]`。否则 `/react-router` 可能解析到与测试 `<MemoryRouter>` 不同的 `react-router` 实例，导致抛出 `useLocation() may be used only in the context of a <Router> component`。
 
-对其他任何路由，写出 `ViewRouter` 的两个成员 `location` 和 `go`。**契约是对象的身份**：位置变化时是一个新对象，没变时是同一个：
+对其他任何路由，写出 `ViewRouter` 的三个成员 `location`、`go` 和 `href`（返回 `path` 在文档中的链接地址；只在内存里保存地址、没有可分享页面 URL 的路由返回 `null`）。**契约是对象的身份**：位置变化时是一个新对象，没变时是同一个：
 
 <!-- typecheck: file=memoryRouter.ts -->
 
@@ -249,16 +249,23 @@ export function useMemoryRouter(start: string): ViewRouter {
     () => ({
       location,
       go: (path, options) => setLocation(at(path, options?.state)),
+      href: () => null,
     }),
     [location],
   );
 }
 
 function at(path: string, state: unknown = null): ViewLocation {
-  const query = path.indexOf('?');
-  return query < 0
-    ? { pathname: path, search: '', state }
-    : { pathname: path.slice(0, query), search: path.slice(query), state };
+  const hashAt = path.indexOf('#');
+  const beforeHash = hashAt < 0 ? path : path.slice(0, hashAt);
+  const hash = hashAt < 0 ? '' : path.slice(hashAt);
+  const query = beforeHash.indexOf('?');
+  return {
+    pathname: query < 0 ? beforeHash : beforeHash.slice(0, query),
+    search: query < 0 ? '' : beforeHash.slice(query),
+    ...(hash ? { hash } : {}),
+    state,
+  };
 }
 ```
 

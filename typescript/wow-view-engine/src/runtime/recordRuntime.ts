@@ -24,7 +24,6 @@ import type {
 import { issue } from '../filter/index.js';
 import { pageAfterShrink, restyleRecord } from '../record/index.js';
 import { executeSummaries, firstPageOf } from './execute.js';
-import { carryPageAskedAt } from './pageAskedAt.js';
 import {
   ExportCancelledError,
   fetchExportRows,
@@ -34,8 +33,7 @@ import {
   type ExportedRows,
 } from './exportRows.js';
 import { fetchRecord } from './fetchRecord.js';
-import { carryPageFreshness } from './freshness.js';
-import { carryKanbanAskedAt, executeLanePage } from './kanban.js';
+import { executeLanePage } from './kanban.js';
 import { fieldHolders, idsOf } from './labelIds.js';
 import { waitedBy } from './lifetime.js';
 import { failureReporter, isCalledOff, viewPlace } from './failure/failures.js';
@@ -309,16 +307,7 @@ export class RecordDataViewRuntime
     if (data.kind !== 'record' || dequal(result.own, draft)) return null;
     const change = restyledOnly(this.context.definition, result.own, draft);
     if (change === null) return null;
-    const view = carryPageFreshness(
-      data.view,
-      carryPageAskedAt(
-        data.view,
-        carryKanbanAskedAt(
-          data.view,
-          restyleRecord(this.context.definition, draft, data.view),
-        ),
-      ),
-    );
+    const view = restyleRecord(this.context.definition, draft, data.view);
     if (change === 'summaries')
       return () =>
         this.execute({
@@ -357,16 +346,7 @@ export class RecordDataViewRuntime
       own: applied,
       data: {
         ...data,
-        view: carryPageFreshness(
-          data.view,
-          carryPageAskedAt(
-            data.view,
-            carryKanbanAskedAt(
-              data.view,
-              restyleRecord(definition, applied, data.view),
-            ),
-          ),
-        ),
+        view: restyleRecord(definition, applied, data.view),
       },
     };
   }

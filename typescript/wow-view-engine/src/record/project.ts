@@ -39,6 +39,7 @@ import {
   type RecordViewConfig,
   type RuntimeLimits,
   type EpochTimeUnit,
+  type ReadFreshness,
 } from '../model/index.js';
 import {
   cursorPaging,
@@ -283,6 +284,10 @@ export interface RecordProjection {
   paging: RecordPaging;
   /** The lanes, when the result is a kanban's (`projectKanban`). */
   lanes?: RecordLaneView[];
+  /** Freshness of the page query that produced these rows, for summary-only refreshes. */
+  pageFreshness?: ReadFreshness;
+  /** Epoch ms when the initial query was compiled, pinning relative dates across follow-ups. */
+  askedAt?: number;
 }
 
 const maskedPart = (
@@ -435,21 +440,12 @@ interface ColumnPlacement {
 }
 
 /**
- * The columns in the two areas a table draws them in: what is held against
- * the left edge, and what scrolls.
- *
- * `sticky` fixes an element where it already is, so a column pinned in the
- * middle of the table simply scrolls away like any other — the pinning is
- * not a promise a stylesheet can keep on its own. Laying the areas out is
- * therefore part of the same rule as pinning them, and the row key leads
- * the held area because it is the column that says which record a row is.
- * The order inside each area is the config's own; the sort is stable, so
- * nothing else moves.
- *
- * There is no area on the right, because there is no pinning on the right
- * (D19): the right edge holds the column that happens to be drawn last, and
- * a column pinned there by hand would have to be moved to the end first —
- * which is an order the user did not ask for.
+ * The columns in the two areas a table draws them in: what is held against the
+ * left edge, and what scrolls. `sticky` fixes an element where it already is,
+ * so laying the areas out is part of pinning: the row key leads the held area,
+ * and the stable sort keeps the config's order within each area. There is no
+ * right area because there is no pinning on the right (D19): the right edge
+ * holds whichever column is drawn last.
  */
 function columnOrder<T extends ColumnPlacement>(
   columns: readonly T[],

@@ -70,12 +70,14 @@ export interface ViewNavigationItem {
 
 /** `path` taken apart into its pathname and its parameters. */
 function split(path: string): { pathname: string; params: URLSearchParams } {
-  const at = path.indexOf('?');
+  const hashAt = path.indexOf('#');
+  const withoutHash = hashAt < 0 ? path : path.slice(0, hashAt);
+  const at = withoutHash.indexOf('?');
   return at === -1
-    ? { pathname: path, params: new URLSearchParams() }
+    ? { pathname: withoutHash, params: new URLSearchParams() }
     : {
-        pathname: path.slice(0, at),
-        params: new URLSearchParams(path.slice(at + 1)),
+        pathname: withoutHash.slice(0, at),
+        params: new URLSearchParams(withoutHash.slice(at + 1)),
       };
 }
 

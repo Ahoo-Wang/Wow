@@ -50,7 +50,7 @@ pnpm add @ahoo-wang/wow-view-engine @ahoo-wang/wow-client @ahoo-wang/fetcher @ah
 
 <Source code={readable(ordersHost)} language="tsx" />
 
-- **路由**：用 React Router 的宿主写 `router={useReactRouter()}`（从 `@ahoo-wang/wow-view-engine/react-router` 导入）。有了路由，引擎自己管地址：工作台打开的视图写在 `?view=`，记录详情跟着 `?id=`，看板的筛选与标签页、交接来的视图放在 history 的 state 里；每条离开看板或视图的路（「在工作台中打开」、追问、面板的去处）都经目标资源的 `route`。别的路由库照端口的两个成员写——下面这个是示例用的内存路由，换成你的路由，`location` 是它的当前地址，`go` 是它的跳转：
+- **路由**：用 React Router 的宿主写 `router={useReactRouter()}`（从 `@ahoo-wang/wow-view-engine/react-router` 导入）。有了路由，引擎自己管地址：工作台打开的视图写在 `?view=`，记录详情跟着 `?id=`，看板的筛选与标签页、交接来的视图放在 history 的 state 里；每条离开看板或视图的路（「在工作台中打开」、追问、面板的去处）都经目标资源的 `route`。别的路由库照端口的三个成员写——下面这个是示例用的纯内存路由（没有可分享的页面地址，`href` 返回 `null`）；换成真实路由时，`location` 是它的当前地址，`go` 是它的跳转，`href` 是它的链接地址：
 
 <Source code={readable(memoryRouter)} language="ts" />
 
