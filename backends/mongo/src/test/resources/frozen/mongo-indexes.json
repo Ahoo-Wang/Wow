@@ -110,7 +110,7 @@
       "name" : "timer_due",
       "partialFilterExpression" : {
         "status" : {
-          "$in" : [ "pending", "firing" ]
+          "$in" : [ "pending", "firing", "parking" ]
         }
       }
     }, {
@@ -122,7 +122,9 @@
       },
       "name" : "timer_parked",
       "partialFilterExpression" : {
-        "status" : "parked"
+        "status" : {
+          "$in" : [ "parking", "parked" ]
+        }
       }
     }, {
       "key" : {

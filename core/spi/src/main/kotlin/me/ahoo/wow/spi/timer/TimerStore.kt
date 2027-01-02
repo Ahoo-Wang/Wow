@@ -65,16 +65,16 @@ interface TimerStore {
     suspend fun put(timer: Timer): Boolean
 
     /**
-     * Cancels the timer [owner] keeps under [key] when it is PENDING (or FIRING, or PARKED) and the store holds it at
-     * [version] or earlier; nothing otherwise.
+     * Cancels the timer [owner] keeps under [key] when it is PENDING, FIRING, PARKING, or PARKED and the store holds
+     * it at [version] or earlier; nothing otherwise.
      *
      * @return true when a timer was cancelled.
      */
     suspend fun cancel(owner: AggregateRef, key: String, version: Int): Boolean
 
     /**
-     * Cancels every PENDING (or FIRING, or PARKED) timer of [owner] held at [version] or earlier: the owner aggregate
-     * was deleted.
+     * Cancels every PENDING, FIRING, PARKING, or PARKED timer of [owner] held at [version] or earlier: the owner
+     * aggregate was deleted.
      *
      * @return how many timers were cancelled.
      */
@@ -85,10 +85,10 @@ interface TimerStore {
 
     /**
      * The timers of [partitions] due by [until] (epoch milliseconds): PENDING timers due at or before it, and FIRING
-     * ones whose claim lapses by then (a FIRING timer's [Timer.dueAt] is its claim's deadline). Up to [perPartition] of
-     * each partition, its earliest first, ties by id; the result is in that order across the partitions. So a backlog
-     * in one partition never keeps another partition's due timers out of the read. One query for every partition the
-     * caller owns, where the backend allows it.
+     * or PARKING ones whose claim lapses by then (a FIRING or PARKING timer's [Timer.dueAt] is its claim's deadline).
+     * Up to [perPartition] of each partition, its earliest first, ties by id; the result is in that order across the
+     * partitions. So a backlog in one partition never keeps another partition's due timers out of the read. One query
+     * for every partition the caller owns, where the backend allows it.
      */
     suspend fun due(partitions: Set<Int>, until: Long, perPartition: Int): List<Timer>
 
@@ -105,7 +105,7 @@ interface TimerStore {
      */
     suspend fun settle(changes: List<TimerChange>): List<Boolean>
 
-    /** The PARKED timers whose target is [target], earliest due first. */
+    /** The PARKING and PARKED timers whose target is [target], earliest due first. */
     suspend fun parked(target: AggregateRef): List<Timer>
 }
 

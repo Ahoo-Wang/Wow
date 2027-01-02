@@ -27,15 +27,14 @@ import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * An operator's retry or skip of a target and a parking of one of its timers, at once: the target keeps its ledger
- * entry while a timer of it is PARKED, whichever of the two writes last. Each interleaving is held at the store's or the
- * ledger's call by a gate, with the real runner, loop, store and ledger.
+ * Concurrency and crash-recovery races between operator retry/skip and the `FIRING -> PARKING -> ledger -> PARKED`
+ * lifecycle: the target keeps its ledger entry whenever any timer is `PARKING` or `PARKED`, and a stray entry is
+ * never left behind when an operator settles a `PARKING` timer before `PARKED` lands.
  */
 class TimerRecoveryRaceTest : TimerRunnerFixtures() {
     private val parkedId = SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION)
@@ -55,46 +54,19 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
         }
     }
 
-    /** Reached by a parking's PARKED write, which then waits for [parkingWrite]. */
-    private val atParking = CompletableDeferred<Unit>()
-    private val parkingWrite = CompletableDeferred<Unit>()
+    /** Reached by a parking's PARKED write, which then waits for [parkedWrite]. */
+    private val atParkedWrite = CompletableDeferred<Unit>()
+    private val parkedWrite = CompletableDeferred<Unit>()
 
-    /** Whether the next PARKED write's answer is lost: the write lands, then the call throws. */
-    private var replyLost = false
-
-    /** The store, its PARKED writes held at [parkingWrite]. */
-    private val heldParking = object : TimerStore by store {
+    /** The store, its PARKED writes held at [parkedWrite]. */
+    private val heldParkedWrite = object : TimerStore by store {
         override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
-            val parking = changes.any { it.next.status == TimerStatus.PARKED }
-            if (parking) {
-                atParking.complete(Unit)
-                parkingWrite.await()
+            val settlingParked = changes.any { it.next.status == TimerStatus.PARKED }
+            if (settlingParked) {
+                atParkedWrite.complete(Unit)
+                parkedWrite.await()
             }
-            return store.settle(changes).also {
-                if (parking && replyLost) {
-                    replyLost = false
-                    throw IllegalStateException("The reply was lost.")
-                }
-            }
-        }
-    }
-
-    /** While set, the ledger answers no parking: the outage that a broken connection may be the first sign of. */
-    private var ledgerDown = false
-
-    /** How often a parking asked the ledger to keep its entry, down or not. */
-    private var keeping = 0
-
-    /** The ledger as a parking's owner reaches it, down while [ledgerDown]. */
-    private val failingLedger = object : FailureLedger by ledger {
-        private fun up(): FailureLedger = if (ledgerDown) error("The ledger is down.") else ledger
-
-        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
-            up().replace(before, after)
-
-        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
-            keeping++
-            return up().hold(subscription, ref, through)
+            return store.settle(changes)
         }
     }
 
@@ -112,9 +84,9 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
     }
 
     private fun recoveryWhileParking(skip: Boolean): Unit = runTimerTest {
-        // What makes it certain: the operator's call has settled the PARKED timer it read (old) and waits at its
-        // resolve until the new timer is PARKED in the store, by the real parking of the partition's owner; then the
-        // resolve runs. Only the operator's call is left to write the ledger after that.
+        // Operator settled old PARKED timer, found no others, and waits at resolve(before, null) while a new timer
+        // transitions FIRING -> PARKING and bumps the standing entry's revision via hold(). The revision-fenced
+        // resolve fails, retries, observes the new timer in PARKING/PARKED, and keeps the ledger entry.
         parked("old")
         val runner = TimerRunner(SHOP, store, heldResolve, firer, loop(maxAttempts = 1)).also { runners += it }
         val operator = async { if (skip) runner.skip(order("o-1")) else runner.retry(order("o-1"), parkingId = null) }
@@ -130,54 +102,16 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
     }
 
     @Test
-    fun `a retry that resolves the target after another timer of it parked leaves the entry for that one`(): Unit =
+    fun `a retry that resolves the target after another timer enters PARKING leaves the entry for that one`(): Unit =
         recoveryWhileParking(skip = false)
 
     @Test
-    fun `a skip that resolves the target after another timer of it parked leaves the entry for that one`(): Unit =
+    fun `a skip that resolves the target after another timer enters PARKING leaves the entry for that one`(): Unit =
         recoveryWhileParking(skip = true)
-
-    private fun retryWhileParking(outage: Boolean = false): Unit =
-        runTimerTest {
-            // What makes it certain: the parking recorded its entry and waits at its PARKED write while the
-            // operator's retry finds no PARKED timer (it is still FIRING) and resolves the entry; then the PARKED
-            // write runs. The parking records the entry again after that write, however long the ledger is down then
-            // and whoever owns the partition by the time it is not.
-            answers["new"] = IllegalStateException("down")
-            store.put(timer("new"))
-            val runner =
-                TimerRunner(SHOP, heldParking, failingLedger, firer, loop(maxAttempts = 1)).also { runners += it }
-            runner.startPartition(0)
-            withTimeout(10.seconds) { atParking.await() }
-            val resolved = checkNotNull(entry())
-            status("new").status.assert().isEqualTo(TimerStatus.FIRING)
-            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(0)
-            entry().assert().isNull()
-            ledgerDown = outage
-            parkingWrite.complete(Unit)
-            if (outage) {
-                awaitUntil { status("new").status == TimerStatus.PARKED }
-                runner.stopPartition(0)
-                testScheduler.runCurrent()
-                val idleRounds = loops.single().rounds
-                clock.advance(1.hours)
-                testScheduler.advanceTimeBy(1.hours)
-                // Idle loop suspends until a partition arrives instead of polling every pollInterval (#11354).
-                loops.single().rounds.assert().isEqualTo(idleRounds)
-                entry().assert().isNull()
-                ledgerDown = false
-            }
-            awaitUntil(step = 1.seconds) { status("new").status == TimerStatus.PARKED && entry() != null }
-            val reRecorded = checkNotNull(entry())
-            reRecorded.parkingId.assert().isNotEqualTo(resolved.parkingId)
-            reRecorded.failedAt.assert().isEqualTo(maxOf(clock.millis(), resolved.failedAt + 1))
-        }
 
     @Test
     fun `a retry that reads again a PARKED timer with no outcome records its entry with an empty reason`(): Unit =
         runTimerTest {
-            // What makes it certain: as the retry settles the PARKED timer it read (old), a PARKED row with no outcome,
-            // one this runner did not write, is put in the store; the retry then reads that row.
             parked("old")
             val before = checkNotNull(entry())
             val bare = timer("bare")
@@ -190,7 +124,6 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
             }
             val runner = TimerRunner(SHOP, meanwhile, ledger, firer, loop(maxAttempts = 1)).also { runners += it }
             runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
-            // The clock stands still: the entry is another parking with strictly later failedAt all the same.
             val anew = checkNotNull(entry())
             anew.reason.assert().isEqualTo("${bare.id}: ")
             anew.parkingId.assert().isNotEqualTo(before.parkingId)
@@ -198,189 +131,144 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
         }
 
     @Test
-    fun `a retry that resolves the target while a timer of it is parking leaves the entry for that one`(): Unit =
-        retryWhileParking()
-
-    @Test
-    fun `a parking whose PARKED write landed but whose answer was lost records the entry again`() {
-        replyLost = true
-        retryWhileParking()
-    }
-
-    @Test
-    fun `#10898 a parking whose partition is handed off as its PARKED write lands records the entry again`(): Unit =
-        runTimerTest {
-            // What makes it certain: the operator's retry found no PARKED timer and took the entry before the PARKED
-            // write, whose answer waits until the hand-off has cancelled the partition's firings.
-            val landing = object : TimerStore by store {
-                override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
-                    if (changes.none { it.next.status == TimerStatus.PARKED }) return store.settle(changes)
-                    ParkedAggregates(ledger).resolve(ledger.parked(parkedId, order("o-1"))!!.token)
-                        .removedOrNull.assert().isNotNull()
-                    return store.settle(changes).also {
-                        atParking.complete(Unit)
-                        parkingWrite.await()
-                    }
-                }
-            }
-            answers["new"] = IllegalStateException("down")
-            store.put(timer("new"))
-            val runner = TimerRunner(SHOP, landing, ledger, firer, loop(maxAttempts = 1)).also { runners += it }
-            runner.startPartition(0)
-            withTimeout(10.seconds) { atParking.await() }
-            val handingOff = async { runner.stopPartition(0) }
-            testScheduler.runCurrent()
-            parkingWrite.complete(Unit)
-            withTimeout(10.seconds) { handingOff.await() }
-            status("new").status.assert().isEqualTo(TimerStatus.PARKED)
-            entry().assert().isNotNull()
-        }
-
-    @Test
-    fun `#10898 a parking whose PARKED write lands only after its answer was lost has its entry by then`(): Unit =
-        runTimerTest {
-            var landing: List<TimerChange>? = null
-            val late = object : TimerStore by store {
-                override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
-                    if (changes.none { it.next.status == TimerStatus.PARKED }) return store.settle(changes)
-                    // An operator's retry found nothing parked, and took the entry.
-                    ParkedAggregates(ledger).resolve(ledger.parked(parkedId, order("o-1"))!!.token)
-                        .removedOrNull.assert().isNotNull()
-                    landing = changes
-                    error("The connection broke before the store wrote.")
-                }
-            }
-            answers["new"] = IllegalStateException("down")
-            store.put(timer("new"))
-            val runner = TimerRunner(SHOP, late, ledger, firer, loop(maxAttempts = 1)).also { runners += it }
-            runner.startPartition(0)
-            awaitUntil { landing != null }
-            store.settle(checkNotNull(landing)).single().assert().isTrue()
-            entry().assert().isNotNull()
-        }
-
-    @ParameterizedTest
-    @ValueSource(booleans = [false, true])
-    fun `#10898 a timer parked while the ledger goes down has its entry recorded again once it is back`(lost: Boolean) {
-        replyLost = lost
-        retryWhileParking(outage = true)
-    }
-
-    @Test
-    fun `#10898 an entry an operator settled once the ledger was back is not recorded again`(): Unit = runTimerTest {
-        // What makes it certain: the outage takes the PARKED write's answer and the first tries to keep the entry; the
-        // operator skips the target before the next one.
+    fun `an operator skip during PARKING settles the timer and prevents stale PARKED or stray ledger entries`():
+        Unit = runTimerTest {
+        // Timer enters PARKING, inserts ledger entry, and pauses before settling PARKING -> PARKED.
+        // Operator skips the target: store.parked() includes PARKING, cancels the timer, and resolves the ledger entry.
         answers["new"] = IllegalStateException("down")
         store.put(timer("new"))
-        val runner = TimerRunner(SHOP, heldParking, failingLedger, firer, loop(maxAttempts = 1)).also { runners += it }
+        val runner = TimerRunner(SHOP, heldParkedWrite, ledger, firer, loop(maxAttempts = 1)).also { runners += it }
         runner.startPartition(0)
-        withTimeout(10.seconds) { atParking.await() }
-        ledgerDown = true
-        replyLost = true
-        parkingWrite.complete(Unit)
-        awaitUntil { keeping > 1 }
-        runner.stopPartition(0)
-        val tried = keeping
-        ledgerDown = false
+        withTimeout(10.seconds) { atParkedWrite.await() }
+        status("new").status.assert().isEqualTo(TimerStatus.PARKING)
+        entry().assert().isNotNull()
+
         runner.skip(order("o-1")).assert().isEqualTo(1)
+        status("new").status.assert().isEqualTo(TimerStatus.CANCELLED)
         entry().assert().isNull()
 
-        testScheduler.advanceTimeBy(1.hours)
-        testScheduler.runCurrent()
-        keeping.assert().isGreaterThan(tried)
+        parkedWrite.complete(Unit)
+        advanceRounds(2)
         status("new").status.assert().isEqualTo(TimerStatus.CANCELLED)
         entry().assert().isNull()
     }
 
     @Test
-    fun `#10958 a re-record that was resolved and lost its answer records again with a distinct parkingId`(): Unit = runTimerTest {
-        val resolvedIds = mutableListOf<String>()
-        var failNextPark = false
-        val dropping = object : FailureLedger by ledger {
-            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
-                ledger.replace(before, after).also { ok ->
-                    if (before == null && after != null && ok) {
-                        if (failNextPark) {
-                            failNextPark = false
-                            resolvedIds += checkNotNull(
-                                ParkedAggregates(ledger).resolve(after.token).removedOrNull,
-                            ).parkingId
-                            error("The connection broke before the answer.")
-                        }
-                    }
+    fun `an operator skip before ledger insert causes finishParking to release its freshly inserted stray entry`():
+        Unit = runTimerTest {
+        // Timer enters PARKING and pauses before its ledger write; operator skips it (via store.parked()),
+        // then the paused worker resumes, inserts a ledger entry, loses PARKING -> PARKED, and releases that entry.
+        val atLedger = CompletableDeferred<Unit>()
+        val resumeLedger = CompletableDeferred<Unit>()
+        val gatedLedger = object : FailureLedger by ledger {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (before == null && after != null) {
+                    atLedger.complete(Unit)
+                    resumeLedger.await()
                 }
+                return ledger.replace(before, after)
+            }
         }
         answers["new"] = IllegalStateException("down")
         store.put(timer("new"))
-        val runner = TimerRunner(SHOP, heldParking, dropping, firer, loop(maxAttempts = 1)).also { runners += it }
+        val runner = TimerRunner(SHOP, store, gatedLedger, firer, loop(maxAttempts = 1)).also { runners += it }
         runner.startPartition(0)
-        withTimeout(10.seconds) { atParking.await() }
-        val first = checkNotNull(entry()).parkingId
-        runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(0)
-        resolvedIds += first
-        failNextPark = true
-        parkingWrite.complete(Unit)
+        withTimeout(10.seconds) { atLedger.await() }
+        status("new").status.assert().isEqualTo(TimerStatus.PARKING)
 
-        awaitUntil(step = 1.seconds) { status("new").status == TimerStatus.PARKED && entry() != null }
-        val finalEntry = checkNotNull(entry())
-        (resolvedIds + finalEntry.parkingId).distinct().assert().hasSize(3)
-        finalEntry.failedAt.assert().isEqualTo(clock.millis() + 2)
+        runner.skip(order("o-1")).assert().isEqualTo(1)
+        status("new").status.assert().isEqualTo(TimerStatus.CANCELLED)
+
+        resumeLedger.complete(Unit)
+        awaitUntil { entry() == null }
+        advanceRounds(2)
+        status("new").status.assert().isEqualTo(TimerStatus.CANCELLED)
+        entry().assert().isNull()
     }
 
     @Test
-    fun `#10958 a parking after an earlier timer entry ahead of the clock was resolved records a new parkingId`(): Unit =
+    fun `a standing entry resolved between park refusal and hold loops to insert a fresh entry`(): Unit =
         runTimerTest {
             parked("old")
             val old = checkNotNull(entry())
             val ahead = clock.millis() + 1.hours.inWholeMilliseconds
-            ParkedAggregates(ledger).repark(old.token, old.copyWith(failedAt = ahead)).changed
-                .assert().isTrue()
+            ParkedAggregates(ledger).repark(old.token, old.copyWith(failedAt = ahead)).changed.assert().isTrue()
+            var resolvedBetween = false
+            val racingLedger = object : FailureLedger by ledger {
+                override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
+                    if (!resolvedBetween) {
+                        resolvedBetween = true
+                        // Operator settled "old" and resolved the standing entry right before hold() ran.
+                        ParkedAggregates(ledger).resolve(checkNotNull(entry()).token).removedOrNull.assert().isNotNull()
+                    }
+                    return ledger.hold(subscription, ref, through)
+                }
+            }
             answers["new"] = IllegalStateException("down")
             store.put(timer("new"))
-            val runner = TimerRunner(SHOP, heldParking, ledger, firer, loop(maxAttempts = 1)).also { runners += it }
+            val runner = TimerRunner(SHOP, store, racingLedger, firer, loop(maxAttempts = 1)).also { runners += it }
             runner.startPartition(0)
-            withTimeout(10.seconds) { atParking.await() }
-            runner.skip(order("o-1")).assert().isEqualTo(1)
-            entry().assert().isNull()
-            parkingWrite.complete(Unit)
+            awaitUntil { status("new").status == TimerStatus.PARKED }
 
-            awaitUntil(step = 1.seconds) { status("new").status == TimerStatus.PARKED && entry() != null }
             val reParked = checkNotNull(entry())
             reParked.parkingId.assert().isNotEqualTo(old.parkingId)
             reParked.failedAt.assert().isEqualTo(ahead + 1)
         }
 
     @Test
-    fun `#10958 a later keepEntry try writes PARKED again before asking whether a timer is left`(): Unit =
+    fun `a timer left PARKING during a ledger outage is excluded from overdue and finished by the next owner`():
+        Unit = runTimerTest {
+        var ledgerDown = true
+        val flakyLedger = object : FailureLedger by ledger {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (ledgerDown) error("The ledger is down.")
+                return ledger.replace(before, after)
+            }
+        }
+        answers["new"] = IllegalStateException("down")
+        store.put(timer("new"))
+        val first = TimerRunner(SHOP, store, flakyLedger, firer, loop(maxAttempts = 1)).also { runners += it }
+        first.startPartition(0)
+        awaitUntil { status("new").status == TimerStatus.PARKING }
+        first.overdue().assert().isEqualTo(Duration.ZERO)
+
+        // Hand off partition while ledger is still down; once ledger recovers and claimTtl lapses, new owner finishes.
+        first.stopPartition(0)
+        ledgerDown = false
+        val second = runner(loop = loop(maxAttempts = 1))
+        second.startPartition(0)
+        clock.advance(CLAIM)
+        awaitUntil { status("new").status == TimerStatus.PARKED }
+        fired.size.assert().isEqualTo(1)
+        entry().assert().isNotNull()
+    }
+
+    @Test
+    fun `a PARKING timer whose reclaim loses its race to a cancel does not touch the ledger`(): Unit =
         runTimerTest {
-            var landing: List<TimerChange>? = null
-            val late = object : TimerStore by store {
+            val t = timer("pay")
+            store.put(t)
+            val lapsedParking = t.copyWith(
+                status = TimerStatus.PARKING,
+                attempts = 1,
+                outcome = "down",
+                dueAt = clock.millis(),
+            )
+            store.settle(listOf(TimerChange(t, lapsedParking))).single().assert().isTrue()
+
+            val cancellingBeforeReclaim = object : TimerStore by store {
                 override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
-                    if (landing == null && changes.any { it.next.status == TimerStatus.PARKED }) {
-                        landing = changes
-                        ledgerDown = true
-                        error("The connection broke before the store wrote.")
+                    if (changes.any { it.loaded.status == TimerStatus.PARKING }) {
+                        store.cancel(t.owner, t.key, t.version)
                     }
                     return store.settle(changes)
                 }
             }
-            answers["new"] = IllegalStateException("down")
-            store.put(timer("new"))
-            val runner = TimerRunner(SHOP, late, failingLedger, firer, loop(maxAttempts = 1)).also { runners += it }
+            val runner = runner(timers = cancellingBeforeReclaim, loop = loop(maxAttempts = 1))
             runner.startPartition(0)
-            awaitUntil { landing != null && keeping > 1 }
-            val resolved = checkNotNull(entry())
-            val tried = keeping
-            ledgerDown = false
-            // Finds no PARKED timer (the first PARKED write did not land yet) and resolves the entry.
-            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(0)
+            awaitUntil { status("pay").status == TimerStatus.CANCELLED }
+            advanceRounds(2)
             entry().assert().isNull()
-            awaitUntil(step = 1.seconds) { keeping > tried && entry() != null }
-            // The delayed first PARKED write lands at last: the timer is PARKED and already has its later entry.
-            store.settle(checkNotNull(landing))
-            status("new").status.assert().isEqualTo(TimerStatus.PARKED)
-            val reParked = checkNotNull(entry())
-            reParked.parkingId.assert().isNotEqualTo(resolved.parkingId)
-            reParked.failedAt.assert().isEqualTo(resolved.failedAt + 1)
+            fired.assert().isEmpty()
         }
 }

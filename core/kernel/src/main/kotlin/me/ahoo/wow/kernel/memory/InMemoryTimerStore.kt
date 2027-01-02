@@ -85,13 +85,14 @@ class InMemoryTimerStore : TimerStore {
     }
 
     override suspend fun parked(target: AggregateRef): List<Timer> = lock.withLock {
-        timers.values.filter { it.target == target && it.status == TimerStatus.PARKED }.sortedWith(DUE_ORDER)
+        timers.values.filter { it.target == target && it.status in PARKED_STATUSES }.sortedWith(DUE_ORDER)
     }
 
     private companion object {
         val DUE_ORDER: Comparator<Timer> = compareBy<Timer>({ it.dueAt }, { it.id })
-        val DUE_STATUSES = setOf(TimerStatus.PENDING, TimerStatus.FIRING)
-        val CANCELLABLE = setOf(TimerStatus.PENDING, TimerStatus.FIRING, TimerStatus.PARKED)
+        val DUE_STATUSES = setOf(TimerStatus.PENDING, TimerStatus.FIRING, TimerStatus.PARKING)
+        val PARKED_STATUSES = setOf(TimerStatus.PARKING, TimerStatus.PARKED)
+        val CANCELLABLE = setOf(TimerStatus.PENDING, TimerStatus.FIRING, TimerStatus.PARKING, TimerStatus.PARKED)
 
         fun Timer.cancellable(version: Int): Boolean =
             status in CANCELLABLE && this.version <= version

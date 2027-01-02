@@ -363,6 +363,7 @@ public final class me/ahoo/wow/test/ScheduledTimer$Status : java/lang/Enum {
 	public static final field FIRED Lme/ahoo/wow/test/ScheduledTimer$Status;
 	public static final field FIRING Lme/ahoo/wow/test/ScheduledTimer$Status;
 	public static final field PARKED Lme/ahoo/wow/test/ScheduledTimer$Status;
+	public static final field PARKING Lme/ahoo/wow/test/ScheduledTimer$Status;
 	public static final field PENDING Lme/ahoo/wow/test/ScheduledTimer$Status;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/test/ScheduledTimer$Status;

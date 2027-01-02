@@ -485,11 +485,13 @@ class TimerRunnerSourceConflictTest : TimerRunnerFixtures() {
             sendingRunner(changes).startPartition(0)
             awaitUntil { status(unnamed.key).status == TimerStatus.PARKED && parkedUnnamed(unnamed) != null }
 
-            val (claim, parking) = changes.made
-            changes.made.map { it.next.status }.assert().containsExactly(TimerStatus.FIRING, TimerStatus.PARKED)
+            val (claim, parking, parked) = changes.made
+            changes.made.map { it.next.status }
+                .assert().containsExactly(TimerStatus.FIRING, TimerStatus.PARKING, TimerStatus.PARKED)
             val claimed = claim.next
             derived(claimed).assert().isTrue()
-            listOf(claim.loaded, parking.loaded, parking.next).forEach {
+            parking.loaded.assert().isSameAs(claimed)
+            listOf(claim.loaded, parking.next, parked.next).forEach {
                 it.assert().isNotSameAs(claimed)
                 derived(it).assert().describedAs("$it").isFalse()
             }

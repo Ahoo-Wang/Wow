@@ -115,12 +115,12 @@ class TimerRunnerTest : TimerRunnerFixtures() {
     }
 
     @Test
-    fun `a parking the store does not write leaves its ledger entry, which a retry resolves finding nothing parked`() =
+    fun `a parking whose PARKING transition loses its race writes no ledger entry`() =
         runTimerTest {
             answers["pay"] = IllegalStateException("down")
             val refusing = object : TimerStore by store {
                 override suspend fun settle(changes: List<TimerChange>): List<Boolean> =
-                    if (changes.any { it.next.status == TimerStatus.PARKED }) {
+                    if (changes.any { it.next.status == TimerStatus.PARKING }) {
                         changes.map { false }
                     } else {
                         store.settle(changes)
@@ -129,43 +129,46 @@ class TimerRunnerTest : TimerRunnerFixtures() {
             store.put(timer("pay"))
             val runner = runner(timers = refusing, loop = loop(maxAttempts = 1))
             runner.startPartition(0)
-            awaitUntil { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")) != null }
-            // Still claimed: it is sent again once the claim lapses.
+            awaitUntil { fired.size == 1 }
+            advanceRounds(2)
+            // Still claimed in FIRING and never wrote a stray ledger entry.
             status("pay").status.assert().isEqualTo(TimerStatus.FIRING)
-            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(0)
             ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNull()
         }
 
     @Test
-    fun `a timer is never parked without its ledger entry, and is parked once the ledger records it`() = runTimerTest {
-        answers["pay"] = IllegalStateException("down")
-        val parks = AtomicInteger()
-        val outage = object : FailureLedger by ledger {
-            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
-                if (before == null && after != null && parks.incrementAndGet() == 1) {
-                    throw IOException("The ledger is down for one write.")
-                }
-                return ledger.replace(before, after)
-            }
-        }
-        store.put(timer("pay"))
-        TimerRunner(SHOP, store, outage, firer, loop(maxAttempts = 1)).also { runners += it }.startPartition(0)
-        // Its parking failed: PENDING again, its last attempt sent again after the backoff.
-        awaitUntil { parks.get() == 1 && status("pay").status == TimerStatus.PENDING }
-        status("pay").attempts.assert().isEqualTo(0)
-        status("pay").dueAt.assert().isEqualTo(clock.millis() + 1_000)
-        store.parked(order("o-1")).assert().isEmpty()
-        clock.advance(1.seconds)
-        awaitUntil { status("pay").status == TimerStatus.PARKED }
-        fired.size.assert().isEqualTo(2)
-        ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNotNull()
-    }
-
-    @Test
-    fun `a parking cut short after its ledger entry is parked again by the next owner of the partition`() =
+    fun `a timer is never PARKED without its ledger entry, and finishes parking once the ledger recovers`() =
         runTimerTest {
             answers["pay"] = IllegalStateException("down")
-            // The node dies between the two writes: the ledger records the target, the timer stays claimed.
+            val parks = AtomicInteger()
+            val outage = object : FailureLedger by ledger {
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                    if (before == null && after != null && parks.incrementAndGet() == 1) {
+                        throw IOException("The ledger is down for one write.")
+                    }
+                    return ledger.replace(before, after)
+                }
+            }
+            store.put(timer("pay"))
+            TimerRunner(SHOP, store, outage, firer, loop(maxAttempts = 1)).also { runners += it }.startPartition(0)
+            // Ledger failed after PARKING: stays PARKING until claimTtl expires, visible to store.parked().
+            awaitUntil { parks.get() == 1 && status("pay").status == TimerStatus.PARKING }
+            status("pay").attempts.assert().isEqualTo(1)
+            status("pay").dueAt.assert().isEqualTo(clock.millis() + CLAIM.inWholeMilliseconds)
+            store.parked(order("o-1")).assert().containsExactly(status("pay"))
+            ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNull()
+            // Once claimTtl lapses, PARKING is reclaimed and completes ledger publication + PARKED without resending.
+            clock.advance(CLAIM)
+            awaitUntil { status("pay").status == TimerStatus.PARKED }
+            fired.size.assert().isEqualTo(1)
+            ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNotNull()
+        }
+
+    @Test
+    fun `a parking cut short after its ledger entry is settled to PARKED by the next owner without resending`() =
+        runTimerTest {
+            answers["pay"] = IllegalStateException("down")
+            // The node dies between the ledger write and the PARKED write: the timer stays PARKING.
             val dying = object : TimerStore by store {
                 override suspend fun settle(changes: List<TimerChange>): List<Boolean> =
                     if (changes.any { it.next.status == TimerStatus.PARKED }) {
@@ -179,14 +182,57 @@ class TimerRunnerTest : TimerRunnerFixtures() {
             first.startPartition(0)
             awaitUntil { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")) != null }
             first.stop()
-            status("pay").status.assert().isEqualTo(TimerStatus.FIRING)
+            status("pay").status.assert().isEqualTo(TimerStatus.PARKING)
 
-            // The next owner sends it again once the claim lapses, and parks it with its entry.
+            // The next owner reclaims PARKING once its claim lapses and settles to PARKED without re-sending.
             runner(loop = loop(maxAttempts = 1)).startPartition(0)
             clock.advance(CLAIM)
             awaitUntil { status("pay").status == TimerStatus.PARKED }
-            fired.size.assert().isEqualTo(2)
+            fired.size.assert().isEqualTo(1)
             ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNotNull()
+        }
+
+    @Test
+    fun `a crash between PARKING transition and ledger write is reclaimed after claimTtl without resending`() =
+        runTimerTest {
+            answers["pay"] = IllegalStateException("down")
+            val parkedId = SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION)
+            var crashed = false
+            val crashingLedger = object : FailureLedger by ledger {
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                    if (before == null && after != null && !crashed) {
+                        crashed = true
+                        throw IOException("Simulated crash before ledger write.")
+                    }
+                    return ledger.replace(before, after)
+                }
+            }
+            store.put(timer("pay"))
+            val first = TimerRunner(SHOP, store, crashingLedger, firer, loop(maxAttempts = 1)).also { runners += it }
+            first.startPartition(0)
+            awaitUntil { crashed && status("pay").status == TimerStatus.PARKING }
+            first.stop()
+
+            // Crashed in PARKING: dueAt is claim deadline, no ledger entry yet, and parked(target) already sees it.
+            val parking = status("pay")
+            parking.status.assert().isEqualTo(TimerStatus.PARKING)
+            parking.dueAt.assert().isEqualTo(clock.millis() + CLAIM.inWholeMilliseconds)
+            ledger.parked(parkedId, order("o-1")).assert().isNull()
+            store.parked(order("o-1")).assert().containsExactly(parking)
+            fired.size.assert().isEqualTo(1)
+
+            // Next owner takes over: before claimTtl expires nothing happens; once claimTtl expires it reclaims
+            // PARKING, publishes the ledger entry, and settles to PARKED without re-sending the command.
+            val second = runner(loop = loop(maxAttempts = 1))
+            second.startPartition(0)
+            advanceRounds(2, loops.last())
+            status("pay").status.assert().isEqualTo(TimerStatus.PARKING)
+
+            clock.advance(CLAIM)
+            awaitUntil { status("pay").status == TimerStatus.PARKED }
+            fired.size.assert().isEqualTo(1)
+            ledger.parked(parkedId, order("o-1")).assert().isNotNull()
+            store.parked(order("o-1")).map { it.status }.assert().containsExactly(TimerStatus.PARKED)
         }
 
     @Test

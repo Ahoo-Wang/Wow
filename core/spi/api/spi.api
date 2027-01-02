@@ -2217,6 +2217,7 @@ public final class me/ahoo/wow/spi/timer/TimerStatus : java/lang/Enum {
 	public static final field FIRED Lme/ahoo/wow/spi/timer/TimerStatus;
 	public static final field FIRING Lme/ahoo/wow/spi/timer/TimerStatus;
 	public static final field PARKED Lme/ahoo/wow/spi/timer/TimerStatus;
+	public static final field PARKING Lme/ahoo/wow/spi/timer/TimerStatus;
 	public static final field PENDING Lme/ahoo/wow/spi/timer/TimerStatus;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/spi/timer/TimerStatus;

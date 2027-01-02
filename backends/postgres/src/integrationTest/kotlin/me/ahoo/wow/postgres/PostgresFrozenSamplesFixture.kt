@@ -187,6 +187,7 @@ internal object PostgresFrozenSamplesFixture {
         val pendingCronTimer: Timer,
         val pendingAtTimer: Timer,
         val firingTimer: Timer,
+        val parkingTimer: Timer,
         val parkedTimer: Timer,
         val firedTimer: Timer,
         val cancelledTimer: Timer,
@@ -231,6 +232,7 @@ internal object PostgresFrozenSamplesFixture {
         pendingCronTimer = pendingCronTimerLiteral(),
         pendingAtTimer = pendingAtTimerLiteral(),
         firingTimer = firingTimerLiteral(),
+        parkingTimer = parkingTimerLiteral(),
         parkedTimer = parkedTimerLiteral(),
         firedTimer = firedTimerLiteral(),
         cancelledTimer = cancelledTimerLiteral(),
@@ -737,6 +739,35 @@ internal object PostgresFrozenSamplesFixture {
         ),
     )
 }
+
+private fun parkingTimerLiteral(): Timer = Timer(
+    id = "tm-parking-1",
+    owner = PostgresFrozenSamplesFixture.ORDER_REF,
+    key = "parking-job",
+    version = 2,
+    partition = PostgresFrozenSamplesFixture.ORDER_PARTITION,
+    rule = ScheduleRule.After(35_000L),
+    dueAt = PostgresFrozenSamplesFixture.FIXED_TIME + 48_000L,
+    target = PostgresFrozenSamplesFixture.ORDER_REF,
+    commandType = "${PostgresFrozenSamplesFixture.CONTEXT}.${PostgresFrozenSamplesFixture.AGGREGATE}.Cancel",
+    body = """{"reason":"parking"}""",
+    sourceRequestId = "req-tm-parking-1",
+    sourceAppendId = "append-1",
+    slot = 1L,
+    causation = Causation(
+        "corr-timer-parking",
+        "${PostgresFrozenSamplesFixture.CONTEXT}.${PostgresFrozenSamplesFixture.AGGREGATE}/t1/ord-1@2",
+    ),
+    headers = linkedMapOf("app_id" to "scheduler"),
+    operator = Operator("u-op", "t1", actedElsewhere = true),
+    status = TimerStatus.PARKING,
+    attempts = 3,
+    outcome = "downstream-503",
+    scope = Scope("u-owner", "sp-1"),
+    slotDueAt = PostgresFrozenSamplesFixture.FIXED_TIME + 35_000L,
+    skipped = 0L,
+    expireFrom = null,
+)
 
 private const val EXPECTED_ACTIVE_SNAPSHOT_QUERY_10_0_0 = """
     {

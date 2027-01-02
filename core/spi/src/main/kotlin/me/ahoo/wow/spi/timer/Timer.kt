@@ -272,13 +272,23 @@ enum class TimerStatus {
      */
     FIRING,
 
+    /**
+     * Failed technically past its attempts and claimed to finish parking: a conditional write from FIRING before the
+     * target is recorded in the failure ledger and the timer settled to PARKED. [Timer.dueAt] is then the claim's
+     * deadline: a node that dies before the ledger or PARKED write finishes leaves the timer in PARKING, and once its
+     * deadline lapses [TimerStore.due] returns it again so the partition owner completes ledger publication and moves
+     * it to PARKED without re-sending its command. Also returned by [TimerStore.parked] so operator retries and skips
+     * see it alongside PARKED timers.
+     */
+    PARKING,
+
     /** Its last slot is sent, and settled by its target: committed, already committed, unchanged or rejected. */
     FIRED,
 
     /** Cancelled or rescheduled by its owner, its owner deleted, expired, or skipped by an operator. */
     CANCELLED,
 
-    /** Failed technically past its attempts; parked under `wow.timers` until an operator retries or skips it. */
+    /** Failed technically past its attempts; parked under `wow.timers.sends` until an operator retries or skips it. */
     PARKED,
 }
 

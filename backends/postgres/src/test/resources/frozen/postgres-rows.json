@@ -139,6 +139,7 @@
     "timer_status" : {
       "PENDING" : "pending",
       "FIRING" : "firing",
+      "PARKING" : "parking",
       "FIRED" : "fired",
       "CANCELLED" : "cancelled",
       "PARKED" : "parked"

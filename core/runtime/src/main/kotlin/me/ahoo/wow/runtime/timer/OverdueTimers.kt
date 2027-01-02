@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.timer
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerStatus
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -34,7 +35,8 @@ internal fun TimerRunner.overdue(now: Long = clock.millis()): Duration? {
     if (partitions.isEmpty()) {
         return null
     }
-    val oldest = due(now).sortedBy { it.slotDueAt }.firstOrNull { it.slotDueAt <= now && !expired(it, now) }
+    val oldest = due(now).sortedBy { it.slotDueAt }
+        .firstOrNull { it.status != TimerStatus.PARKING && it.slotDueAt <= now && !expired(it, now) }
     if (oldest != null) {
         return TimerRuleReading.overdueMillis(now, oldest.slotDueAt).milliseconds
     }

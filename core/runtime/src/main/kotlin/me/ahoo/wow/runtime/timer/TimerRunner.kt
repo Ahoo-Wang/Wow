@@ -69,11 +69,13 @@ import kotlin.time.TimeSource
  * - sent to another context's command topic: FIRED with the outcome `SENT` once the broker acknowledged it;
  * - a technical failure (a contended or unknown outcome, a failing store, no transport, a target whose clock is too
  *   far behind, [me.ahoo.wow.runtime.wait.ResultCodes.SCHEDULE_NOT_DUE]): the timer stays PENDING, due again after
- *   [TimerOptions.retry]'s backoff, until its attempts are spent; its target is then recorded in the failure ledger
- *   under [TimerOptions.PARKED_SUBSCRIPTION] and the timer PARKED, in that order, for an operator to [retry] or [skip].
- *   A ledger that fails to record it leaves the timer PENDING, its last attempt made again after the backoff (a tick of
- *   an undeclared non-sharded job is an exception: [UnknownJobTicks] retries it on backoff without parking and keeps
- *   its [Timer.expireFrom], #10420);
+ *   [TimerOptions.retry]'s backoff, until its attempts are spent; the timer then moves `FIRING -> PARKING` with a
+ *   claim deadline (`now + claimTtl`), records its target in the failure ledger under [TimerOptions.PARKED_SUBSCRIPTION],
+ *   and settles `PARKING -> PARKED` for an operator to [retry] or [skip]. A crash or ledger failure while in PARKING
+ *   leaves the timer claimed in PARKING until its deadline lapses, when the partition owner reclaims it and completes
+ *   ledger publication and the PARKED transition without re-sending its command (a tick of an undeclared non-sharded
+ *   job is an exception: [UnknownJobTicks] retries it on backoff without parking and keeps its [Timer.expireFrom],
+ *   #10420);
  * - its request is held from another source commit ([SourceCommitConflictException]): parked at its first attempt, with a
  *   reason naming both commits, since no retry changes what the target holds;
  * - refused as busy ([me.ahoo.wow.runtime.wait.ResultCodes.BUSY]): backpressure, not a failure:
@@ -404,6 +406,13 @@ class TimerRunner(
     @Suppress("TooGenericExceptionCaught") // Whatever fails is a technical failure of this attempt.
     private suspend fun attempt(part: TimerPart, timer: Timer) {
         val now = loop.clock.millis()
+        if (timer.status == TimerStatus.PARKING) {
+            // A lapsed PARKING claim (crash or ledger failure before PARKED): reclaim and finish parking without
+            // re-sending the command.
+            part.busy.remove(timer.id)
+            operatorActions.resumeParking(part, timer, now)
+            return
+        }
         if (timer.status == TimerStatus.FIRING && timer.slotDueAt > now) {
             // A lapsed claim of a slot not due yet, which only a manual run or fire takes (#8971): put back as it was,
             // in this round's batch, with no claim, no send and no attempt; its slot is sent when it comes due. From
@@ -580,11 +589,12 @@ class TimerRunner(
         // The claimed timer's own request id, which its send derived: a copy would derive it again.
         operatorActions.park(
             part,
-            timer.copyWith(expireFrom = keptExpiry),
+            timer,
             attempts,
             reason,
             now,
             requestId = timer.requestId,
+            expireFrom = keptExpiry,
         )
     }
 

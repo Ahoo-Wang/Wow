@@ -118,7 +118,9 @@ class UnreadableTimerRuleTest {
 
     /** [key]'s timer once its [n]th attempt is written: no longer claimed. */
     private suspend fun afterAttempt(n: Int, key: String = KEY): Timer {
-        eventually { held(key).let { it.attempts >= n && it.status != TimerStatus.FIRING } }
+        eventually {
+            held(key).let { it.attempts >= n && it.status != TimerStatus.FIRING && it.status != TimerStatus.PARKING }
+        }
         return held(key)
     }
 

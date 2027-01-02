@@ -72,7 +72,7 @@ Manifest 说读得到、Jackson 却略过或重放覆写的名字均在构建时
 - **设**：决定函数用 `DecideScope.schedule`，提交里多一个系统事件 `wow.schedule.ScheduleSet`，取消是 `wow.schedule.ScheduleCancelled`。Saga 用 `SagaContext.schedule`，引出系统命令 `wow.schedule.SetSchedule` 或 `wow.schedule.CancelSchedule`，由目标聚合自己提交。
 - **存**：内置订阅 `wow.timers` 照日志写 `TimerStore`，它跟着设定时的那种聚合的日志放。每次写都带提交的版本，所以重放不会把定时拨回去，也不会让发过的复活。删除聚合就取消它此前设下的，恢复也不带回来；删除的那次提交自己设的（如到点清理）照留。存下的命令没有修订号：类加了字段，滚动升级时旧节点设定或触发都不应用那个值（直接丢弃；由定时器跨上下文发往旧目标入口时被拒绝），本服务 Manifest 调度的命令在构建报告与控制台提醒升完再用（#10339）。
 - **发**：由设它的那个聚合所在分区的属主发，目标在别处就转过去。先用条件写认领，再发，再记结果；属主死了，认领到期后由下一个属主重发。请求 ID 由设定它的请求、键、目标与到期时间算出，同一次到期重发几遍，目标只决定一次。`Misfire.COALESCE` 合并错过槽位时精确落到最新到期时间，`skipped` 计数在 `ScheduleContext.MAX_SKIPPED`（100,000）处停止并表示“至少跳过这么多”，不估算也不在已存事件中加字段（#10355）。
-- **决定**：目标按自己的时钟等到点，按那时的状态决定，不会提前。被拒绝是正常的守卫，不重试，也不进 `@OnRejected`。技术故障退避重试，用尽了停放（[04](04-subscriptions.md) §2）。
+- **决定**：目标按自己的时钟等到点，按那时的状态决定，不会提前。被拒绝是正常的守卫，不重试，也不进 `@OnRejected`。技术故障退避重试，用尽了先由 `FIRING` 转为 `PARKING`（`dueAt = now + claimTtl`），写完失败台账再落成 `PARKED`（[04](04-subscriptions.md) §2）；写台账前或落 `PARKED` 前崩溃，`dueAt` 到期后由分区属主认领补齐台账与 `PARKED`，不重发命令；`parked(target)` 同时返回 `PARKING` 与 `PARKED` 条目，运维重试或跳过不会误删正在停放的台账条目。
 - **周期的作业**（`@OnSchedule`）不另起一套：每个作业是内置聚合 `<上下文>.schedule` 的实例：默认整个服务一个；`JobScope.TENANT` 每个租户一个，可各改规则；`JobScope.SHARDED` 每个日志分区一个，由分区的属主跑。到点提交 `JobTicked`，由作业自己的订阅处理，重试、停放与接手都和别的订阅一样。遇上不认得它的节点，`SHARDED` 实例自动停用（下次有节点拿到分区会重新启用）；其余不提交停用，由健康检查 `schedules` 点名，见下。
 
 到期未发的定时由 `wow.timer.overdue` 报出：本节点可读分区中最早到期者等了多久（含退避重试中的），正常无逾期为 0；读定时器持续失败且无已知逾期时不报 0，由健康检查 `loops` 的 `reads of <context>` 点名（[02](02-routing-and-leases.md) §3）。`wow.timer.delay` 发出才记；超过 `wow.timers.expires-after` 的不算。
