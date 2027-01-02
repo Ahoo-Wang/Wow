@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -59,6 +60,9 @@ class KernelFailedRetryTest {
 
     /** A failure of a decision that is not a refusal (not exactly IllegalStateException/IllegalArgumentException). */
     class DecideFailure(message: String) : RuntimeException(message)
+
+    /** A backend's cancellation, not copyable: coroutines' stack-trace recovery keeps its identity as it leaves a lookup. */
+    private class BackendCancelled(val code: Int, message: String) : CancellationException(message)
 
     /** Runs as each Add, Mark and Check is decided, in its scope: throws to fail the decision. */
     private var deciding: DecideScope.() -> Unit = {}
@@ -378,18 +382,61 @@ class KernelFailedRetryTest {
     }
 
     @Test
-    fun `a lookup cancelled after a failed retry throws its cancellation as it is`(): Unit = runTest {
+    fun `a lookup cancelled by its backend after a failed retry answers unknown without suppressing the failure`(): Unit =
+        runTest {
+            val kernel = kernel()
+            retried(kernel)
+            val cancelled = BackendCancelled(1, "The lookup is cancelled.")
+            deciding = { throw DecideFailure("decided on a later state") }
+            log.lookupFailure = cancelled
+            val outcome = kernel.execute(model, command(Add(1), requestId = "retry")) as CommandOutcome.Unknown
+            outcome.cause.assert().isSameAs(cancelled)
+            // A cancellation may be shared by a job's coroutines: nothing of this command's is added to it.
+            cancelled.suppressed.toList().assert().isEmpty()
+            log.lookups.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a caller cancelled during a request lookup or confirmation sees its cancellation`(): Unit = runBlocking {
         val kernel = kernel()
         retried(kernel)
-        val cancelled = CancellationException("The lookup is cancelled.")
         deciding = { throw DecideFailure("decided on a later state") }
-        log.lookupFailure = cancelled
-        val failure = kernel.failure(command(Add(1), requestId = "retry"))
-        failure.assert().isInstanceOf(CancellationException::class.java)
-        failure?.message.assert().isEqualTo("The lookup is cancelled.")
-        // A cancellation may be shared by a job's coroutines: nothing of this command's is added to it.
-        cancelled.suppressed.toList().assert().isEmpty()
-        log.lookups.assert().isEqualTo(1)
+        lateinit var lookupCaller: Job
+        val cancellingLookupLog = object : EventLog by log {
+            override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
+                lookupCaller.cancel(CancellationException("caller cancelled lookup"))
+                throw CancellationException("lookup interrupted")
+            }
+        }
+        val lookupKernel = Kernel(cancellingLookupLog, states = states, options = KernelOptions(recentRequests = 2))
+        var lookupOutcome: CommandOutcome? = null
+        lookupCaller = launch { lookupOutcome = lookupKernel.execute(model, command(Add(1), requestId = "retry")) }
+        lookupCaller.join()
+        lookupCaller.isCancelled.assert().isTrue()
+        lookupOutcome.assert().isNull()
+
+        deciding = {}
+        kernel.execute(model, command(Add(1), requestId = "recent-cancel"))
+        lateinit var confirmCaller: Job
+        val cancellingReadLog = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int) =
+                if (fromVersion == toVersion) {
+                    flow {
+                        confirmCaller.cancel(CancellationException("caller cancelled confirmation"))
+                        throw CancellationException("confirmation interrupted")
+                    }
+                } else {
+                    log.read(ref, fromVersion, toVersion)
+                }
+        }
+        val confirmKernel = Kernel(cancellingReadLog, states = states, options = KernelOptions(recentRequests = 2))
+        var confirmOutcome: CommandOutcome? = null
+        confirmCaller = launch {
+            confirmOutcome = confirmKernel.execute(model, command(Add(1), requestId = "recent-cancel"))
+        }
+        confirmCaller.join()
+        confirmCaller.isCancelled.assert().isTrue()
+        confirmOutcome.assert().isNull()
     }
 
     @Test
@@ -433,7 +480,7 @@ class KernelFailedRetryTest {
         val standing = kernel.execute(model, command(Open("bob"), requestId = "retry"))
         (standing as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
 
-        // 4. beforeDeciding recent-request confirmation read fails: non-unavailable -> Unknown; unavailable & cancel throw.
+        // 4. beforeDeciding recent-request confirmation read fails: non-unavailable (including backend cancel) -> Unknown; unavailable throws.
         val recentRequestId = "recent-hit"
         log.lookupFailure = null
         kernel.execute(model, command(Add(1), requestId = recentRequestId)) as CommandOutcome.Committed
@@ -442,13 +489,14 @@ class KernelFailedRetryTest {
         val confirmed = kernel.execute(model, command(Add(1), requestId = recentRequestId))
         (confirmed as CommandOutcome.Unknown).cause.assert().isSameAs(readBoom)
 
+        val readCancelled = BackendCancelled(2, "read cancelled")
+        log.readFailure = readCancelled
+        val cancelledConfirmed = kernel.execute(model, command(Add(1), requestId = recentRequestId))
+        (cancelledConfirmed as CommandOutcome.Unknown).cause.assert().isSameAs(readCancelled)
+
         log.readFailure = StorageUnavailableException("read unavailable")
         kernel.failure(command(Add(1), requestId = recentRequestId))
             .assert().isInstanceOf(StorageUnavailableException::class.java)
-
-        log.readFailure = CancellationException("read cancelled")
-        kernel.failure(command(Add(1), requestId = recentRequestId))
-            .assert().isInstanceOf(CancellationException::class.java)
         log.readFailure = null
 
         // 5. Appends.settleConflict meeting a non-fatal Error leaves the conflict standing (retries and commits),

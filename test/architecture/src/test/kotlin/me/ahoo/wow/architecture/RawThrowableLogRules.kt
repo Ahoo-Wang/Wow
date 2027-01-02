@@ -70,7 +70,7 @@ object RawThrowableLogRules {
         "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/subscription/PostgresLeaseStore.kt" to 3,
         "core/kernel/src/main/kotlin/me/ahoo/wow/kernel/Appends.kt" to 2,
         "core/kernel/src/main/kotlin/me/ahoo/wow/kernel/AttemptScope.kt" to 2,
-        "core/kernel/src/main/kotlin/me/ahoo/wow/kernel/KernelBatch.kt" to 3,
+        "core/kernel/src/main/kotlin/me/ahoo/wow/kernel/KernelBatch.kt" to 2,
         "core/kernel/src/main/kotlin/me/ahoo/wow/kernel/KernelSnapshots.kt" to 2,
         "core/kernel/src/main/kotlin/me/ahoo/wow/kernel/RequestCheck.kt" to 4,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/Executor.kt" to 2,

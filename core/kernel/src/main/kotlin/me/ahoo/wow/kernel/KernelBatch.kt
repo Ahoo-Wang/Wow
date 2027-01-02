@@ -478,22 +478,21 @@ private suspend fun BatchMember.failedWith(
  * batch is appended and settled whatever its callers' cancellation, so once one lookup fails (the store does not
  * answer) none more is sent: each later command is answered [CommandOutcome.Unknown] with that lookup's failure (or
  * fails with it when it is a [StorageUnavailableException]), and a failed batch holds its aggregate for one lookup's
- * failure, not one per command. A lookup the backend cancels (no caller can cancel it here) is no answer: that command
- * and every later one fail with their own failure, as before, with no more lookups.
+ * failure, not one per command. A lookup the backend cancels (no caller can cancel it here) is such a failure: it says
+ * nothing of the request, so that command and every later one are answered [CommandOutcome.Unknown] with the
+ * cancellation, never failed as if they had committed nothing.
  *
  * The failure of a command that is not alone in its batch is not attached to a lookup's, which the later ones share: no
  * member's answer carries another member's cause (#8159).
  */
 private class FailedLookups {
     private var failed: Throwable? = null
-    private var cancelled = false
 
     /**
-     * [RequestCheck.failedDuplicate] of [requests] for [failure]; once a lookup failed, [CommandOutcome.Unknown] of
-     * that failure (or rethrown if [StorageUnavailableException]); once one was cancelled, null, with no lookup.
+     * [RequestCheck.failedDuplicate] of [requests] for [failure]; once a lookup failed, or its backend cancelled it,
+     * [CommandOutcome.Unknown] of that failure (or rethrown if [StorageUnavailableException]), with no lookup.
      */
     suspend fun duplicateOf(requests: RequestCheck, failure: Throwable, alone: Boolean): CommandOutcome? {
-        if (cancelled) return null
         failed?.let { cached ->
             if (cached is StorageUnavailableException) throw cached
             return CommandOutcome.Unknown(cached)
@@ -505,12 +504,6 @@ private class FailedLookups {
                     failed = outcome.cause
                 }
             }
-        } catch (backend: CancellationException) {
-            cancelled = true
-            logger.debug(FailureReasons.DEFAULT.forLog(backend)) {
-                "A lookup of ${requests.ref}'s failed batch was cancelled by its backend."
-            }
-            null
         } catch (
             @Suppress("TooGenericExceptionCaught") // Remembered (StorageUnavailableException), then thrown unchanged.
             lookupFailure: Throwable,

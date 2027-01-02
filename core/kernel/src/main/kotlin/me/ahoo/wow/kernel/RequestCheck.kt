@@ -15,6 +15,8 @@ package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -97,15 +99,17 @@ internal class RequestCheck(
     /**
      * The duplicate answer when the request id is committed, the voided answer when it was voided ([voided]),
      * [CommandOutcome.Unknown] when the lookup fails with a non-fatal failure other than [StorageUnavailableException],
-     * or null when neither holds its key (remembered).
-     * A cancellation, a fatal error, or a [StorageUnavailableException] is thrown as it is: the runtime answers an
+     * a cancellation of the backend's own while the caller is active included ([undecidedBy]), or null when neither
+     * holds its key (remembered).
+     * The caller's own cancellation, a fatal error, or a [StorageUnavailableException] is thrown: the runtime answers an
      * unavailable store [me.ahoo.wow.api.result.FrameworkCodes.STORAGE_UNAVAILABLE], never "committed nothing" (#8159).
      */
     suspend fun lookUp(void: Boolean = false): CommandOutcome? = lookUp(suppress = null, void = void)
 
     /**
      * [lookUp], attaching [suppress] to a failing lookup's throwable when non-null (for a command whose own failure
-     * preceded the lookup and is not shared with other commands carrying different causes).
+     * preceded the lookup and is not shared with other commands carrying different causes), but never to a cancellation
+     * ([undecidedBy]).
      */
     private suspend fun lookUp(suppress: Throwable?, void: Boolean = false): CommandOutcome? {
         val existing = try {
@@ -115,7 +119,10 @@ internal class RequestCheck(
                 log.findByRequestId(command.ref, command.requestId)
             }
         } catch (cancelled: CancellationException) {
-            throw Fatals.fatalIn(cancelled) ?: cancelled
+            return undecidedBy(
+                cancelled,
+                "Looking up the request of $ref's command ${command.id} was cancelled by its backend",
+            )
         } catch (unavailable: StorageUnavailableException) {
             if (suppress != null) {
                 unavailable.suppress(suppress)
@@ -157,11 +164,25 @@ internal class RequestCheck(
     }
 
     /**
+     * Answers [CommandOutcome.Unknown] for [cancelled], which a read of the log threw, logged as [what] says: a
+     * cancellation of the backend's own, while the caller is active or where no caller can cancel it
+     * ([kotlinx.coroutines.NonCancellable]), decides nothing of the request, so it is neither "committed nothing" nor
+     * the caller's. Nothing is suppressed in it: a cancellation may be shared by all that its job cancelled. A fatal
+     * error in it, or the caller's own cancellation, is thrown instead.
+     */
+    private suspend fun undecidedBy(cancelled: CancellationException, what: String): CommandOutcome.Unknown {
+        Fatals.fatalIn(cancelled)?.let { throw it }
+        currentCoroutineContext().ensureActive()
+        return unknown(cancelled, suppress = null, what)
+    }
+
+    /**
      * The duplicate answer when [loaded], the state just loaded, holds the request in its recent requests, or a lookup
      * made now finds it when it must: for a decide that does I/O, and for every command without recent requests
      * ([recentRequests] 0). Called after every load, whatever was looked up before it;
      * [CommandOutcome.Unknown] when confirming or looking up the request fails with a non-fatal failure other than
-     * [StorageUnavailableException]; null to decide. [loaded] stays cached when the command is answered from it.
+     * [StorageUnavailableException], a cancellation of the backend's own included ([undecidedBy]); null to decide.
+     * [loaded] stays cached when the command is answered from it.
      */
     suspend fun beforeDeciding(loaded: CachedState): CommandOutcome? {
         lookedUp = false
@@ -169,7 +190,8 @@ internal class RequestCheck(
             val existing = try {
                 log.read(command.ref, version, version).firstOrNull()
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                val what = "Confirming the recent request of $ref's command ${command.id} was cancelled by its backend"
+                return answered(loaded, undecidedBy(cancelled, what))
             } catch (unavailable: StorageUnavailableException) {
                 throw unavailable
             } catch (
@@ -205,7 +227,8 @@ internal class RequestCheck(
      * on. Under an access policy, a caller that check answers must also read the state before such a stream, replayed
      * ([stateBefore]); one it refuses is refused before any replay. What cannot be read or replayed decides nothing, so
      * the retry is not answered as the duplicate it is: it is [CommandOutcome.Unknown], as after a failed lookup, or the
-     * [StorageUnavailableException] is thrown ([decisive]), with [suppress] attached when non-null.
+     * [StorageUnavailableException] is thrown ([decisive]), with [suppress] attached when non-null, but never to a
+     * cancellation ([undecidedBy]).
      *
      * A stream of another source commit is no answer to the command, whoever asks: that is checked first, and thrown
      * ([SourceCommits]), never read as a retry that cannot be decided.
@@ -224,13 +247,17 @@ internal class RequestCheck(
 
     /**
      * What [check] decides of a retry whose request did commit. A failure of it, whatever it is, decides nothing: it is
-     * never answered on less than the check reads, nor as "committed nothing". A [StorageUnavailableException], a
-     * cancellation and a fatal error are thrown as they are.
+     * never answered on less than the check reads, nor as "committed nothing". A cancellation of the backend's own while
+     * the caller is active is such a failure ([undecidedBy]); a [StorageUnavailableException], the caller's own
+     * cancellation and a fatal error are thrown.
      */
-    private inline fun decisive(suppress: Throwable?, check: () -> CommandOutcome): CommandOutcome = try {
+    private suspend inline fun decisive(suppress: Throwable?, check: () -> CommandOutcome): CommandOutcome = try {
         check()
     } catch (cancelled: CancellationException) {
-        throw Fatals.fatalIn(cancelled) ?: cancelled
+        undecidedBy(
+            cancelled,
+            "Checking whether the retry ${command.id} of $ref's command may be answered was cancelled by its backend",
+        )
     } catch (unavailable: StorageUnavailableException) {
         suppress?.let(unavailable::suppress)
         throw unavailable
@@ -367,9 +394,11 @@ internal class RequestCheck(
      * id was looked up since the state was loaded, when [failure] is a cancellation (the caller's, or under
      * [kotlinx.coroutines.NonCancellable] a backend's, answered as before) or a fatal error, and when it is not
      * committed. A lookup that fails is answered [CommandOutcome.Unknown] (never "committed nothing", #8159), with
-     * [failure] suppressed in its cause when [suppressFailure] is true; a [StorageUnavailableException], a
-     * cancellation, or a fatal error is thrown (the runtime answers an unavailable store retryable). The state the
-     * failure may have evolved is not cached again ([lookUp] caches nothing): the next command reloads it.
+     * [failure] suppressed in its cause when [suppressFailure] is true; so is one its backend cancels while the caller
+     * is active, or under [kotlinx.coroutines.NonCancellable], with nothing suppressed in the cancellation
+     * ([undecidedBy]). A [StorageUnavailableException], the caller's own cancellation, or a fatal error is thrown (the
+     * runtime answers an unavailable store retryable). The state the failure may have evolved is not cached again
+     * ([lookUp] caches nothing): the next command reloads it.
      */
     suspend fun failedDuplicate(failure: Throwable, suppressFailure: Boolean = true): CommandOutcome? {
         if (lookedUp || failure is CancellationException || Fatals.fatalIn(failure) != null) {
