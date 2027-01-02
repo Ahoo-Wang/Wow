@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.kernel.AggregateModel
@@ -230,30 +231,48 @@ internal class TransformedRetries(
     private fun voided(facts: Facts): Admission.Refused =
         CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
 
+    /**
+     * Whether [authorizer] allows [sender] to learn of [stream] on [model], checking `stream.commandType` and
+     * [EventStreamRecord.TRANSFORMED_ASSIGNED] and reusing a prior grant when [alreadyAllowed] matches `(type, ref)`.
+     */
+    internal suspend fun allowsCommitted(
+        model: AggregateModel<*>,
+        stream: EventStreamRecord,
+        sender: Caller,
+        scope: Scope,
+        vouched: Boolean,
+        alreadyAllowed: (CommandType, AggregateRef) -> Boolean,
+        denyUnknown: Boolean,
+    ): Boolean {
+        val type = model.findCommandType(stream.commandType)
+        if (type == null) {
+            return !(denyUnknown && authorizer !== CommandAuthorizer.ALLOW_ALL)
+        }
+        val decider = model.decider(type.type)!!
+        val assigned = EventStreamRecord.TRANSFORMED_ASSIGNED in stream.headers && decider.takesItsId(model)
+        val ref = if (assigned) model.type.ref(stream.ref.tenantId, UNADDRESSED) else stream.ref
+        if (alreadyAllowed(type, ref)) return true
+        val action = CommandAction(type, ref, scope, decider.creation, vouched)
+        return authorizer.refusalOf(sender, action) == null
+    }
+
     private suspend fun canDisclose(
         asked: TransformerRequest,
         model: AggregateModel<*>,
         stream: EventStreamRecord,
         isConflict: Boolean,
     ): Boolean {
-        val type = model.findCommandType(stream.commandType)
-        if (type == null) {
-            if (isConflict && authorizer !== CommandAuthorizer.ALLOW_ALL) {
-                asked.facts.withheld = true
-                return false
-            }
-            return true
-        }
-        val decider = model.decider(type.type)!!
-        val assigned = EventStreamRecord.TRANSFORMED_ASSIGNED in stream.headers && decider.takesItsId(model)
-        val ref = if (assigned) model.type.ref(stream.ref.tenantId, UNADDRESSED) else stream.ref
-        val action = CommandAction(type, ref, asked.origin.scope, decider.creation, asked.request.vouched)
-        val allowed = type == asked.input && ref == asked.facts.ref
-        if (!allowed && authorizer.refusalOf(asked.sender, action) != null) {
-            asked.facts.withheld = true
-            return false
-        }
-        return true
+        val allowed = allowsCommitted(
+            model = model,
+            stream = stream,
+            sender = asked.sender,
+            scope = asked.origin.scope,
+            vouched = asked.request.vouched,
+            alreadyAllowed = { type, ref -> type == asked.input && ref == asked.facts.ref },
+            denyUnknown = isConflict,
+        )
+        if (!allowed) asked.facts.withheld = true
+        return allowed
     }
 
     /**

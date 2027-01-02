@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
@@ -30,6 +31,7 @@ import me.ahoo.wow.runtime.cancelledByFatal
 import me.ahoo.wow.runtime.carrying
 import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.EventLog
@@ -221,6 +223,33 @@ class RefusedRetriesTest : CommandGatewayFixtures() {
         }
         val unavailable = overflown(away)
         failing(unavailable).assert().isSameAs(unavailable)
+    }
+
+    @Test
+    fun `a committed id-less creation refused by validators on retry stays duplicate under a service-named authorizer`():
+        Unit = runBlocking {
+        val serviceNames = CommandAuthorizer { _, action ->
+            val named = action.creation != Creation.NONE && action.ref.id != CommandGateway.UNADDRESSED
+            if (named) Authorization.Denied("The service names its carts.") else Authorization.Allowed
+        }
+        listOf("aimed" to IdGenerators.DEFAULT, "drawn" to drawing).forEach { (kind, ids) ->
+            val gateway = gateway(
+                authorizer = serviceNames,
+                validators = listOf(RefusingLater(OpenCart::class.java)),
+                ids = ids,
+                committed = CommittedRequests.of(reads),
+            )
+            val opening = request(
+                command = "OpenCart",
+                body = "{}",
+                aggregateId = null,
+                requestId = "r-$kind",
+                wait = WaitPlan.COMMITTED,
+            )
+            val first = gateway.execute(opening)
+            first.status.assert().describedAs(kind).isEqualTo(CommandResult.Status.SUCCEEDED)
+            gateway.execute(opening).assertDuplicateOf(first)
+        }
     }
 
     private companion object {

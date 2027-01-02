@@ -64,12 +64,14 @@ class RefusalResolutionUnificationTest : CommandGatewayFixtures() {
             decided += command.id
             Decision.events(ItemAdded(body.sku, body.quantity))
         }
+        decide<OpenCart>(Creation.ALLOWED) { _, body -> Decision.events(CartOpened(body.note)) }
         decide<Checkout> { _, _ -> Decision.NoOp }
         decide<Stock>(Creation.ALLOWED) { _, body ->
             decided += command.id
             Decision.events(Stocked(body.sku))
         }
         aggregateId<Stock> { it.shelf }
+        evolve<CartOpened> { }
         evolve<ItemAdded> { }
         evolve<Stocked> { }
     }
@@ -249,6 +251,42 @@ class RefusalResolutionUnificationTest : CommandGatewayFixtures() {
             callDenied.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
             callDenied.error!!.message.assert().doesNotContain(STORED)
         }
+
+    @Test
+    fun `interleaved validation retry authorizes the committed command type on the same ref`(): Unit = runBlocking {
+        val coord = coordinator(executor = Executor(Kernel(reads)))
+        val invalid = listOf(CommandValidator { listOf(Violation.of("note", "Rule", "refused")) })
+        gatewayOf(coord, toCart("cart-1")).execute(sourced("wow:same-ref-cmd", STORED, "Checkout", "{}", null))
+            .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        val toOpenCart = object : CommandTransformer {
+            override val input = cartModel.commandType(Checkout::class.java)
+            override suspend fun transform(input: CommandInput): CommandTarget =
+                CommandTarget(cartModel.commandType(OpenCart::class.java), OpenCart("retry"), "cart-1", input.headers)
+        }
+        val denyAddItem = CommandAuthorizer { _, action ->
+            if (action.commandIs<AddItem>()) Authorization.Denied("Denied.", "shop.denied") else Authorization.Allowed
+        }
+        val calls = AtomicInteger()
+        val interleaved = object : EventLog by log {
+            override suspend fun findByRequestId(
+                type: AggregateType,
+                tenantId: String,
+                requestId: String,
+            ): RequestLookup? = if (calls.incrementAndGet() == 1) {
+                null
+            } else {
+                log.findByRequestId(type, tenantId, requestId)
+            }
+
+            override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
+                log.findByRequestId(ref.type, ref.tenantId, requestId)
+        }
+        val res = gatewayOf(coord, toOpenCart, denyAddItem, invalid, interleaved)
+            .execute(sourced("wow:same-ref-cmd", SENT, "Checkout", "{}", null))
+        res.assertRefused(FrameworkCodes.COMMAND_INVALID)
+        res.error!!.message.assert().doesNotContain(STORED)
+        calls.get().assert().isEqualTo(1)
+    }
 
     private companion object {
         const val SENT = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"

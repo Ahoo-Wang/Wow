@@ -695,22 +695,28 @@ class CommandGateway @InternalWowApi constructor(
             if (request.derived && facts.transformedFrom == null) {
                 return refusalProofs.admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
             }
-            val allowVoidConflict = authorizer === CommandAuthorizer.ALLOW_ALL || facts.transformedFrom == null
+            val transformed = facts.transformedFrom != null
             val retry = refusedRetries.of(
                 command.model,
                 drafted,
                 targetCoordinator,
-                allowVoidConflict = allowVoidConflict,
+                allowVoidConflict = !transformed || authorizer === CommandAuthorizer.ALLOW_ALL,
             ) { stream ->
-                val ref = stream.ref
-                if (authorizer === CommandAuthorizer.ALLOW_ALL || ref == facts.ref) {
+                if (!transformed || authorizer === CommandAuthorizer.ALLOW_ALL) {
                     true
                 } else {
-                    val targetCreation = command.model.decider(command.type.type)?.creation ?: Creation.NONE
-                    authorizer.refusalOf(
-                        sender,
-                        CommandAction(command.type, ref, scope, targetCreation, request.vouched),
-                    ) == null
+                    transformedRetries.allowsCommitted(
+                        model = command.model,
+                        stream = stream,
+                        sender = sender,
+                        scope = scope,
+                        vouched = request.vouched,
+                        alreadyAllowed = { type, ref ->
+                            (type == command.type && ref == facts.ref) ||
+                                (type == commandType && ref == facts.authorized)
+                        },
+                        denyUnknown = true,
+                    )
                 }
             }
             return when (retry) {
