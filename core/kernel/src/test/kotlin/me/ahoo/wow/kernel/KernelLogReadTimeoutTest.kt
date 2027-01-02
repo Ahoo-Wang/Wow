@@ -45,8 +45,10 @@ import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.log.VersionPages
+import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.SnapshotLoaded.Outcome
+import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
@@ -670,15 +672,83 @@ class KernelLogReadTimeoutTest {
     @Test
     fun `a retry of a committed request is answered as its duplicate though the load overruns`() = runTest {
         seedCart(versions = 6)
-        val k = kernel(DrippingLog(backing, answers = 3))
+        val log = DrippingLog(backing, answers = 3)
+        val k = kernel(log)
         val retry = Command("c-again", "r-5", ref, AddItem("apple", 1))
         val answered = k.execute(cartModel, retry) as CommandOutcome.AlreadyCommitted
         answered.stream.version.assert().isEqualTo(5)
+        log.reads.assert().isEqualTo(1)
 
         val outcomes = k.executeBatch(cartModel, listOf(QueuedCommand(retry), QueuedCommand(addApple("next"))))
         val first = (outcomes.first() as BatchOutcome.Done).outcome as CommandOutcome.AlreadyCommitted
         first.stream.version.assert().isEqualTo(5)
         outcomes.drop(1).assert().containsExactly(BatchOutcome.Again)
+        log.reads.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a batch leading load overrun whose lookup is cancelled by its backend answers unknown without reloading`() =
+        runTest {
+            seedCart(versions = 6)
+            var overrunNextLoad = true
+            var loads = 0
+            var lookups = 0
+            var appends = 0
+            val recovering = object : EventLog by backing {
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+                    loads++
+                    return if (overrunNextLoad) {
+                        overrunNextLoad = false
+                        DrippingLog(backing, answers = 3).read(ref, fromVersion, toVersion)
+                    } else {
+                        backing.read(ref, fromVersion, toVersion)
+                    }
+                }
+
+                override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
+                    lookups++
+                    throw CancellationException("backend cancelled lookup")
+                }
+
+                override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+                    appends++
+                    return backing.append(stream, transport)
+                }
+            }
+            val ended = ArrayList<String>()
+            val trackingKernel = Kernel(
+                recovering,
+                codec,
+                observer = trackingExecutions(ended),
+                options = KernelOptions(logReadTimeout = 1.seconds),
+            )
+            val outcomes = trackingKernel.executeBatch(
+                cartModel,
+                listOf(QueuedCommand(addApple("fresh-1")), QueuedCommand(addApple("fresh-2"))),
+            )
+            val first = (outcomes.first() as BatchOutcome.Done).outcome as CommandOutcome.Unknown
+            first.cause.assert().isInstanceOf(CancellationException::class.java)
+                .hasMessage("backend cancelled lookup")
+            outcomes.drop(1).assert().containsExactly(BatchOutcome.Again)
+            ended.assert().containsExactly("c-fresh-1:unknown")
+            loads.assert().isEqualTo(1)
+            lookups.assert().isEqualTo(1)
+            appends.assert().isEqualTo(0)
+            backing.read(ref).toList().assert().hasSize(6)
+        }
+
+    private fun trackingExecutions(ended: MutableList<String>): Observer = object : Observer {
+        override fun executing(command: Command<*>, commandType: String): Observation = object : Observation {
+            private var outcome: String? = null
+
+            override fun outcome(outcome: ObservedOutcome) {
+                this.outcome = outcome.value
+            }
+
+            override fun end() {
+                ended += "${command.id}:$outcome"
+            }
+        }
     }
 
     @Test
