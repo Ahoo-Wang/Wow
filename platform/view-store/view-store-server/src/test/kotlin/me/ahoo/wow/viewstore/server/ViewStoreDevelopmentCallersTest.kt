@@ -56,8 +56,8 @@ class ViewStoreDevelopmentCallersTest {
         caller.scope.assert().isEqualTo(Scope(ownerId = "alice"))
         caller.subject.assert().isEqualTo("alice")
         caller.crossScope.assert().isFalse()
-        caller.attributes.assert().containsEntry(Caller.ROLES, listOf("a", "b"))
-            .containsEntry(Caller.APP, listOf("console"))
+        caller.roles.assert().containsExactly("a", "b")
+        caller.attributes.assert().isEqualTo(mapOf(Caller.APP to listOf("console")))
     }
 
     @Test
@@ -70,9 +70,15 @@ class ViewStoreDevelopmentCallersTest {
 
     @Test
     fun `only a reserved scope should become the caller's owner, and none should make it cross-scope (#7333)`() {
-        resolve(USER to "bob", OWNER to "bob", WowHeaders.SCOPE to """owner="(shared)"""").let { caller ->
+        resolve(
+            USER to "bob",
+            OWNER to "bob",
+            ROLES to "a, b",
+            WowHeaders.SCOPE to """owner="(shared)"""",
+        ).let { caller ->
             caller.scope.assert().isEqualTo(Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID))
             caller.subject.assert().isEqualTo("bob")
+            caller.roles.assert().containsExactly("a", "b")
             // The target is the service's to grant: no reach, and the caller's own tenant.
             caller.crossScope.assert().isFalse()
             caller.tenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)

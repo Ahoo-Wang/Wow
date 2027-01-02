@@ -240,10 +240,10 @@ class ClientSettingsTest {
             subject = "erin",
             crossScope = true,
             attributes = mapOf(
-                Caller.ROLES to listOf("employee", " ", "auditor"),
                 Caller.APP to listOf("console"),
                 "region" to listOf("eu"),
             ),
+            roles = listOf("employee", " ", "auditor"),
         )
         UserCredential.DEVELOPMENT.headers(erin).assert().isEqualTo(
             mapOf(
@@ -254,7 +254,9 @@ class ClientSettingsTest {
                 "Wow-Roles" to "employee,auditor",
             ),
         )
-        UserCredential.DEVELOPMENT.headers(Caller.of(subject = "bob", attributes = mapOf("roles" to listOf(" "))))
+        UserCredential.DEVELOPMENT.headers(Caller.of(subject = "bob", roles = listOf(" ")))
+            .assert().isEqualTo(mapOf("Wow-User" to "bob", "Wow-Tenant" to Caller.DEFAULT_TENANT))
+        UserCredential.DEVELOPMENT.headers(Caller.of(subject = "bob", roles = null))
             .assert().isEqualTo(mapOf("Wow-User" to "bob", "Wow-Tenant" to Caller.DEFAULT_TENANT))
         UserCredential.DEVELOPMENT.headers(Caller.ANONYMOUS).assert().isEmpty()
         UserCredential.DEVELOPMENT.headers(Caller.of(scope = Scope(ownerId = "x"), attributes = erin.attributes))

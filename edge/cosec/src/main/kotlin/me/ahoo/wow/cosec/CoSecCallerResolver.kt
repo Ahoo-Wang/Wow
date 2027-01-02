@@ -82,10 +82,11 @@ class CoSecCallerOptions @InternalWowApi constructor(
  * - **Credential kind** ([Caller.credentialKind]): from CoSec's verified credential ([CredentialKind.PERSON] for a
  *   person token, [CredentialKind.WORKLOAD] for a workload token or API key), or `null` when the authenticator stated
  *   no credential or the context was not built by CoSec's pipeline.
- * - **Attributes**: the principal's roles in its scope ([Caller.ROLES], its [Caller.roles]), and every other attribute of the principal under its
- *   own name, the claims an access policy reads (`caller.claims("departments")`); a value is a list, an array or a
- *   comma-separated string. An attribute named as one of those the caller holds already ([Caller.ROLES], [Caller.APP],
- *   [Caller.CREDENTIAL_KIND]) is not a claim: CoSec's roles, application, and credential kind win.
+ * - **Roles** ([Caller.roles]): the principal's roles in its scope.
+ * - **Attributes**: every attribute of the principal under its own name, the claims an access policy reads
+ *   (`caller.claims("departments")`); a value is a list, an array or a comma-separated string. An attribute named
+ *   `"roles"`, [Caller.APP] or [Caller.CREDENTIAL_KIND] is not a claim: CoSec's roles, application, and credential kind
+ *   win.
  */
 @ExperimentalWowApi
 class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerOptions()) : CallerResolver {
@@ -139,7 +140,7 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
 
     companion object {
         /** The attributes a caller holds from CoSec itself, which no attribute of the principal takes. */
-        private val RESERVED = setOf(Caller.ROLES, Caller.APP, Caller.CREDENTIAL_KIND)
+        private val RESERVED = setOf("roles", Caller.APP, Caller.CREDENTIAL_KIND)
 
         private const val PRE_RESOLVED_CALLER_ATTRIBUTE =
             "me.ahoo.wow.cosec.CoSecCallerResolver.PRE_RESOLVED_CALLER"
@@ -194,9 +195,6 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
             // Even where no edge stands in front: a cross-scope role outside the platform tenant grants nothing.
             val crossScope = tenantId == Caller.PLATFORM_TENANT && roles.any { it in options.crossScopeRoles }
             val attributes = LinkedHashMap<String, List<String>>()
-            if (roles.isNotEmpty()) {
-                attributes[Caller.ROLES] = roles
-            }
             claims.forEach { (key, values) ->
                 if (key.isNotBlank() && key !in RESERVED && values.isNotEmpty()) {
                     attributes[key] = values
@@ -216,6 +214,7 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
                 attributes = attributes,
                 service = false,
                 tenantLevel = tenantLevel,
+                roles = roles,
             )
         }
 

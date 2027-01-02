@@ -223,7 +223,7 @@ class OpsCoSecTest {
             operator = Caller.of(
                 tenantId = Caller.PLATFORM_TENANT,
                 subject = "alice",
-                attributes = mapOf(Caller.ROLES to listOf(OpsRoles.OPERATOR)),
+                roles = listOf(OpsRoles.OPERATOR),
             ).toOperator(),
             request = RequestWire(),
         )

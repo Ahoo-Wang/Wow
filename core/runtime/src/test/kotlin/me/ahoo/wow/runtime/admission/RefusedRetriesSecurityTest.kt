@@ -138,7 +138,7 @@ class RefusedRetriesSecurityTest : CommandGatewayFixtures() {
     fun `a caller the access policy keeps from the aggregate is told its command is invalid, and nothing of the commit`():
         Unit = runBlocking {
         val clerks = accessPolicy(Cart::class.java) {
-            read { caller -> if ("clerk" in caller.roles) allowAll() else denyAll() }
+            read { caller -> allowIf(caller.hasRole("clerk")) }
             write { allowAll() }
         }
         val policies = WritePolicies { clerks }

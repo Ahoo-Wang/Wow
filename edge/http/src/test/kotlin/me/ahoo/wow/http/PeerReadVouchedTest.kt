@@ -194,7 +194,7 @@ class PeerReadVouchedTest {
         mapOf(
             "rule" to accessPolicy<Cart> { readWrite(allOf(ownerAndSpace(), not(callerHasRole("suspended")))) },
             "closure" to accessPolicy<Cart> {
-                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(!caller.hasRole("suspended"))) }
+                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(caller.hasRole("suspended")?.not())) }
             },
         ).forEach { (kind, policy) ->
             val access = AccessPolicies.of(queryManifest(), setOf(CONTEXT), listOf(policy), { listOf(cartType) })

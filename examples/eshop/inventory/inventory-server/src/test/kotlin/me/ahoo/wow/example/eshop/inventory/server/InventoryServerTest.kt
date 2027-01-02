@@ -99,7 +99,7 @@ class InventoryServerTest {
         val BUYER = Caller.owner("alice")
         val EMPLOYEE = Caller.of(
             subject = "erin",
-            attributes = mapOf(Caller.ROLES to listOf("employee"))
+            roles = listOf("employee"),
         )
         const val RECEIVE_DELIVERIES = "receive-deliveries"
 

@@ -131,7 +131,7 @@ class AccessQueryEngineTest {
             .map { it[SnapshotFields.AGGREGATE_ID].stringValue() }
 
     private val alice = caller("alice", "departments" to listOf("sales"))
-    private val auditor = caller("carol", "roles" to listOf("auditor"))
+    private val auditor = caller("carol", roles = listOf("auditor"))
 
     @Test
     fun `a governed aggregate's snapshots should be read as its policy lets each caller read them`(): Unit =

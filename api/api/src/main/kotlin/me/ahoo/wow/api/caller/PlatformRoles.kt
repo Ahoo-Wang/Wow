@@ -36,8 +36,8 @@ class PlatformRoles @InternalWowApi constructor(val names: Set<String>) {
         require(names.none { it.isBlank() }) { "A platform role is named: $names" }
     }
 
-    /** The platform roles among [caller]'s roles. */
-    fun heldBy(caller: Caller): List<String> = caller.roles.filter { it in names }
+    /** The platform roles among [caller]'s roles; none when its roles are not known. */
+    fun heldBy(caller: Caller): List<String> = caller.roles?.filter { it in names }.orEmpty()
 
     /**
      * Why [caller] may not make a request where these are the platform roles, or null when it may: a caller of another

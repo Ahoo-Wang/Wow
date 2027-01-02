@@ -111,9 +111,10 @@ internal object AccessFixtures {
         vararg claims: Pair<String, List<String>>,
         scope: Scope = Scope(subject),
         tenantId: String = "acme",
+        roles: List<String>? = emptyList(),
         tenantLevel: Boolean = false,
     ): QueryCaller = QueryCaller(
-        Caller.of(tenantId, scope, subject, attributes = claims.toMap(), tenantLevel = tenantLevel),
+        Caller.of(tenantId, scope, subject, attributes = claims.toMap(), roles = roles, tenantLevel = tenantLevel),
     )
 
     fun record(

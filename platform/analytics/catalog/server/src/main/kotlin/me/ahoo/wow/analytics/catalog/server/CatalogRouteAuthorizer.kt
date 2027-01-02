@@ -34,7 +34,7 @@ class CatalogRouteAuthorizer : ServiceRouteAuthorizer {
     override suspend fun authorize(caller: Caller, action: RouteAction): Authorization = when {
         action.context != AnalyticsCatalogContext.NAME || action.name in OPEN -> Authorization.Allowed
         caller.tenantId == AnalyticsCatalogContext.TENANT_ID &&
-            caller.roles.any { it in AnalyticsCatalogRoles.READERS } -> Authorization.Allowed
+            caller.roles?.any { it in AnalyticsCatalogRoles.READERS } == true -> Authorization.Allowed
         else -> Authorization.Denied.of(
             "${caller.subject ?: "An anonymous caller"} may not call ${action.context}.${action.name}: it needs one " +
                 "of ${AnalyticsCatalogRoles.READERS} in the tenant ${AnalyticsCatalogContext.TENANT_ID}.",

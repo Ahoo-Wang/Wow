@@ -49,6 +49,7 @@ class ReservedScopeCallers(override val decorated: CallerResolver) : DecoratingC
             crossScope = caller.crossScope,
             attributes = caller.attributes,
             service = caller.service,
+            roles = caller.roles,
         )
     }
 }

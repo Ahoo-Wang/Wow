@@ -91,8 +91,8 @@ class CoSecCallerResolverTest {
     @Test
     fun `the roles are the principal's in its scope`() {
         callerOf("alice;acme;editor@s1,viewer", mapOf(CoSecParameters.SPACE_ID to "s1"))!!
-            .attributes[Caller.ROLES].assert().isEqualTo(listOf("editor"))
-        callerOf("alice;acme;editor@s1,viewer")!!.attributes[Caller.ROLES].assert()
+            .roles.assert().isEqualTo(listOf("editor"))
+        callerOf("alice;acme;editor@s1,viewer")!!.roles.assert()
             .isEqualTo(listOf("viewer"))
     }
 
@@ -140,22 +140,28 @@ class CoSecCallerResolverTest {
     }
 
     @Test
-    fun `roles and the principal's attributes are the caller's attributes, each by its own name`() {
-        callerOf("alice;acme;b,a;;dept=sales,name=Alice,abac.region=eu")!!.attributes.assert().isEqualTo(
+    fun `roles and the principal's attributes are kept separate, each attribute by its own name`() {
+        val caller = callerOf("alice;acme;b,a;;dept=sales,name=Alice,abac.region=eu")!!
+        caller.roles.assert().isEqualTo(listOf("a", "b"))
+        caller.attributes.assert().isEqualTo(
             mapOf(
-                Caller.ROLES to listOf("a", "b"),
                 "dept" to listOf("sales"),
                 "name" to listOf("Alice"),
                 "abac.region" to listOf("eu"),
             ),
         )
-        callerOf("bob")!!.attributes.assert().isEmpty()
+        callerOf("bob")!!.apply {
+            roles.assert().isEqualTo(emptyList<String>())
+            attributes.assert().isEmpty()
+        }
     }
 
     @Test
     fun `an attribute of the principal named as one CoSec gives the caller is not a claim`() {
         val token = "alice;acme;editor;;roles=admin,app=other,credentialKind=person,dept=, =x"
-        callerOf(token)!!.attributes.assert().isEqualTo(mapOf(Caller.ROLES to listOf("editor")))
+        val caller = callerOf(token)!!
+        caller.roles.assert().isEqualTo(listOf("editor"))
+        caller.attributes.assert().isEmpty()
     }
 
     @Test

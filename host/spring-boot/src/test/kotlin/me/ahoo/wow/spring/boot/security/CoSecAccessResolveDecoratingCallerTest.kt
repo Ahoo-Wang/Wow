@@ -608,7 +608,7 @@ class CoSecAccessResolveDecoratingCallerTest {
         val policy = accessPolicy<TradeOrderState> {
             read { caller ->
                 when (caller.credentialKind) {
-                    CredentialKind.WORKLOAD -> if (caller.hasRole("openapi-reader")) allowAll() else denyAll()
+                    CredentialKind.WORKLOAD -> allowIf(caller.hasRole("openapi-reader"))
                     else -> TradeOrderAccess.SALES_OWNER_ID isIn caller.claims("visibleMembers")
                 }
             }

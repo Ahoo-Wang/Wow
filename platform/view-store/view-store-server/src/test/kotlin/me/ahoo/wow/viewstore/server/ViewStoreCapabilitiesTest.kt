@@ -253,10 +253,8 @@ class ViewStoreCapabilitiesTest {
             tenantId = Caller.DEFAULT_TENANT,
             scope = Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID),
             subject = "carol",
-            attributes = mapOf(
-                Caller.APP to listOf(Who.APP),
-                Caller.ROLES to listOf(ViewStoreRoles.SHARED_WRITER),
-            ),
+            attributes = mapOf(Caller.APP to listOf(Who.APP)),
+            roles = listOf(ViewStoreRoles.SHARED_WRITER),
         )
         val sharedCaps = ViewStoreCapabilities.of(sharedOwner, limits)
         sharedCaps.audiences.personal.assert().isEqualTo(AudienceCapabilities.all(false))
@@ -265,15 +263,28 @@ class ViewStoreCapabilitiesTest {
         sharedCaps.preferences.assert().isEqualTo(PreferenceCapabilities(reorder = false, setDefault = false))
         sharedCaps.datasetWording.edit.assert().isTrue()
 
+        // Unknown roles (roles = null) never grant shared or system write capabilities.
+        val unknownRolesCaps = ViewStoreCapabilities.of(
+            Caller.of(
+                tenantId = ViewStoreContext.SYSTEM_TENANT_ID,
+                scope = Scope(ownerId = "alice"),
+                subject = "alice",
+                attributes = mapOf(Caller.APP to listOf(Who.APP)),
+                roles = null,
+            ),
+            limits,
+        )
+        unknownRolesCaps.audiences.shared.assert().isEqualTo(AudienceCapabilities.all(false))
+        unknownRolesCaps.audiences.system.edit.assert().isFalse()
+        unknownRolesCaps.datasetWording.edit.assert().isFalse()
+
         // Non-platform caller holding SYSTEM_WRITER gets system.edit = false even if evaluated directly.
         val nonPlatformSystemWriter = Caller.of(
             tenantId = "t1",
             scope = Scope(ownerId = "mallory"),
             subject = "mallory",
-            attributes = mapOf(
-                Caller.APP to listOf(Who.APP),
-                Caller.ROLES to listOf(ViewStoreRoles.SYSTEM_WRITER),
-            ),
+            attributes = mapOf(Caller.APP to listOf(Who.APP)),
+            roles = listOf(ViewStoreRoles.SYSTEM_WRITER),
         )
         ViewStoreCapabilities.of(nonPlatformSystemWriter, limits).audiences.system.edit.assert().isFalse()
     }

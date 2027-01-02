@@ -186,9 +186,9 @@ class DatasetReferenceActions(
             crossScope = caller.crossScope,
             attributes = caller.attributes,
             service = caller.service,
+            roles = caller.roles,
             // A caller that acts for an owner reaches that owner's alone.
             tenantLevel = caller.tenantLevel && owner == null,
-            rolesKnown = caller.rolesKnown,
         )
     }
 

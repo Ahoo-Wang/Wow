@@ -127,7 +127,8 @@ class ClusterCodecTest {
             Scope("owner-1"),
             "alice",
             crossScope = true,
-            attributes = mapOf("departments" to listOf("sales", "hr"), "roles" to listOf("teller")),
+            attributes = mapOf("departments" to listOf("sales", "hr")),
+            roles = listOf("teller"),
         )
         val sent = command.copyWith(causation = null, caller = caller)
         val wire = ClusterCodec.wire(model, sent)
@@ -141,31 +142,25 @@ class ClusterCodecTest {
                 "attributes",
                 "service",
                 "tenantLevel",
-                "rolesKnown",
+                "roles",
             )
         val read = ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
         read.command.read().caller.assert().isEqualTo(caller)
-        // So does its tenant level (#10304) and unknown-role flag for vouched callers.
-        val clerk = Caller.of("t1", subject = "clerk", tenantLevel = true)
+        // So does its tenant level (#10304), known empty roles, and null roles for vouched callers.
+        val clerk = Caller.of("t1", subject = "clerk", roles = emptyList(), tenantLevel = true)
         val clerks = ClusterCodec.wire(model, sent.copyWith(scope = Scope.NONE, caller = clerk))
-        ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = clerks, deadline = 500L)))
-            .command.read().caller.assert().isEqualTo(clerk)
-        val vouched = Caller.of("t1", Scope("alice"), subject = "alice", rolesKnown = false)
+        val clerkRead = ClusterCodec.decodeCommand(
+            ClusterCodec.encode(ForwardCommand(command = clerks, deadline = 500L)),
+        ).command.read().caller!!
+        clerkRead.assert().isEqualTo(clerk)
+        clerkRead.roles.assert().isEqualTo(emptyList<String>())
+        val vouched = Caller.of("t1", Scope("alice"), subject = "alice", roles = null)
         val vouchedWire = ClusterCodec.wire(model, sent.copyWith(caller = vouched))
         val vouchedRead = ClusterCodec.decodeCommand(
             ClusterCodec.encode(ForwardCommand(command = vouchedWire, deadline = 500L)),
         ).command.read().caller!!
         vouchedRead.assert().isEqualTo(vouched)
-        vouchedRead.rolesKnown.assert().isFalse()
-        // An older writer that omits rolesKnown still decodes as rolesKnown = true.
-        val olderJson = ClusterCodec.mapper.readTree(
-            ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)),
-        ) as tools.jackson.databind.node.ObjectNode
-        (olderJson["command"]["caller"] as tools.jackson.databind.node.ObjectNode).remove("rolesKnown")
-        val olderRead = ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(olderJson))
-            .command.read().caller!!
-        olderRead.assert().isEqualTo(caller)
-        olderRead.rolesKnown.assert().isTrue()
+        vouchedRead.roles.assert().isNull()
         // Guard against future Caller fields being omitted from CallerWire.
         val callerFields = Caller::class.java.declaredFields
             .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) || it.isSynthetic }
@@ -178,10 +173,39 @@ class ClusterCodecTest {
         wireFields.assert().isEqualTo(callerFields)
         // A writer of the version before sends no caller: the command arrives without one.
         wire.copyWith(caller = null).read().caller.assert().isNull()
-        // Read and written as a value, its claims left out of what is logged.
+        // Read and written as a value, its claims and role names left out of what is logged.
         read.command.caller.assert().isEqualTo(CallerWire.of(caller))
         read.command.caller.hashCode().assert().isEqualTo(CallerWire.of(caller).hashCode())
-        read.command.caller.toString().assert().contains("alice").doesNotContain("departments")
+        read.command.caller.toString().assert().contains("alice", "roles=1")
+            .doesNotContain("departments").doesNotContain("teller")
+    }
+
+    @Test
+    fun `wire caller omitting roles decodes as unknown null roles and rejects roles inside attributes`() {
+        val caller = Caller.of(
+            "t1",
+            Scope("owner-1"),
+            "alice",
+            attributes = mapOf("departments" to listOf("sales")),
+            roles = listOf("teller"),
+        )
+        val wire = ClusterCodec.wire(model, command.copyWith(causation = null, caller = caller))
+        val omittedRolesJson = ClusterCodec.mapper.readTree(
+            ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)),
+        ) as tools.jackson.databind.node.ObjectNode
+        (omittedRolesJson["command"]["caller"] as tools.jackson.databind.node.ObjectNode).remove("roles")
+        val omittedRolesRead = ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(omittedRolesJson))
+            .command.read().caller!!
+        omittedRolesRead.roles.assert().isNull()
+        omittedRolesRead.hasRole("teller").assert().isNull()
+
+        val illegalAttrsJson = ClusterCodec.mapper.readTree(
+            ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)),
+        ) as tools.jackson.databind.node.ObjectNode
+        val wireCaller = illegalAttrsJson["command"]["caller"] as tools.jackson.databind.node.ObjectNode
+        (wireCaller["attributes"] as tools.jackson.databind.node.ObjectNode).putArray("roles").add("teller")
+        val illegalDecoded = ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(illegalAttrsJson))
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> { illegalDecoded.command.read() }
     }
 
     @Test

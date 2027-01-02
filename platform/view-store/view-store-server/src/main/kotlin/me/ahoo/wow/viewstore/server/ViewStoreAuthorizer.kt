@@ -64,7 +64,7 @@ class ViewStoreAuthorizer : CommandAuthorizer {
         refusal(caller, action)?.let { return Authorization.Denied.of(it) }
         val role = roleOf(action)
         return when {
-            role != null && !caller.hasRole(role) ->
+            role != null && caller.hasRole(role) != true ->
                 Authorization.Denied.of("${nameOf(caller)} may not ${action.type.name}: it needs $role.")
 
             !action.isOperational && !caller.service && ViewApps.appOf(caller) == null ->

@@ -339,7 +339,7 @@ class OrderingServerTest {
         val CAP = OrderItem("cap", BigDecimal("12.00"), 1)
         val EMPLOYEE = Caller.of(
             subject = "erin",
-            attributes = mapOf(Caller.ROLES to listOf("employee")),
+            roles = listOf("employee"),
             tenantLevel = true,
         )
 

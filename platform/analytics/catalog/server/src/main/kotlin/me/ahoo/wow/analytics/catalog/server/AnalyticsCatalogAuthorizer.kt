@@ -45,7 +45,7 @@ class AnalyticsCatalogAuthorizer : CommandAuthorizer {
 
     override suspend fun authorize(caller: Caller, action: CommandAction): Authorization {
         val needed = ROLES[action.type.name] ?: setOf(AnalyticsCatalogRoles.ADMIN)
-        return if (caller.roles.any { it in needed }) {
+        return if (caller.roles?.any { it in needed } == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of(

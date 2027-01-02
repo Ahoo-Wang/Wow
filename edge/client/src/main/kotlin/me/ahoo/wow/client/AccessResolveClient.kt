@@ -539,8 +539,8 @@ class AccessResolveClient(
 
         /**
          * Deterministic lowercase SHA-256 hex digest of [caller]'s full identity (tenant, scope, subject, crossScope,
-         * service, tenantLevel, rolesKnown, and sorted attributes including roles and claims) using length-prefixed
-         * framing so distinct caller identities have distinct cache keys without storing raw claims.
+         * service, tenantLevel, nullable roles, and sorted attributes) using length-prefixed framing so distinct caller
+         * identities have distinct cache keys without storing raw claims.
          */
         @JvmStatic
         fun callerDigestOf(caller: Caller): String = computeCallerDigest(caller)

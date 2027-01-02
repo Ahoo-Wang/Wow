@@ -140,14 +140,14 @@ fun serviceRoutes(): ServiceRouteAuthorizer = ServiceRouteAuthorizer.ALLOW_ALL
 
 Wow 内置聚合的系统命令在公开端口上遵循同一规则：定时任务的命令（`POST /<context>/schedule/{id}/wow.schedule.enable-job`、`wow.schedule.reschedule-job` 和 `wow.schedule.disable-job`）以及聚合类型的快照重建（`POST /<context>/<aggregate>/wow.snapshot.rebuild-snapshot`）。除非服务的某个授权器决定它们，公开端口对所有调用方（包括匿名调用方）都拒绝它们（403 `wow.auth.forbidden`），宿主在启动时说明这一点。只管别的事、对不认识的命令不提异议的授权器不会放开它们：决定它们的授权器要说明这一点（`CommandAuthorizer.decidesOperational`）。CoSec 的授权器（`wow.cosec.authorizer.enabled`）决定它们，由策略把它们的动作（[见下文](#action-names)）授予运维人员。网关模式的服务没有 CoSec 授权器，用 `CommandAuthorizer.operational` 给出自己的授权器。公开端口拒绝它们，内部端口对经调用发出的调用方请求也同样拒绝：任务自己的命令、Saga 发出的命令，以及服务自己在内部端口上的调用（如 ops 的）照常发送。聚合的生命周期命令（`wow.lifecycle.*`）作用于聚合本身，与它的领域命令一样授权并检查作用域。
 
-`CommandAuthorizer.operational` 构造决定它们的授权器：它只被问到 Wow 的运维命令（`CommandAction.isOperational`：定时任务的命令、快照重建、运维人员对停放条目的操作和对它们的读取 `wow.ledger.*`，以及 `wow.query.DropUnplannedIndexes`、`wow.schedule.RunJob` 和 `wow.schedule.FireTimer`），对其他动作不提异议。服务身份（`caller.service`）不会被问到：服务之间的调用是受信的，内部端口只把系统命令交给 `wow.callers.<service>.commands` 为它列出的服务。调用方的角色是 `caller.roles`、`caller.hasRole("operator")`，不论由哪个解析器给出：开发调用方取自 `Wow-Roles`，CoSec 的取自主体在请求作用域中的角色，应用自己的解析器放在属性 `Caller.ROLES` 下。服务的其他授权器也会被询问，各管各的事；授权器按框架对命令的了解来区分它们，而不是按名字的前缀。`CommandAction.isSystem` 对每个系统命令为真，生命周期命令也在其中，所以把「只有员工能发」这类规则放在 `isSystem` 上，会连所有者删除自己的聚合也一起挡住；`action.commandIs<ShipOrder>()` 比较命令的类，多个命令共有的标记接口也算：
+`CommandAuthorizer.operational` 构造决定它们的授权器：它只被问到 Wow 的运维命令（`CommandAction.isOperational`：定时任务的命令、快照重建、运维人员对停放条目的操作和对它们的读取 `wow.ledger.*`，以及 `wow.query.DropUnplannedIndexes`、`wow.schedule.RunJob` 和 `wow.schedule.FireTimer`），对其他动作不提异议。服务身份（`caller.service`）不会被问到：服务之间的调用是受信的，内部端口只把系统命令交给 `wow.callers.<service>.commands` 为它列出的服务。调用方的角色是 `caller.roles`（未知时为 `null`，例如不含角色的 `Wow-Call`）、`caller.hasRole("operator") == true`，不论由哪个解析器给出：开发调用方取自 `Wow-Roles`，CoSec 的取自主体在请求作用域中的角色，应用自己的解析器通过 `Caller.of(..., roles = ...)` 给出（`"roles"` 不放进属性）。服务的其他授权器也会被询问，各管各的事；授权器按框架对命令的了解来区分它们，而不是按名字的前缀。`CommandAction.isSystem` 对每个系统命令为真，生命周期命令也在其中，所以把「只有员工能发」这类规则放在 `isSystem` 上，会连所有者删除自己的聚合也一起挡住；`action.commandIs<ShipOrder>()` 比较命令的类，多个命令共有的标记接口也算：
 
 <!-- sample: fragment -->
 
 ```kotlin
 @Bean
 fun operators(): CommandAuthorizer = CommandAuthorizer.operational { caller, action ->
-    if (caller.hasRole("operator")) Authorization.Allowed
+    if (caller.hasRole("operator") == true) Authorization.Allowed
     else Authorization.Denied.of("Only an operator sends ${action.type.name}.")
 }
 
@@ -249,7 +249,7 @@ CoSec 的 `type` 与 `code` 放在成员 `cosec` 里，`requestId` 和 `traceId`
 ```kotlin
 class ReaderRole : ReadAuthorizer {
     override suspend fun authorize(caller: Caller, read: ReadAction): Authorization =
-        if (caller.roles.any { it in OpsRoles.READERS }) {
+        if (caller.roles?.any { it in OpsRoles.READERS } == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of(

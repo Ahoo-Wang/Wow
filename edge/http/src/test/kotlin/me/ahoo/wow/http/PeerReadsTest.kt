@@ -238,7 +238,7 @@ class PeerReadsTest {
         mapOf(
             "rule" to accessPolicy<Cart> { readWrite(allOf(ownerAndSpace(), not(callerHasRole("suspended")))) },
             "closure" to accessPolicy<Cart> {
-                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(!caller.hasRole("suspended"))) }
+                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(caller.hasRole("suspended")?.not())) }
             },
         ).forEach { (kind, policy) ->
             val access = AccessPolicies.of(manifest, setOf(CONTEXT), listOf(policy), { listOf(cartType) })
@@ -396,14 +396,14 @@ class PeerReadsTest {
         rootOf(Operator.system("timer", TENANT)).service.assert().isFalse()
         // An end user's, anonymous or not: evaluated as that user, whose roles the root does not carry.
         rootOf(Operator.of("alice", TENANT)).assert()
-            .isEqualTo(Caller.of(TENANT, Scope("alice"), "alice", rolesKnown = false))
-        rootOf(null).assert().isEqualTo(Caller.of(TENANT, Scope("alice"), rolesKnown = false))
+            .isEqualTo(Caller.of(TENANT, Scope("alice"), "alice", roles = null))
+        rootOf(null).assert().isEqualTo(Caller.of(TENANT, Scope("alice"), roles = null))
         // The caller a timer-fired command records names no subject (#7642), so a peer read as that recorded caller,
         // whose root a service-mode client asserts with its operator, roots no operator and is read as the anonymous
         // caller of the command's scope.
         val fired = Command("c", "r", cartType.ref(TENANT, "c-1"), "body", operator = Operator.system("timer", TENANT))
         rootOf(fired.recordedCaller.toOperator()).assert()
-            .isEqualTo(Caller.of(TENANT, Scope("alice"), rolesKnown = false))
+            .isEqualTo(Caller.of(TENANT, Scope("alice"), roles = null))
     }
 
     /**

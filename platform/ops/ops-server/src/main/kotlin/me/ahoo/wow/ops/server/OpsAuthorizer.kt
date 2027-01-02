@@ -80,7 +80,7 @@ class OperatorRole : CommandAuthorizer {
 
     override suspend fun authorize(caller: Caller, action: CommandAction): Authorization = when {
         caller.service && action.commandIs(SyncTopology::class.java) -> Authorization.Allowed
-        caller.hasRole(OpsRoles.OPERATOR) -> Authorization.Allowed
+        caller.hasRole(OpsRoles.OPERATOR) == true -> Authorization.Allowed
         else -> Authorization.Denied.of(
             "${caller.subject ?: "An anonymous caller"} may not ${action.type.name}: it needs ${OpsRoles.OPERATOR}."
         )

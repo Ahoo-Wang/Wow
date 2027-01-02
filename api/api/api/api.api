@@ -215,7 +215,7 @@ public final class me/ahoo/wow/api/access/AccessRule$OwnerAndSpace : me/ahoo/wow
 public final class me/ahoo/wow/api/access/AccessScope {
 	public final fun allOf ([Lme/ahoo/wow/api/access/AccessPredicate;)Lme/ahoo/wow/api/access/AccessPredicate;
 	public final fun allowAll ()Lme/ahoo/wow/api/access/AccessPredicate;
-	public final fun allowIf (Z)Lme/ahoo/wow/api/access/AccessPredicate;
+	public final fun allowIf (Ljava/lang/Boolean;)Lme/ahoo/wow/api/access/AccessPredicate;
 	public final fun anyOf ([Lme/ahoo/wow/api/access/AccessPredicate;)Lme/ahoo/wow/api/access/AccessPredicate;
 	public final fun claim (Lme/ahoo/wow/api/caller/Caller;Ljava/lang/String;)Ljava/lang/String;
 	public final fun claims (Lme/ahoo/wow/api/caller/Caller;Ljava/lang/String;)Ljava/util/List;
@@ -577,7 +577,6 @@ public final class me/ahoo/wow/api/caller/Caller {
 	public static final field DEFAULT_TENANT Ljava/lang/String;
 	public static final field PLATFORM_TENANT Ljava/lang/String;
 	public static final field RESERVED_SUBJECT_PREFIXES Ljava/util/List;
-	public static final field ROLES Ljava/lang/String;
 	public static final field SERVICE_SUBJECT_PREFIX Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getApp ()Ljava/lang/String;
@@ -585,13 +584,12 @@ public final class me/ahoo/wow/api/caller/Caller {
 	public final fun getCredentialKind ()Lme/ahoo/wow/api/caller/CredentialKind;
 	public final fun getCrossScope ()Z
 	public final fun getRoles ()Ljava/util/List;
-	public final fun getRolesKnown ()Z
 	public final fun getScope ()Lme/ahoo/wow/api/aggregate/Scope;
 	public final fun getService ()Z
 	public final fun getSubject ()Ljava/lang/String;
 	public final fun getTenantId ()Ljava/lang/String;
 	public final fun getTenantLevel ()Z
-	public final fun hasRole (Ljava/lang/String;)Z
+	public final fun hasRole (Ljava/lang/String;)Ljava/lang/Boolean;
 	public fun hashCode ()I
 	public static final fun of ()Lme/ahoo/wow/api/caller/Caller;
 	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller;
@@ -603,7 +601,6 @@ public final class me/ahoo/wow/api/caller/Caller {
 	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Ljava/lang/String;ZLjava/util/Map;ZLjava/util/Collection;)Lme/ahoo/wow/api/caller/Caller;
 	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Ljava/lang/String;ZLjava/util/Map;ZLjava/util/Collection;Lme/ahoo/wow/api/caller/CredentialKind;)Lme/ahoo/wow/api/caller/Caller;
 	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Ljava/lang/String;ZLjava/util/Map;ZLjava/util/Collection;Lme/ahoo/wow/api/caller/CredentialKind;Z)Lme/ahoo/wow/api/caller/Caller;
-	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Ljava/lang/String;ZLjava/util/Map;ZLjava/util/Collection;Lme/ahoo/wow/api/caller/CredentialKind;ZZ)Lme/ahoo/wow/api/caller/Caller;
 	public static final fun ofService (Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller;
 	public static final fun ofService (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller;
 	public static final fun owner (Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller;
@@ -624,8 +621,7 @@ public final class me/ahoo/wow/api/caller/Caller$Companion {
 	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Ljava/lang/String;ZLjava/util/Map;ZLjava/util/Collection;)Lme/ahoo/wow/api/caller/Caller;
 	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Ljava/lang/String;ZLjava/util/Map;ZLjava/util/Collection;Lme/ahoo/wow/api/caller/CredentialKind;)Lme/ahoo/wow/api/caller/Caller;
 	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Ljava/lang/String;ZLjava/util/Map;ZLjava/util/Collection;Lme/ahoo/wow/api/caller/CredentialKind;Z)Lme/ahoo/wow/api/caller/Caller;
-	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Ljava/lang/String;ZLjava/util/Map;ZLjava/util/Collection;Lme/ahoo/wow/api/caller/CredentialKind;ZZ)Lme/ahoo/wow/api/caller/Caller;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/caller/Caller$Companion;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Ljava/lang/String;ZLjava/util/Map;ZLjava/util/Collection;Lme/ahoo/wow/api/caller/CredentialKind;ZZILjava/lang/Object;)Lme/ahoo/wow/api/caller/Caller;
+	public static synthetic fun of$default (Lme/ahoo/wow/api/caller/Caller$Companion;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Ljava/lang/String;ZLjava/util/Map;ZLjava/util/Collection;Lme/ahoo/wow/api/caller/CredentialKind;ZILjava/lang/Object;)Lme/ahoo/wow/api/caller/Caller;
 	public final fun ofService (Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller;
 	public final fun ofService (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller;
 	public static synthetic fun ofService$default (Lme/ahoo/wow/api/caller/Caller$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/caller/Caller;

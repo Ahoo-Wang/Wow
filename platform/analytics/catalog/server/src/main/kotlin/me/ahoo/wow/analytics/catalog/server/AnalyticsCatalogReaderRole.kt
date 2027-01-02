@@ -32,7 +32,7 @@ import me.ahoo.wow.spi.auth.Authorization
 class AnalyticsCatalogReaderRole : ReadAuthorizer {
     override suspend fun authorize(caller: Caller, read: ReadAction): Authorization {
         val catalog = read.ref.aggregate?.context == AnalyticsCatalogContext.NAME
-        return if (!catalog || caller.roles.any { it in AnalyticsCatalogRoles.READERS }) {
+        return if (!catalog || caller.roles?.any { it in AnalyticsCatalogRoles.READERS } == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of(

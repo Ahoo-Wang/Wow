@@ -158,9 +158,9 @@ class AccessRuleTest {
             subject = "alice",
             scope = Scope("alice"),
             attributes = mapOf("dept" to listOf("sales")),
-            rolesKnown = false,
+            roles = null,
         )
-        val known = vouched.copyWith(rolesKnown = true)
+        val known = vouched.copyWith(roles = emptyList())
         val hasRole = AccessRule.HasRole("auditor")
         evaluateAccessRule(hasRole, vouched).assert().isEqualTo(Unknown)
         evaluateAccessRule(AccessRule.Not(hasRole), vouched).assert().isEqualTo(Not(Unknown))

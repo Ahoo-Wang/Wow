@@ -35,7 +35,7 @@ class CallerTest {
             scope = Scope("alice", "home"),
             subject = "alice",
             crossScope = true,
-            attributes = mapOf("roles" to listOf("admin")),
+            roles = listOf("admin"),
         )
         caller.toOperator().assert().isEqualTo(Operator("alice", "t1"))
         // Allowed to act elsewhere is not acting elsewhere: only a named target marks the operator.
@@ -50,48 +50,55 @@ class CallerTest {
     }
 
     @Test
-    fun `a caller's roles are its roles attribute, given once`() {
-        val editor = Caller.of(subject = "e1", roles = listOf("editor", "auditor"))
+    fun `a caller's roles live on Caller roles alone, defensively copied, and attributes reject roles`() {
+        val mutableRoles = mutableListOf("editor", "auditor")
+        val mutableClaims = mutableMapOf("departments" to mutableListOf("hr"))
+        val editor = Caller.of(subject = "e1", attributes = mutableClaims, roles = mutableRoles)
+        mutableRoles += "admin"
+        mutableClaims.getValue("departments") += "sales"
+        mutableClaims["roles"] = mutableListOf("admin")
+
         editor.roles.assert().containsExactly("editor", "auditor")
-        editor.attributes[Caller.ROLES].assert().containsExactly("editor", "auditor")
+        editor.attributes.keys.assert().containsExactly("departments")
+        editor.attributes["departments"].assert().containsExactly("hr")
         editor.hasRole("editor").assert().isTrue()
         editor.hasRole("admin").assert().isFalse()
-        Caller.of(subject = "e1", attributes = mapOf(Caller.ROLES to listOf("editor"))).assert().isEqualTo(
-            Caller.of(subject = "e1", roles = listOf("editor")),
-        )
         Caller.ANONYMOUS.roles.assert().isEmpty()
-        Caller.of(subject = "e1", attributes = mapOf("departments" to listOf("hr")), roles = listOf("editor"))
-            .attributes.keys.assert().containsExactlyInAnyOrder("departments", Caller.ROLES)
+        Caller.ANONYMOUS.hasRole("admin").assert().isFalse()
+
         assertThrownBy<IllegalArgumentException> {
-            Caller.of(attributes = mapOf(Caller.ROLES to listOf("a")), roles = listOf("b"))
-        }
+            Caller(attributes = mapOf("roles" to listOf("a")))
+        }.hasMessageContaining("roles")
+        assertThrownBy<IllegalArgumentException> {
+            Caller.of(attributes = mapOf("roles" to listOf("a")))
+        }.hasMessageContaining("roles")
+        assertThrownBy<IllegalArgumentException> {
+            editor.copyWith(attributes = mapOf("roles" to emptyList()))
+        }.hasMessageContaining("roles")
     }
 
     @Test
-    fun `a caller's roles are known unless it says otherwise, and unknown ones are none`() {
+    fun `a caller's roles are three-valued, null when unknown and emptyList when authenticated with none`() {
         val alice = Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf("console")))
-        alice.rolesKnown.assert().isTrue()
-        Caller.ANONYMOUS.rolesKnown.assert().isTrue()
-        Caller.ofService("billing").rolesKnown.assert().isTrue()
+        alice.roles.assert().isEqualTo(emptyList<String>())
+        alice.hasRole("admin").assert().isFalse()
+        Caller.ANONYMOUS.roles.assert().isEqualTo(emptyList<String>())
+        Caller.ofService("billing").roles.assert().isEqualTo(emptyList<String>())
 
-        val vouched = Caller.of(subject = "alice", attributes = alice.attributes, rolesKnown = false)
-        vouched.rolesKnown.assert().isFalse()
-        // Outside a policy's closure, asking for a role answers none and never throws.
-        vouched.roles.assert().isEmpty()
-        vouched.hasRole("admin").assert().isFalse()
+        val vouched = Caller.of(subject = "alice", attributes = alice.attributes, roles = null)
+        vouched.roles.assert().isNull()
+        vouched.hasRole("admin").assert().isNull()
         vouched.app.assert().isEqualTo("console")
-        // Two callers that differ in it are not one, and a copy keeps it.
+        PlatformRoles.of("platform-admin").heldBy(vouched).assert().isEmpty()
+        PlatformRoles.of("platform-admin").refusalOf(vouched).assert().isNull()
+        me.ahoo.wow.api.wire.DevelopmentHeaders.of(vouched).assert()
+            .isEqualTo(mapOf("Wow-App" to "console", "Wow-User" to "alice", "Wow-Tenant" to Caller.DEFAULT_TENANT))
+        // Two callers that differ in roles (null vs emptyList) are not equal, and copyWith preserves or replaces it.
         vouched.assert().isNotEqualTo(alice)
-        vouched.toString().assert().contains("rolesKnown=false")
-        vouched.copyWith(tenantId = "t1", scope = Scope("alice")).rolesKnown.assert().isFalse()
-        vouched.copyWith(rolesKnown = true).assert().isEqualTo(alice)
-
-        assertThrownBy<IllegalArgumentException> {
-            Caller.of(subject = "alice", roles = listOf("editor"), rolesKnown = false)
-        }.hasMessageContaining("roles are unknown")
-        assertThrownBy<IllegalArgumentException> {
-            Caller.of(subject = "alice", attributes = mapOf(Caller.ROLES to listOf("editor")), rolesKnown = false)
-        }.hasMessageContaining("roles are unknown")
+        vouched.toString().assert().contains("roles=null")
+        alice.toString().assert().contains("roles=0")
+        vouched.copyWith(tenantId = "t1", scope = Scope("alice")).roles.assert().isNull()
+        vouched.copyWith(roles = emptyList()).assert().isEqualTo(alice)
     }
 
     @Test

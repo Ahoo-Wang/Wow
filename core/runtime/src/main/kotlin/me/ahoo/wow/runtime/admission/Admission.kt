@@ -139,7 +139,7 @@ fun interface CommandAuthorizer {
 
         /**
          * An authorizer that decides Wow's operational commands by [decide] and has no objection to any other action:
-         * `CommandAuthorizer.operational { caller, action -> if (caller.hasRole("operator")) Allowed else
+         * `CommandAuthorizer.operational { caller, action -> if (caller.hasRole("operator") == true) Allowed else
          * Denied.of("Only an operator sends ${action.type.name}.") }`. A node with one allows an operational command
          * when [decide] does and its other authorizers do not object. A service identity ([Caller.service]) is not
          * asked about: a call between services is trusted, as CoSec's authorizer trusts it, and the internal port

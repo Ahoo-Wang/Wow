@@ -43,7 +43,7 @@ class AccessResolveClientDigestTest {
             .map { it.name }
             .toSet()
         callerFields.assert().isEqualTo(
-            setOf("tenantId", "scope", "subject", "crossScope", "attributes", "service", "tenantLevel", "rolesKnown"),
+            setOf("tenantId", "scope", "subject", "crossScope", "attributes", "service", "tenantLevel", "roles"),
         )
 
         val scopeFields = Scope::class.java.declaredFields
@@ -84,8 +84,8 @@ class AccessResolveClientDigestTest {
             attributes = linkedMapOf(
                 "departments" to listOf("sales", "finance"),
                 "region" to listOf("west"),
-                Caller.ROLES to listOf("analyst", "auditor"),
             ),
+            roles = listOf("analyst", "auditor"),
         )
         val reversed = Caller.of(
             tenantId = "t-1",
@@ -93,12 +93,12 @@ class AccessResolveClientDigestTest {
             subject = "alice",
             crossScope = true,
             attributes = linkedMapOf(
-                Caller.ROLES to listOf("analyst", "auditor"),
                 "region" to listOf("west"),
                 "departments" to listOf("sales", "finance"),
             ),
+            roles = listOf("analyst", "auditor"),
         )
-        val viaRolesParam = Caller.of(
+        val viaConstructor = Caller(
             tenantId = "t-1",
             scope = Scope("alice", "s-1"),
             subject = "alice",
@@ -111,11 +111,11 @@ class AccessResolveClientDigestTest {
         )
 
         ordered.assert().isEqualTo(reversed)
-        ordered.assert().isEqualTo(viaRolesParam)
+        ordered.assert().isEqualTo(viaConstructor)
 
         val digest = AccessResolveClient.callerDigestOf(ordered)
         AccessResolveClient.callerDigestOf(reversed).assert().isEqualTo(digest)
-        AccessResolveClient.callerDigestOf(viaRolesParam).assert().isEqualTo(digest)
+        AccessResolveClient.callerDigestOf(viaConstructor).assert().isEqualTo(digest)
         AccessResolveClient.callerDigestOf(ordered).assert().isEqualTo(digest)
     }
 
@@ -142,6 +142,11 @@ class AccessResolveClientDigestTest {
                 val key = anyTokens[random.nextInt(anyTokens.size)]
                 attrs[key] = List(random.nextInt(4)) { anyTokens[random.nextInt(anyTokens.size)] }
             }
+            val roles: List<String>? = when (random.nextInt(3)) {
+                0 -> null
+                1 -> emptyList()
+                else -> List(random.nextInt(3) + 1) { anyTokens[random.nextInt(anyTokens.size)] }
+            }
             val caller = Caller.of(
                 tenantId = tenantId,
                 scope = Scope(ownerId, spaceId),
@@ -149,6 +154,7 @@ class AccessResolveClientDigestTest {
                 crossScope = crossScope,
                 attributes = attrs,
                 service = service,
+                roles = roles,
             )
             val digest = AccessResolveClient.callerDigestOf(caller)
             val shuffled = Caller.of(
@@ -158,6 +164,7 @@ class AccessResolveClientDigestTest {
                 crossScope = crossScope,
                 attributes = attrs.entries.shuffled(random).associate { it.key to it.value },
                 service = service,
+                roles = roles,
             )
             AccessResolveClient.callerDigestOf(shuffled).assert().isEqualTo(digest)
 
@@ -203,6 +210,8 @@ class AccessResolveClientDigestTest {
                     crossScope = first.crossScope,
                     attributes = first.attributes.entries.reversed().associate { it.key to it.value },
                     service = first.service,
+                    roles = first.roles,
+                    tenantLevel = first.tenantLevel,
                 )
                 val cached = client.resolve(firstReordered, listOf(req)).getValue(document)
                 peer.taken.size.assert().describedAs("$label cached hit").isEqualTo(expectedCalls)
@@ -275,7 +284,7 @@ class AccessResolveClientDigestTest {
         "subject with service false" to Caller.of(tenantId = "t", subject = "s", service = false),
         "subject with service true" to Caller.of(tenantId = "t", subject = "s", service = true),
         "subject with tenantLevel true" to Caller.of(tenantId = "t", subject = "s", tenantLevel = true),
-        "subject with rolesKnown false" to Caller.of(tenantId = "t", subject = "s", rolesKnown = false),
+        "subject with roles null" to Caller.of(tenantId = "t", subject = "s", roles = null),
         "subject with embedded attr framing" to Caller.of(tenantId = "t", subject = "s\u0000false\u0000false\u0001k=v"),
         "subject plus explicit attr" to Caller.of(
             tenantId = "t",
@@ -292,8 +301,8 @@ class AccessResolveClientDigestTest {
         "roles ordered ba" to Caller.of(tenantId = "t-1", roles = listOf("auditor", "analyst")),
         "roles joined with delimiter" to Caller.of(tenantId = "t-1", roles = listOf("analyst\u0002auditor")),
         "roles single" to Caller.of(tenantId = "t-1", roles = listOf("analyst")),
-        "roles explicit empty list" to Caller.of(tenantId = "t-1", attributes = mapOf(Caller.ROLES to emptyList())),
-        "roles list of empty string" to Caller.of(tenantId = "t-1", attributes = mapOf(Caller.ROLES to listOf(""))),
+        "roles null" to Caller.of(tenantId = "t-1", roles = null),
+        "roles list of empty string" to Caller.of(tenantId = "t-1", roles = listOf("")),
     )
 
     private fun distinctCachePairs(): List<Pair<String, Pair<Caller, Caller>>> = listOf(
@@ -330,7 +339,7 @@ class AccessResolveClientDigestTest {
             ),
         "roles-unknown" to (
             Caller.of(tenantId = "t-1", subject = "u-1") to
-                Caller.of(tenantId = "t-1", subject = "u-1", rolesKnown = false)
+                Caller.of(tenantId = "t-1", subject = "u-1", roles = null)
             ),
     )
 }

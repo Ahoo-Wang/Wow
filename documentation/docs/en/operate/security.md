@@ -140,14 +140,14 @@ A listing page may hold fewer entries than its `limit`, or none, and still have 
 
 The system commands of Wow's built-in aggregates follow the same rule on the public port: a scheduled job's commands (`POST /<context>/schedule/{id}/wow.schedule.enable-job`, `wow.schedule.reschedule-job` and `wow.schedule.disable-job`) and the snapshot rebuild of an aggregate type (`POST /<context>/<aggregate>/wow.snapshot.rebuild-snapshot`). The public port refuses them to every caller (403 `wow.auth.forbidden`), the anonymous one included, unless one of the service's authorizers decides them, and the host says so at startup. An authorizer of another concern, which allows what it does not know, does not open them: one that decides them says so (`CommandAuthorizer.decidesOperational`). CoSec's authorizer (`wow.cosec.authorizer.enabled`) decides them, a policy granting their actions ([below](#action-names)) to the operators. A service in gateway mode, which has no CoSec authorizer, gives an authorizer of its own with `CommandAuthorizer.operational`. The public port refuses them, and so does the internal port to a caller's request made through a call: the jobs' own commands, the sagas' and a service's own calls on the internal port, such as ops', are sent as before. An aggregate's lifecycle commands (`wow.lifecycle.*`) are on the aggregate itself, authorized and scope-checked as its domain commands are.
 
-`CommandAuthorizer.operational` makes the authorizer that decides them: it is asked about Wow's operational commands alone (`CommandAction.isOperational`: a scheduled job's commands, the snapshot rebuild, an operator's actions on parked entries with their read `wow.ledger.*`, `wow.query.DropUnplannedIndexes`, `wow.schedule.RunJob` and `wow.schedule.FireTimer`) and has no objection to any other action. A service identity (`caller.service`) is not asked about: a call between services is trusted, and the internal port serves a system command only to a service its `wow.callers.<service>.commands` names it for. A caller's roles are `caller.roles`, `caller.hasRole("operator")`, whichever resolver gave them: the development callers from `Wow-Roles`, CoSec's from the principal's roles in the request's scope, an application's own resolver under the attribute `Caller.ROLES`. The service's other authorizers are asked too, each about its own concern; an authorizer tells commands apart by what the framework knows of them, not by their names' prefixes. `CommandAction.isSystem` is true for every system command, the lifecycle commands among them, so a rule such as "only an employee sends it" put on `isSystem` keeps an owner from deleting its own aggregate too; `action.commandIs<ShipOrder>()` compares the command's class, a marker interface several commands share included:
+`CommandAuthorizer.operational` makes the authorizer that decides them: it is asked about Wow's operational commands alone (`CommandAction.isOperational`: a scheduled job's commands, the snapshot rebuild, an operator's actions on parked entries with their read `wow.ledger.*`, `wow.query.DropUnplannedIndexes`, `wow.schedule.RunJob` and `wow.schedule.FireTimer`) and has no objection to any other action. A service identity (`caller.service`) is not asked about: a call between services is trusted, and the internal port serves a system command only to a service its `wow.callers.<service>.commands` names it for. A caller's roles are `caller.roles` (`null` when unknown, as on a `Wow-Call` carrying no roles), `caller.hasRole("operator") == true`, whichever resolver gave them: the development callers from `Wow-Roles`, CoSec's from the principal's roles in the request's scope, an application's own resolver via `Caller.of(..., roles = ...)` (`"roles"` is never an attribute). The service's other authorizers are asked too, each about its own concern; an authorizer tells commands apart by what the framework knows of them, not by their names' prefixes. `CommandAction.isSystem` is true for every system command, the lifecycle commands among them, so a rule such as "only an employee sends it" put on `isSystem` keeps an owner from deleting its own aggregate too; `action.commandIs<ShipOrder>()` compares the command's class, a marker interface several commands share included:
 
 <!-- sample: fragment -->
 
 ```kotlin
 @Bean
 fun operators(): CommandAuthorizer = CommandAuthorizer.operational { caller, action ->
-    if (caller.hasRole("operator")) Authorization.Allowed
+    if (caller.hasRole("operator") == true) Authorization.Allowed
     else Authorization.Denied.of("Only an operator sends ${action.type.name}.")
 }
 
@@ -249,7 +249,7 @@ A query, a state read and a trace are authorized in layers, each narrowing what 
 ```kotlin
 class ReaderRole : ReadAuthorizer {
     override suspend fun authorize(caller: Caller, read: ReadAction): Authorization =
-        if (caller.roles.any { it in OpsRoles.READERS }) {
+        if (caller.roles?.any { it in OpsRoles.READERS } == true) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of(

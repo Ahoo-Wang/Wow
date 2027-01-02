@@ -90,7 +90,7 @@ class OpsTopologyTest {
             val operatorCaller = Caller.of(
                 tenantId = Caller.PLATFORM_TENANT,
                 subject = "alice",
-                attributes = mapOf(Caller.ROLES to listOf(OpsRoles.OPERATOR)),
+                roles = listOf(OpsRoles.OPERATOR),
             )
             ops.server.internal.post(
                 "/ops/topology/eshop-ordering/sync-topology",

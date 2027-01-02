@@ -243,7 +243,11 @@ class HostParkedOpsAuthorizationTest {
     class OperatorRoleConfig {
         @Bean
         fun operators(): CommandAuthorizer = CommandAuthorizer.operational { caller, _ ->
-            if (caller.hasRole("operator")) Authorization.Allowed else Authorization.Denied.of("Operator required.")
+            if (caller.hasRole("operator") == true) {
+                Authorization.Allowed
+            } else {
+                Authorization.Denied.of("Operator required.")
+            }
         }
     }
 

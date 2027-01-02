@@ -168,7 +168,10 @@ sealed interface AccessRule {
         override fun toString(): String = "OwnerAndSpace"
     }
 
-    /** Grants every aggregate when the caller holds [role], and denies otherwise (`allowIf(caller.hasRole(role))`). */
+    /**
+     * Grants every aggregate when the caller holds [role], denies when known not to, and yields
+     * [AccessPredicate.Unknown] when the caller's roles are unknown (`allowIf(caller.hasRole(role))`).
+     */
     @Poko
     class HasRole(val role: String) : AccessRule {
         init {

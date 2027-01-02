@@ -46,7 +46,8 @@ class ViewStoreOperationalTest {
         tenantId = "t1",
         scope = Scope(ownerId = owner),
         subject = owner ?: "operator",
-        attributes = mapOf(Caller.APP to listOf(Who.APP), Caller.ROLES to roles.toList()),
+        attributes = mapOf(Caller.APP to listOf(Who.APP)),
+        roles = roles.toList(),
     )
 
     /** Each acts in its own scope: a user as its owner, the platform's operator as none. */

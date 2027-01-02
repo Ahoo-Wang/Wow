@@ -296,8 +296,8 @@ class CallContext @InternalWowApi constructor(
      * whole tenant ([Caller.tenantLevel]) as [request] says; a [service][Caller.service] identity only when its subject
      * is [service]'s own, since a service asserts no other service as a root (#7509). A subject the framework reserves
      * that is not [service]'s is then an ordinary caller's, which admission refuses ([Caller.reservedSubjectRefusal]).
-     * A call carries no roles, so the caller's are not known ([Caller.rolesKnown]): an access policy that asks for one
-     * decides neither way.
+     * A call carries no roles, so the caller's are not known ([Caller.roles] is `null`): an access policy that asks for
+     * one decides neither way.
      */
     @InternalWowApi
     fun callerOf(service: Caller): Caller {
@@ -309,8 +309,8 @@ class CallContext @InternalWowApi constructor(
             crossScope = request?.crossScope == true,
             attributes = facts[RequestFacts.APP_ID]?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty(),
             service = subject != null && subject == service.subject,
+            roles = null,
             tenantLevel = request?.tenantLevel == true,
-            rolesKnown = false,
         )
     }
 

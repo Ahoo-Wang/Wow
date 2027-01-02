@@ -110,7 +110,7 @@ class CoSecIdentityCallerResolverTest {
                 "departments" to listOf("sales", "finance"),
                 "org" to listOf("/acme/west"),
                 // Reserved keys do not override CoSec's verified roles, app, or credential kind.
-                Caller.ROLES to listOf("other-role"),
+                "roles" to listOf("other-role"),
                 Caller.APP to listOf("other-app"),
                 Caller.CREDENTIAL_KIND to listOf("workload"),
             ),
@@ -216,7 +216,7 @@ class CoSecIdentityCallerResolverTest {
                     "preciseDecimal" to 123456789.125,
                     "blankString" to "   ",
                     " " to "blank-key",
-                    Caller.ROLES to "ignored-role",
+                    "roles" to "ignored-role",
                     Caller.APP to "ignored-app",
                 ),
             ),
@@ -581,8 +581,8 @@ class CoSecIdentityCallerResolverTest {
             ),
         )
         val policy = accessPolicy<OrderState> {
-            read { caller ->
-                if (caller.hasRole("global-auditor")) allowAll() else OrderAccess.REGION isIn caller.claims("regions")
+            read { c ->
+                if (c.hasRole("global-auditor") == true) allowAll() else OrderAccess.REGION isIn c.claims("regions")
             }
             write { denyAll() }
         }

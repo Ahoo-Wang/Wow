@@ -34,7 +34,7 @@ import me.ahoo.wow.runtime.admission.CallRequest
 import org.junit.jupiter.api.Test
 
 /**
- * Verifies that forwarding a peer-vouched command across cluster nodes preserves `Caller.rolesKnown = false`,
+ * Verifies that forwarding a peer-vouched command across cluster nodes preserves `Caller.roles == null`,
  * so the owning partition node refuses negated role policies (both declarative rules and closures).
  */
 class ForwardCallerRolesTest {
@@ -51,13 +51,13 @@ class ForwardCallerRolesTest {
     }
 
     @Test
-    fun `forwarded peer-vouched command keeps rolesKnown false and is refused by negated role rule and closure`() =
+    fun `forwarded peer-vouched command keeps roles null and is refused by negated role rule and closure`() =
         runTest {
             val declarative = accessPolicy<Cart> {
                 readWrite(allOf(ownerAndSpace(), not(callerHasRole("suspended"))))
             }
             val closure = accessPolicy<Cart> {
-                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(!caller.hasRole("suspended"))) }
+                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(caller.hasRole("suspended")?.not())) }
             }
             val service = Caller.ofService("portal", "t-1")
             val vouched = CallContext(
@@ -68,7 +68,7 @@ class ForwardCallerRolesTest {
                 operator = Operator.of("alice", "t-1"),
                 request = CallRequest(),
             ).callerOf(service)
-            vouched.rolesKnown.assert().isFalse()
+            vouched.roles.assert().isNull()
 
             val policies: List<Pair<String, AccessPolicy<Cart>>> = listOf(
                 "declarative" to declarative,
@@ -95,7 +95,7 @@ class ForwardCallerRolesTest {
                 )
                 val decoded = ClusterCodec.decodeCommand(encoded).command
                 val forwarded = (ClusterCodec.command(model, decoded) as WireCommand.Of).command
-                forwarded.caller!!.rolesKnown.assert().describedAs(kind).isFalse()
+                forwarded.caller!!.roles.assert().describedAs(kind).isNull()
 
                 val outcome = kernel.execute(model, forwarded)
                 (outcome as CommandOutcome.Rejected).rejection.code.assert().describedAs(kind)
