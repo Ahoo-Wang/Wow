@@ -186,84 +186,32 @@ const SYMBOL_PAGE =
   /^documentation\/docs\/en\/reference\/typescript\/([^/]+)\/(symbols(?:-[^/]+)?)\.md$/;
 
 /**
- * Resolved link paths (without `.html`) declared in a VitePress sidebar file,
- * combining each item's `link` with its own or nearest enclosing `base`.
+ * Resolved link paths (without `.html`) declared in a VitePress sidebar
+ * structure, combining each item's `link` with its own or nearest enclosing
+ * `base`.
  */
-export function sidebarLinks(source) {
+export function sidebarLinks(sidebar) {
   const links = new Set();
-  const stack = [];
-  const readString = start => {
-    const quote = source[start];
-    let out = '';
-    let i = start + 1;
-    while (i < source.length) {
-      const ch = source[i];
-      if (ch === '\\') {
-        out += source[i + 1] ?? '';
-        i += 2;
-        continue;
-      }
-      if (ch === quote) return { value: out, end: i + 1 };
-      out += ch;
-      i++;
+  const walk = (node, inheritedBase) => {
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, inheritedBase);
+      return;
     }
-    return { value: out, end: source.length };
+    if (!node || typeof node !== 'object') return;
+    const base = typeof node.base === 'string' ? node.base : inheritedBase;
+    if (typeof node.link === 'string') {
+      const raw = node.link.startsWith('/')
+        ? node.link
+        : `${base ?? ''}${node.link}`;
+      links.add(raw.replace(/\/+/g, '/').replace(/\.html$/, ''));
+    }
+    if (Array.isArray(node.items)) {
+      walk(node.items, base);
+    } else if (!('link' in node) && !('text' in node)) {
+      for (const value of Object.values(node)) walk(value, base);
+    }
   };
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i];
-    if (ch === '/' && source[i + 1] === '/') {
-      const nl = source.indexOf('\n', i + 2);
-      i = nl < 0 ? source.length : nl + 1;
-      continue;
-    }
-    if (ch === '/' && source[i + 1] === '*') {
-      const end = source.indexOf('*/', i + 2);
-      i = end < 0 ? source.length : end + 2;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      i = readString(i).end;
-      continue;
-    }
-    if (ch === '{') {
-      stack.push({ base: null, link: null });
-      i++;
-      continue;
-    }
-    if (ch === '}') {
-      const frame = stack.pop();
-      if (frame?.link != null) {
-        let base = frame.base;
-        if (base == null) {
-          for (let j = stack.length - 1; j >= 0; j--) {
-            if (stack[j].base != null) {
-              base = stack[j].base;
-              break;
-            }
-          }
-        }
-        const raw = frame.link.startsWith('/')
-          ? frame.link
-          : `${base ?? ''}${frame.link}`;
-        links.add(raw.replace(/\/+/g, '/').replace(/\.html$/, ''));
-      }
-      i++;
-      continue;
-    }
-    if (stack.length > 0 && (ch === 'b' || ch === 'l')) {
-      const rest = source.slice(i);
-      const match = /^(base|link)\s*:\s*(['"])/.exec(rest);
-      const prev = i === 0 ? '' : source[i - 1];
-      if (match && !/[\w$]/.test(prev)) {
-        const str = readString(i + match[0].length - 1);
-        stack.at(-1)[match[1]] = str.value;
-        i = str.end;
-        continue;
-      }
-    }
-    i++;
-  }
+  walk(sidebar, '');
   return links;
 }
 
@@ -280,12 +228,12 @@ export function sidebarSymbolProblems(files, sidebars) {
     })
     .filter(Boolean);
   const problems = [];
-  for (const { locale, file: sidebarFile, text } of sidebars) {
-    if (typeof text !== 'string') {
+  for (const { locale, file: sidebarFile, sidebar } of sidebars) {
+    if (!sidebar || typeof sidebar !== 'object') {
       problems.push(`${sidebarFile}: missing sidebar file`);
       continue;
     }
-    const links = sidebarLinks(text);
+    const links = sidebarLinks(sidebar);
     for (const { file, pkg, stem } of symbolPages) {
       const enTarget = `/reference/typescript/${pkg}/${stem}`;
       const zhTarget = `/zh${enTarget}`;
@@ -513,10 +461,16 @@ if (
   const site = files.filter(
     path => path.startsWith(SITE) && path.endsWith('.md'),
   );
-  const sidebars = SIDEBARS.map(entry => ({
-    ...entry,
-    text: files.includes(entry.file) ? read(entry.file) : null,
-  }));
+  const sidebars = await Promise.all(
+    SIDEBARS.map(async entry => ({
+      ...entry,
+      sidebar: files.includes(entry.file)
+        ? Object.values(
+            await import(pathToFileURL(join(ROOT, entry.file)).href),
+          )
+        : null,
+    })),
+  );
   const sitePages = site.map(path => [path, read(path)]);
   const problems = [
     ...localeProblems(sitePages),

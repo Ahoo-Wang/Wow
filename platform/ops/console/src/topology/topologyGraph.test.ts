@@ -18,7 +18,6 @@ import {
   buildCrossContextLinks,
   buildL2Model,
   buildSearchIndex,
-  computeL1EdgePath,
   computeL2CausalHighlight,
   DEFAULT_FILTERS,
   estimateL1CardHeight,
@@ -32,16 +31,12 @@ import {
   parseFullRef,
   parseManifestJson,
   withPlaceholderContexts,
+  type L1Position,
   type TopologyRecord,
 } from "./topologyGraph.ts";
 
-/** An edge's ends and controls, as its SVG path `M x1 y1 C cx1 cy1, cx2 cy2, x2 y2` draws them. */
-function pointsOf(d: string) {
-  const [x1, y1, cx1, cy1, cx2, cy2, x2, y2] = d
-    .split(/[MC,\s]+/)
-    .filter(Boolean)
-    .map(Number);
-  return { x1, y1, cx1, cy1, cx2, cy2, x2, y2 };
+function boxesOverlap(a: L1Position, b: L1Position): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
 const SAMPLE_RECORDS: TopologyRecord[] = [
@@ -498,7 +493,7 @@ describe("topologyGraph", () => {
     expect(hasL2Node(model, "hdl:SyncSaga.onEvent(BetaChanged)")).toBe(true);
   });
 
-  it("stacks tall L1 context cards without vertical overlap and routes same-column edges on the right side", () => {
+  it("lays out L1 context cards without overlap, routes edges with distinct midpoints, and honours measured heights", () => {
     const makeCtx = (
       name: string,
       aggCount: number,
@@ -534,7 +529,15 @@ describe("topologyGraph", () => {
       })),
     });
 
-    // source -> hubA <-> hubB -> sink places hubA and hubB in the same middle column.
+    // Empty graph returns minimum canvas bounds without NaN/Infinity.
+    expect(layoutL1([], [])).toEqual({
+      positions: {},
+      edges: {},
+      width: 720,
+      height: 420,
+    });
+
+    // source -> hubA <-> hubB -> sink produces non-overlapping cards and routed edges.
     const records = [
       makeCtx("source", 1, 1, ["hubA"]),
       makeCtx("hubA", 5, 4, ["hubB", "sink"]),
@@ -545,38 +548,27 @@ describe("topologyGraph", () => {
     const grouped = groupCrossLinks(links);
     const layout = layoutL1(records, grouped);
 
-    const posA = layout.positions.hubA;
-    const posB = layout.positions.hubB;
-    expect(posA.x).toBe(posB.x);
-    expect(posA.h).toBeGreaterThan(250);
-    const [topPos, bottomPos] = posA.y <= posB.y ? [posA, posB] : [posB, posA];
-    expect(bottomPos.y).toBeGreaterThanOrEqual(topPos.y + topPos.h + 20);
+    const boxes = Object.values(layout.positions);
+    expect(boxes).toHaveLength(4);
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        expect(boxesOverlap(boxes[i], boxes[j])).toBe(false);
+      }
+    }
+    expect(layout.positions.hubA.h).toBeGreaterThan(250);
+    expect(layout.positions.sink.x).toBeGreaterThan(layout.positions.source.x);
 
-    const edge0 = computeL1EdgePath(posA, posB, 0, 2);
-    const edge1 = computeL1EdgePath(posB, posA, 1, 2);
-    const curve0 = pointsOf(edge0.d);
-    const curve1 = pointsOf(edge1.d);
-    // Both endpoints attach to the right edge of the cards and curve rightward (never cutting across cards).
-    expect(curve0.x1).toBe(posA.x + posA.w);
-    expect(curve0.x2).toBe(posB.x + posB.w);
-    expect(curve0.cx1).toBeGreaterThan(posA.x + posA.w);
-    expect(curve0.cx2).toBeGreaterThan(posB.x + posB.w);
-    // The two edges between the pair stay apart: their arrows start apart, their lanes and their pills too.
-    expect(curve1.x1).toBe(posB.x + posB.w);
-    expect(curve1.y1).not.toBe(curve0.y2);
-    expect(curve1.cx1).toBeGreaterThan(curve0.cx1);
-    expect(edge1.my).not.toBe(edge0.my);
-
-    // Cross-column right-going and left-going edges attach to opposite horizontal edges.
-    const srcPos = layout.positions.source;
-    const sinkPos = layout.positions.sink;
-    const rightEdge = pointsOf(computeL1EdgePath(srcPos, sinkPos, 0, 1).d);
-    expect(rightEdge.x1).toBe(srcPos.x + srcPos.w);
-    expect(rightEdge.x2).toBe(sinkPos.x);
-
-    const leftEdge = pointsOf(computeL1EdgePath(sinkPos, srcPos, 0, 1).d);
-    expect(leftEdge.x1).toBe(sinkPos.x);
-    expect(leftEdge.x2).toBe(srcPos.x + srcPos.w);
+    // Every cross-context edge has a routed SVG path and finite label anchor;
+    // bidirectional edges between hubA and hubB keep distinct midpoints.
+    for (const g of grouped) {
+      const geom = layout.edges[g.id];
+      expect(geom.d).toMatch(/^M /);
+      expect(Number.isFinite(geom.mx)).toBe(true);
+      expect(Number.isFinite(geom.my)).toBe(true);
+    }
+    const abEdge = layout.edges["hubA__hubB__derive"];
+    const baEdge = layout.edges["hubB__hubA__derive"];
+    expect(abEdge.my).not.toBe(baEdge.my);
 
     // Measured heights override estimates, and placeholder cards get compact height.
     const measured = layoutL1(records, grouped, { hubA: 420 });
@@ -588,7 +580,18 @@ describe("topologyGraph", () => {
       }),
     ).toBe(68);
 
-    // Large 17-context hub-heavy graph splits into balanced widescreen multi-columns with ultra-compact card heights.
+    // Receipt edges do not pull downstream contexts left of their callers.
+    const eshopLinks = buildCrossContextLinks(SAMPLE_RECORDS);
+    const eshopRecords = withPlaceholderContexts(SAMPLE_RECORDS, eshopLinks);
+    const eshopLayout = layoutL1(eshopRecords, groupCrossLinks(eshopLinks));
+    expect(eshopLayout.positions["eshop-ordering"].x).toBeGreaterThan(
+      eshopLayout.positions["eshop-basket"].x,
+    );
+    expect(eshopLayout.positions["eshop-inventory"].x).toBeGreaterThan(
+      eshopLayout.positions["eshop-ordering"].x,
+    );
+
+    // Large 17-context hub-heavy graph lays out without overlapping cards and keeps dense heights compact.
     const largeHubs = Array.from({ length: 11 }, (_, i) => `hub-${i}`);
     const largeRecords = [
       ...Array.from({ length: 6 }, (_, i) => makeCtx(`src-${i}`, 8, 4, [`hub-${i}`])),
@@ -599,11 +602,68 @@ describe("topologyGraph", () => {
     const largeLinks = buildCrossContextLinks(largeRecords);
     const largeGrouped = groupCrossLinks(largeLinks);
     const largeLayout = layoutL1(largeRecords, largeGrouped);
-    const uniqueCols = new Set(Object.values(largeLayout.positions).map((p) => p.x));
-    expect(uniqueCols.size).toBeGreaterThanOrEqual(5);
-    expect(largeLayout.height).toBeLessThan(1200);
-    // Ultra-compact card height cap keeps 20-aggregate contexts fitting one screen in L1.
+    const largeBoxes = Object.values(largeLayout.positions);
+    expect(largeBoxes).toHaveLength(17);
+    for (let i = 0; i < largeBoxes.length; i++) {
+      for (let j = i + 1; j < largeBoxes.length; j++) {
+        expect(boxesOverlap(largeBoxes[i], largeBoxes[j])).toBe(false);
+      }
+    }
+    const uniqueCols = new Set(largeBoxes.map((p) => p.x));
+    expect(uniqueCols.size).toBeGreaterThanOrEqual(4);
     expect(largeLayout.positions["hub-0"].h).toBeLessThan(260);
+  });
+
+  it("lays out an 8-node linear chain monotonically left-to-right with zero backward jumps", () => {
+    const chain = ["c0", "c7", "c6", "c5", "c4", "c3", "c2", "c1"];
+    const records: TopologyRecord[] = chain.map((name, i) => ({
+      service: `${name}-service`,
+      version: "1.0.0",
+      syncedAt: "100",
+      name,
+      description: null,
+      published: [],
+      aggregates: [
+        {
+          name: "item",
+          description: null,
+          commands: [],
+          events: [{ name: "Done", revision: 1, description: null }],
+          queries: [],
+          schedules: [],
+        },
+      ],
+      subscriptions:
+        i < chain.length - 1
+          ? [
+              {
+                name: `ChainSaga.step${i}`,
+                kind: "saga" as const,
+                processor: "ChainSaga",
+                fn: `step${i}`,
+                source: { context: name, aggregates: ["item"], events: ["Done"] },
+                derives: [`${chain[i + 1]}.item.Next`],
+                calls: [],
+                schedules: [],
+                rejected: null,
+                committed: null,
+                job: null,
+              },
+            ]
+          : [],
+    }));
+    const grouped = groupCrossLinks(buildCrossContextLinks(records));
+    const layout = layoutL1(records, grouped);
+
+    for (let i = 0; i < chain.length - 1; i++) {
+      const from = layout.positions[chain[i]];
+      const to = layout.positions[chain[i + 1]];
+      expect(to.x).toBeGreaterThan(from.x + from.w);
+      const edge = layout.edges[`${chain[i]}__${chain[i + 1]}__derive`];
+      expect(edge.d).toMatch(/^M /);
+      expect(edge.mx).toBeGreaterThan(from.x + from.w);
+      expect(edge.mx).toBeLessThan(to.x);
+    }
   });
 
   it("aggregates wildcard All-events subscriptions to one aggregate trunk edge and excludes them when focusing a specific command or event", () => {

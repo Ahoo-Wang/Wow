@@ -13,7 +13,6 @@
 
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  computeL1EdgePath,
   groupCrossLinks,
   groupProcessors,
   isProcessorVisible,
@@ -27,7 +26,6 @@ import {
   type CrossContextLink,
   type CrossProtocol,
   type GroupedCrossLink,
-  type L1Position,
   type TopologyFilters,
   type TopologyRecord,
 } from "./topologyGraph.ts";
@@ -125,7 +123,6 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
   onLayoutChange,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [renderedEdges, setRenderedEdges] = useState<RenderedEdge[]>([]);
   const [measuredHeights, setMeasuredHeights] = useState<Record<string, number>>({});
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [expandedAggCtxs, setExpandedAggCtxs] = useState<Set<string>>(() => new Set());
@@ -174,6 +171,32 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
     [records, grouped, measuredHeights],
   );
 
+  const renderedEdges = useMemo<RenderedEdge[]>(() => {
+    const next: RenderedEdge[] = [];
+    for (const g of grouped) {
+      const geom = layout.edges[g.id];
+      if (!geom) continue;
+      const st = EDGE_STYLE[g.protocol];
+      const items = g.links.flatMap((l) => l.items);
+      const label =
+        items.length === 1 ? `${st.icon} ${items[0]}` : `${st.icon} ${items.length}`;
+      const pillW = Math.max(76, Math.min(200, label.length * 7.5 + 18));
+      next.push({
+        group: g,
+        d: geom.d,
+        mx: geom.mx,
+        my: geom.my,
+        label,
+        pillW,
+        color: st.color,
+        width: st.width,
+        dash: st.dash,
+        marker: st.marker,
+      });
+    }
+    return next;
+  }, [grouped, layout.edges]);
+
   const { activeCtxSet, activeEdgeSet } = useMemo(() => {
     if (selection?.type === "context") {
       if (!records.some((r) => r.name === selection.id)) {
@@ -206,25 +229,17 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
     const container = containerRef.current;
     if (!container) return;
 
-    const compute = () => {
-      const boxes: Record<string, L1Position> = {};
+    const measure = () => {
       const nextHeights: Record<string, number> = {};
       for (const r of records) {
         const el = container.querySelector<HTMLElement>(
           `[data-l1-ctx="${CSS.escape(r.name)}"]`,
         );
-        const pos = layout.positions[r.name];
-        if (!el || !pos) continue;
+        if (!el) continue;
         const measuredH = el.offsetHeight;
         if (measuredH > 0) {
           nextHeights[r.name] = measuredH;
         }
-        boxes[r.name] = {
-          x: pos.x,
-          y: pos.y,
-          w: el.offsetWidth || pos.w,
-          h: measuredH || pos.h,
-        };
       }
 
       setMeasuredHeights((prev) => {
@@ -240,70 +255,21 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
         return nextHeights;
       });
 
-      const pairBuckets = new Map<string, GroupedCrossLink[]>();
-      for (const g of grouped) {
-        const key = [g.fromContext, g.toContext].sort().join("|");
-        const list = pairBuckets.get(key) ?? [];
-        list.push(g);
-        pairBuckets.set(key, list);
-      }
-
-      const next: RenderedEdge[] = [];
-      const colLaneCounters = new Map<number, number>();
-      for (const bucket of pairBuckets.values()) {
-        bucket.forEach((g, idx) => {
-          const from = boxes[g.fromContext];
-          const to = boxes[g.toContext];
-          if (!from || !to) return;
-
-          const sameCol = Math.abs(from.x - to.x) < 1;
-          let sameColLane = idx;
-          if (sameCol) {
-            const colKey = Math.round(from.x);
-            sameColLane = colLaneCounters.get(colKey) ?? 0;
-            colLaneCounters.set(colKey, sameColLane + 1);
-          }
-
-          const geom = computeL1EdgePath(from, to, idx, bucket.length, sameColLane);
-          const st = EDGE_STYLE[g.protocol];
-          const items = g.links.flatMap((l) => l.items);
-          const label =
-            items.length === 1
-              ? `${st.icon} ${items[0]}`
-              : `${st.icon} ${items.length}`;
-          const pillW = Math.max(76, Math.min(200, label.length * 7.5 + 18));
-
-          next.push({
-            group: g,
-            d: geom.d,
-            mx: geom.mx,
-            my: geom.my,
-            label,
-            pillW,
-            color: st.color,
-            width: st.width,
-            dash: st.dash,
-            marker: st.marker,
-          });
-        });
-      }
-
-      setRenderedEdges(next);
       onLayoutChange?.({ w: layout.width, h: layout.height });
     };
 
-    compute();
+    measure();
 
     if (typeof ResizeObserver === "undefined") return;
     let rafId: number | null = null;
-    const scheduleCompute = () => {
+    const scheduleMeasure = () => {
       if (rafId !== null) return;
       rafId = requestAnimationFrame(() => {
         rafId = null;
-        compute();
+        measure();
       });
     };
-    const observer = new ResizeObserver(scheduleCompute);
+    const observer = new ResizeObserver(scheduleMeasure);
     observer.observe(container);
     container.querySelectorAll<HTMLElement>("[data-l1-ctx]").forEach((el) => {
       observer.observe(el);
@@ -312,7 +278,7 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
       if (rafId !== null) cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [records, grouped, layout, filters, onLayoutChange, expandedAggCtxs, expandedProcCtxs]);
+  }, [records, layout, onLayoutChange, expandedAggCtxs, expandedProcCtxs]);
 
   const dense = renderedEdges.length > 14;
   const edgeStateOf = (edge: RenderedEdge) => {

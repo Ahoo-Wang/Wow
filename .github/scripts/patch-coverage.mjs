@@ -9,6 +9,7 @@ import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { scopes } from './ci-scope.mjs';
+import { globRegExp } from './glob.mjs';
 
 // A pull request's patch coverage from its own run's reports, the coverage
 // part of ci.yml's merge signal (the patch-coverage job writes the verdict,
@@ -79,28 +80,8 @@ export function ignorePatterns(codecovYaml) {
   );
   if (!block) return [];
   return [...block[1].matchAll(/^[ \t]+-\s*["']?([^"'#\s]+)["']?/gm)].map(
-    ([, glob]) => new RegExp(`^${globSource(glob)}$`),
+    ([, glob]) => globRegExp(glob, { exact: true }),
   );
-}
-
-/** A glob as a regular expression's source: `**\/` zero or more segments, `**` any path, `*` within a segment. */
-function globSource(glob) {
-  let source = '';
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === '*' && glob[i + 1] === '*') {
-      if ((i === 0 || glob[i - 1] === '/') && glob[i + 2] === '/') {
-        source += '(?:.*/)?';
-        i += 2;
-      } else {
-        source += '.*';
-        i++;
-      }
-    } else if (c === '*') source += '[^/]*';
-    else if (c === '?') source += '[^/]';
-    else source += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  }
-  return source;
 }
 
 const DIFF_ESCAPES = {

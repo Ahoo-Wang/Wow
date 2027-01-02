@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { globRegExp } from './glob.mjs';
 
 // Keeps the repository free of leftovers that nothing reads: version catalog
 // entries no build script uses, ignore and labeler entries that name paths no
@@ -91,26 +92,6 @@ export function unusedCatalogEntries(toml, scripts) {
   return entries.map(key).filter(entry => !used.has(entry));
 }
 
-/** A gitignore-style glob as a regular expression over a whole path. */
-function globRegExp(glob) {
-  let source = '';
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === '*' && glob[i + 1] === '*') {
-      if ((i === 0 || glob[i - 1] === '/') && glob[i + 2] === '/') {
-        source += '(?:.*/)?';
-        i += 2;
-      } else {
-        source += '.*';
-        i++;
-      }
-    } else if (c === '*') source += '[^/]*';
-    else if (c === '?') source += '[^/]';
-    else source += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  }
-  return new RegExp(`^${source}`);
-}
-
 const hasGlob = segment => /[*?[]/.test(segment);
 
 /**
@@ -130,9 +111,7 @@ export function concretePath(pattern) {
 
 const matches = (files, path) => {
   const pattern = globRegExp(path);
-  return files.some(
-    file => pattern.test(file) && /^(\/|$)/.test(file.replace(pattern, '')),
-  );
+  return files.some(file => pattern.test(file));
 };
 
 /**

@@ -15,6 +15,7 @@ import {
   ARTIFACT_EXCEPTIONS,
   abiNames,
   artifactProblems,
+  blocks,
   isSampled,
   knownArtifacts,
   protocolSampleProblems,
@@ -400,6 +401,8 @@ test('a JSON dot-path sample preserves exact decimal scales and formats cleanly'
     page('[', '  {', '    "k": "v"', '  }', ']'),
   );
   assert.equal(sampleText(json, 'log_stream_write.missing'), undefined);
+  assert.equal(sampleText('{"a": bogus}', 'a'), undefined);
+  assert.equal(sampleText('{"a": 1}', 'toString'), undefined);
 });
 
 test('syncSamples rewrites drifted sample blocks from their live sources and leaves fragments alone', () => {
@@ -567,5 +570,65 @@ test('protocolSampleProblems dynamically discovers new log samples and fails whe
       ),
     ),
     problems.join('\n'),
+  );
+});
+
+test('blocks recognizes indented fences, tilde fences, longer closing fences, and nested fences', () => {
+  const md = page(
+    '- List item:',
+    '',
+    '  ```yaml',
+    '  wow:',
+    '    backend: postgres',
+    '  ````',
+    '',
+    '~~~kotlin',
+    'import me.ahoo.wow.Gone',
+    '~~~~',
+    '',
+    '````md',
+    '```kotlin',
+    'inner',
+    '```',
+    '````',
+    '',
+    'Inline ```not-a-fence``` stays prose.',
+  );
+  assert.deepEqual(
+    blocks(md).map(({ line, info, body }) => ({ line, info, body })),
+    [
+      { line: 3, info: 'yaml', body: 'wow:\n  backend: postgres' },
+      { line: 8, info: 'kotlin', body: 'import me.ahoo.wow.Gone' },
+      { line: 12, info: 'md', body: '```kotlin\ninner\n```' },
+    ],
+  );
+  const declared = () => false;
+  assert.equal(
+    sampleProblems('p.md', md, root, declared).some(p =>
+      p.includes('p.md:8: me.ahoo.wow.Gone is not in the ABI dump'),
+    ),
+    true,
+  );
+  // Indented sample comment + indented fence sync cleanly while preserving indentation.
+  const indentedSample = page(
+    '- Step:',
+    '',
+    '  <!-- sample: src/Account.kt#open -->',
+    '  ```kotlin',
+    '  stale()',
+    '  ```',
+  );
+  assert.equal(
+    syncSamples(indentedSample, root),
+    page(
+      '- Step:',
+      '',
+      '  <!-- sample: src/Account.kt#open -->',
+      '  ```kotlin',
+      '  fun open() {',
+      '      state = OPEN',
+      '  }',
+      '  ```',
+    ),
   );
 });

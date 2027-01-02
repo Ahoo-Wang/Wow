@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import {DefaultTheme} from "vitepress/types/default-theme";
+import type {DefaultTheme} from "vitepress/types/default-theme";
 
 // Guides first (Client, View Engine, AI Tools), followed by collapsed package references.
 const viewEngineGuides: DefaultTheme.SidebarItem = {

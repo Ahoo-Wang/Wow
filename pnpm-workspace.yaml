@@ -65,6 +65,7 @@ catalog:
   commander: ^14.0.3
   culori: ^4.0.2
   d3-random: ^3.0.2
+  '@dagrejs/dagre': ^3.1.5
   dayjs: ^1.11.23
   dequal: ^2.0.3
   '@dnd-kit/dom': 0.5.4
