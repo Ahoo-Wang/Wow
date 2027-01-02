@@ -392,7 +392,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         if (parkingId != null && entry?.parkingId != parkingId) {
             return null
         }
-        val settled = settleParked(target, parked, transition)
+        val settled = settleParked(target, parked, parkingId, transition)
         val outcome = entry?.let { release(it, now) } ?: ReleaseOutcome.ABSENT
         return when {
             settled > 0 || outcome == ReleaseOutcome.RESOLVED -> settled
@@ -404,12 +404,14 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
     /**
      * Settles [parked] with [transition]; if any loaded `PARKING` row lost its conditional write (for instance because
      * the parking worker finished `PARKING -> PARKED` or reclaimed `PARKING -> PARKING` between read and settle),
-     * re-reads and settles only matching rows of the exact same `(id, slot, attempts)` so a newly parked slot is never
-     * affected.
+     * re-reads the parked timers, re-verifies [parkingId] on the ledger entry so a concurrent retry and re-park under
+     * another `parkingId` is never settled (#7422, #8949), and settles only matching rows of the same
+     * `(id, slot, attempts)`.
      */
     private suspend fun settleParked(
         target: AggregateRef,
         parked: List<Timer>,
+        parkingId: String?,
         transition: (Timer) -> Timer,
     ): Int {
         if (parked.isEmpty()) return 0
@@ -420,6 +422,11 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             val identities = missedParking.mapTo(HashSet()) { Triple(it.id, it.slot, it.attempts) }
             val moved = parkedTimersOf(target).filter { Triple(it.id, it.slot, it.attempts) in identities }
             if (moved.isNotEmpty()) {
+                if (parkingId != null &&
+                    runner.ledger.parked(runner.parkedSubscription, target)?.parkingId != parkingId
+                ) {
+                    return settled
+                }
                 settled += runner.store.settle(moved.map { TimerChange(it, transition(it)) }).count { it }
             }
         }

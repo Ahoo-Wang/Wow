@@ -27,9 +27,11 @@ import kotlin.time.Duration.Companion.milliseconds
  * could read whose slot is due: in the wheel, being sent, waiting for retry backoff (including backoffs beyond the
  * lookahead), or missed on claim/settle until sent, parked, cancelled, or expired.
  *
- * Only a timer past [TimerOptions.expiresAfter], which the application asked not to send, is excluded: it is
- * cancelled, or moved on to its next slot, not sent late. After a restart or partition hand-off, a timer whose retry
- * backoff exceeds [TimerOptions.lookahead] enters the gauge once its retry approaches the lookahead window.
+ * Only timers past [TimerOptions.expiresAfter] (which the application asked not to send: cancelled, or moved on to
+ * their next slot, not sent late) and timers in [TimerStatus.PARKING] (waiting to finish parking after exhausting
+ * attempts: their command is not sent again, and a failing ledger surfaces in `loops` health as `parks of <context>`)
+ * are excluded. After a restart or partition hand-off, a timer whose retry backoff exceeds [TimerOptions.lookahead]
+ * enters the gauge once its retry approaches the lookahead window.
  */
 internal fun TimerRunner.overdue(now: Long = clock.millis()): Duration? {
     if (partitions.isEmpty()) {
