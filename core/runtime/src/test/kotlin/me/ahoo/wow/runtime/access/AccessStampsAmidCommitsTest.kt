@@ -207,7 +207,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         private val codec = EventCodec()
         private val kernel = Kernel(log, codec = codec, snapshots = snapshots)
         val leases = InMemoryLeaseStore()
-        val walking = AccessWalking(
+        val walking = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",
@@ -544,6 +544,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                     it.walked.assert().describedAs(lostAt).isEqualTo(0)
                     it.completed.assert().describedAs(lostAt).isFalse()
                 }
+                service.walking.membership.heartbeat()
                 service.walking.maintain()
                 service.log.accessWalks.walk(type)!!.completed.assert().describedAs(lostAt).isTrue()
                 service.holds("d-1", "sales", "sales", "sales")

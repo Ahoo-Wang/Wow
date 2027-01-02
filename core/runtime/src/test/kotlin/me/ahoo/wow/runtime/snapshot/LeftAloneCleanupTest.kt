@@ -72,7 +72,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
     @Test
     fun `epoch advance or generation renewal under same model clears leftAlone and waits immediately`(): Unit =
         runBlocking {
-            val n = Node("n", older).also { it.maintenance.prepare() }
+            val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
             val ref = placed("a")
             leftIncomplete(ref)
 
@@ -104,7 +104,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
         Unit = runBlocking {
         val options = SnapshotOptions(rebuildPageSize = 1, rebuildMaxPages = 1)
         val nodes = listOf("n", "m").associateWith { Node(it, older, options) }
-        nodes.values.forEach { it.maintenance.prepare() }
+        nodes.values.forEach { it.maintenance.prepareWithMembership() }
         val refs = listOf("a", "b", "c").map { placed(it) }
         refs.forEach { leftIncomplete(it) }
         val turns = nodes.map { (name, node) -> node to nodes.keys.single { it != name } }
@@ -153,7 +153,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
                 ): List<Lease> = if (lost) emptyList() else leases.renew(group, partitions, owner, ttl)
             }
             val n = Node("n", older, SnapshotOptions(rebuildPageSize = 1), leases = losing)
-            n.maintenance.prepare()
+            n.maintenance.prepareWithMembership()
             val refs = listOf("a", "b").map { placed(it) }
             refs.forEach { leftIncomplete(it) }
 
@@ -173,7 +173,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
     fun `another node's seal clears leftAlone and keeps the wait, which an epoch advance ends`(): Unit = runBlocking {
         val n = Node("n", older)
         val n1 = Node("n1", newer)
-        listOf(n, n1).forEach { it.maintenance.prepare() }
+        listOf(n, n1).forEach { it.maintenance.prepareWithMembership() }
         leftIncomplete(placed("a"))
         n.round()
         n.maintenance.leftAlone().single().wait.assert().isEqualTo(RebuildWaits.FIRST)
@@ -222,7 +222,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
                 }
             }
         }
-        val n = Node("n", older, store = sealing).also { it.maintenance.prepare() }
+        val n = Node("n", older, store = sealing).also { it.maintenance.prepareWithMembership() }
         val ref = placed("a")
         leftIncomplete(ref)
 
@@ -234,7 +234,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
 
     @Test
     fun `a rebuild request that finds the table renewed clears leftAlone and the wait`(): Unit = runBlocking {
-        val n = Node("n", older).also { it.maintenance.prepare() }
+        val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
         val ref = placed("a")
         leftIncomplete(ref)
         n.round()
@@ -255,7 +255,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
     fun `leftAlone clears on table removal and foreign claim`(): Unit = runBlocking {
         val ref = placed("a")
 
-        val removedNode = Node("n-rem", older).also { it.maintenance.prepare() }
+        val removedNode = Node("n-rem", older).also { it.maintenance.prepareWithMembership() }
         leftIncomplete(ref)
         removedNode.round()
         removedNode.maintenance.leftAlone().assert().hasSize(1)
@@ -264,7 +264,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
         removedNode.maintenance.leftAlone().assert().isEmpty()
         store.removed = false
 
-        val foreignNode = Node("n-for", older).also { it.maintenance.prepare() }
+        val foreignNode = Node("n-for", older).also { it.maintenance.prepareWithMembership() }
         leftIncomplete(placed("b"))
         foreignNode.round()
         foreignNode.maintenance.leftAlone().assert().hasSize(1)
@@ -304,7 +304,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
                 }
             }
         }
-        val maintenance = SnapshotMaintenance(
+        val maintenance = snapshotMaintenanceWithMembership(
             TYPE.context,
             GROUP,
             "n-vanish",
@@ -317,7 +317,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
             listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), ledger)),
             time = time,
         )
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         leftIncomplete(ref)
         maintenance.maintain()
         maintenance.leftAlone().assert().hasSize(1)
@@ -340,7 +340,7 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
                 return leases.release(group, partition, owner)
             }
         }
-        val stopping = SnapshotMaintenance(
+        val stopping = snapshotMaintenanceWithMembership(
             TYPE.context,
             GROUP,
             "n-stop",
@@ -353,20 +353,20 @@ class LeftAloneCleanupTest : IncompleteSnapshotFixtures() {
             listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), ledger)),
             time = time,
         )
-        stopping.prepare()
+        stopping.prepareWithMembership()
         leftIncomplete(ref)
         stopping.maintain()
         stopping.leftAlone().assert().hasSize(1)
 
         failRelease = true
-        assertThrows<StorageUnavailableException> { stopping.stop() }
+        assertThrows<StorageUnavailableException> { stopping.stopWithMembership() }
         stopping.leftAlone().assert().isEmpty()
     }
 
     @Test
     fun `leaveAlone log caps displayed fields to 5 names when more than 5 distinct fields are left out`(): Unit =
         runBlocking {
-            val n = Node("n", older).also { it.maintenance.prepare() }
+            val n = Node("n", older).also { it.maintenance.prepareWithMembership() }
             val ref = placed("many-fields", 0, by = older)
             val stream = log.read(ref).let { flow ->
                 val list = mutableListOf<me.ahoo.wow.spi.log.EventStreamRecord>()

@@ -131,7 +131,6 @@ internal class SnapshotAssembly(
         leases: LeaseStore,
         progress: List<LogProgress>,
         options: SnapshotOptions,
-        address: () -> String,
         skipsFor: (subscriptionName: String) -> MaintenanceSkips,
         membership: ModelMembership,
     ): SnapshotMaintenance? = targets?.takeIf { snapshotted.isNotEmpty() }?.let {
@@ -139,8 +138,8 @@ internal class SnapshotAssembly(
             skipsFor(MaintenanceSkips.snapshotRewriteOf(store, it.default))
         }
         SnapshotMaintenance(
-            context, group, node, snapshotted, it, kernel, codec, log, leases, progress, options, address,
-            gate, skips, refreshes = refreshes, membership = membership, epochs = epochs, ownsMembership = false,
+            context, group, node, snapshotted, it, kernel, codec, log, leases, progress, membership, options,
+            gate, skips, refreshes = refreshes, epochs = epochs,
             backfillThrottle = throttleOf(options), subscriptionBackfilling = subscriptionBackfilling,
             rejectedIn = ::rejectedIn, observer = observer,
         )

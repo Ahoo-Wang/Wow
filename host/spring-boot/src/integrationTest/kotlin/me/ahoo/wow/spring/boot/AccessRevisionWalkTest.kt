@@ -31,6 +31,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.postgres.PostgresEventLog
 import me.ahoo.wow.runtime.access.AccessStampOptions
 import me.ahoo.wow.runtime.access.AccessWalking
+import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.containers.WowContainers
@@ -75,17 +76,26 @@ abstract class AccessRevisionWalkSpec {
      * [AccessStampOptions.interval] sets for one `maintain()` never passes, so a walk ends with its last page, never
      * because a loaded machine was slow.
      */
-    private fun walking(log: EventLog, model: AggregateModel<*>) = AccessWalking(
-        "office",
-        LeaseGroup.of("service", "office"),
-        "n-1",
-        listOf(model),
-        Kernel(log),
-        { log },
-        InMemoryLeaseStore(),
-        AccessStampOptions(walkBatch = 10, walkRate = 1_000_000, interval = 1.seconds),
-        time = TestTimeSource(),
-    )
+    private suspend fun walking(log: EventLog, model: AggregateModel<*>): AccessWalking {
+        val group = LeaseGroup.of("service", "office")
+        val leases = InMemoryLeaseStore()
+        val options = AccessStampOptions(walkBatch = 10, walkRate = 1_000_000, interval = 1.seconds)
+        val time = TestTimeSource()
+        val membership = ModelMembership(group, "n-1", listOf(model), leases, options.memberTtl, time = time)
+        membership.heartbeat()
+        return AccessWalking(
+            "office",
+            group,
+            "n-1",
+            listOf(model),
+            Kernel(log),
+            { log },
+            leases,
+            membership,
+            options,
+            time = time,
+        )
+    }
 
     private suspend fun departments(log: EventLog, id: String): List<Any?> =
         log.read(type.ref("tenant", id)).toList().map { it.access?.get("department") }

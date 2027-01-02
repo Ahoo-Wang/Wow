@@ -54,6 +54,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -80,7 +81,7 @@ class PartialStateWalkTest : AccessWalkingFixtures() {
     private val log = InMemoryEventLog(partitions = 1)
     private val ledger = InMemoryFailureLedger()
 
-    private fun walkingOn(served: AggregateModel<*>, leases: LeaseStore = InMemoryLeaseStore()) = AccessWalking(
+    private fun walkingOn(served: AggregateModel<*>, leases: LeaseStore = InMemoryLeaseStore()) = accessWalkingWithMembership(
         "office",
         LeaseGroup.of("service", "office"),
         if (served === model) "n-1" else "n-2",
@@ -169,7 +170,7 @@ class PartialStateWalkTest : AccessWalkingFixtures() {
             walking.walks().getValue(type).completed.assert().isFalse()
             history(log, "d-1").assert().isEqualTo(listOf(null))
             // A node that stops forgets its waits.
-            walking.stop()
+            walking.stopWithMembership()
             walking.maintain()
             walking.walks().getValue(type).walked.assert().isEqualTo(0)
         }
@@ -287,7 +288,7 @@ class PartialStateWalkTest : AccessWalkingFixtures() {
                 }
         }
 
-        private fun node(id: String, served: AggregateModel<*>, over: EventLog) = AccessWalking(
+        private fun node(id: String, served: AggregateModel<*>, over: EventLog) = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             id,
@@ -295,7 +296,7 @@ class PartialStateWalkTest : AccessWalkingFixtures() {
             Kernel(over),
             { over },
             leases,
-            AccessStampOptions(walkBatch = 1, walkRate = 1_000_000, interval = 1.seconds),
+            AccessStampOptions(walkBatch = 1, walkRate = 1_000_000, interval = 1.seconds, memberTtl = 24.hours),
             observer = observer,
             time = walkTime,
         )

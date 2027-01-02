@@ -84,7 +84,7 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
         gate: ReplayGate,
         options: AccessStampOptions = this.options,
         time: TimeSource = walkTime,
-    ) = AccessWalking(
+    ) = accessWalkingWithMembership(
         "office",
         LeaseGroup.of("service", "office"),
         "n-1",

@@ -33,6 +33,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.access.AccessStampOptions
 import me.ahoo.wow.runtime.access.AccessWalking
+import me.ahoo.wow.runtime.access.accessWalkingWithMembership
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.snapshot.RebuiltSnapshots
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -160,7 +161,7 @@ class StreamingHistoryCallersTest {
         }
 
         val m = model { atEvolve += emitted.get() }
-        val walking = AccessWalking(
+        val walking = accessWalkingWithMembership(
             context = "office",
             group = LeaseGroup.of("service", "office"),
             node = "n-1",
@@ -169,6 +170,7 @@ class StreamingHistoryCallersTest {
             logOf = { streamingLog },
             leases = InMemoryLeaseStore(),
             options = AccessStampOptions(),
+            heartbeat = true,
         )
 
         val stamped = checkNotNull(walking.stampCurrent(m, ref, Cause.CATCH_UP))
@@ -190,7 +192,7 @@ class StreamingHistoryCallersTest {
                 ): T = block(ClaimedLog.of(self, this, type, walk(type)))
             }
         }
-        val offlineWalking = AccessWalking(
+        val offlineWalking = accessWalkingWithMembership(
             context = "office",
             group = LeaseGroup.of("service", "office"),
             node = "n-1",
@@ -199,6 +201,7 @@ class StreamingHistoryCallersTest {
             logOf = { offlineLog },
             leases = InMemoryLeaseStore(),
             options = AccessStampOptions(),
+            heartbeat = true,
         )
         assertThrows<StorageUnavailableException> {
             runBlocking { offlineWalking.stampCurrent(m, ref, Cause.CATCH_UP) }

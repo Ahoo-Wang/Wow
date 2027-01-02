@@ -71,7 +71,7 @@ class AccessWalkGapTest : AccessWalkingFixtures() {
         }
     }
 
-    private fun walkingWithSkips(log: EventLog, skips: Boolean = true) = AccessWalking(
+    private fun walkingWithSkips(log: EventLog, skips: Boolean = true) = accessWalkingWithMembership(
         "office",
         LeaseGroup.of("service", "office"),
         "n-1",
@@ -114,7 +114,7 @@ class AccessWalkGapTest : AccessWalkingFixtures() {
             unstamped(backing, listOf("c"), "legal")
             val full = backing.read(broken).toList()
             val log = BrokenWalkLog(backing, broken, override = transform(full))
-            val walking = AccessWalking(
+            val walking = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-1",

@@ -119,7 +119,7 @@ class SnapshotRewriteSkipsTest {
         store: SnapshotStore,
         skips: Boolean = true,
         with: MaintenanceSkips? = null,
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         "node",
@@ -163,7 +163,7 @@ class SnapshotRewriteSkipsTest {
             val store = InMemorySnapshotStore()
             val (a, b, c) = stored(store)
             val maintenance = maintenance(model(2, poisoned = true), store)
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
             // Caught up with the log: what keeps the type rebuilding is the table's rebuild alone.
             store.table(type)!!.let { store.replace(type, it, it.filled()).assert().isTrue() }
             maintenance.rebuilding(type).assert().isTrue()
@@ -192,7 +192,7 @@ class SnapshotRewriteSkipsTest {
             val (a, b, c) = stored(store)
             val maintenance = maintenance(model(2, poisoned = true), store)
             maintenance.membership.heartbeat()
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
             maintenance.rebuildSubscription.handle(SubscribedEntry(rebuildRequest("b", "c"), null, emptyList()))
             store.load(c)!!.stateRevision.assert().isEqualTo(2)
             store.load(b)!!.stateRevision.assert().isEqualTo(1)
@@ -207,7 +207,7 @@ class SnapshotRewriteSkipsTest {
         val store = InMemorySnapshotStore()
         val (a, b, c) = stored(store)
         val maintenance = maintenance(model(2, poisoned = true, error = true), store)
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         store.table(type)!!.let { store.replace(type, it, it.filled()).assert().isTrue() }
 
         maintenance.maintain()
@@ -226,7 +226,7 @@ class SnapshotRewriteSkipsTest {
             val store = Faulty()
             val (_, b) = stored(store)
             val maintenance = maintenance(model(2), store)
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
             store.failure = StorageUnavailableException("The snapshot store is down.")
 
             assertThrows<RoundFailure> { runBlocking { maintenance.maintain() } }.cause.assert()
@@ -249,7 +249,7 @@ class SnapshotRewriteSkipsTest {
             val (_, b) = stored(store)
             maintenance(model(2, poisoned = true), store).apply {
                 membership.heartbeat()
-                prepare()
+                prepareWithMembership()
             }.maintain()
 
             maintenance(model(2, poisoned = true), store).apply { membership.heartbeat() }
@@ -273,7 +273,7 @@ class SnapshotRewriteSkipsTest {
         val (_, b) = stored(store)
         maintenance(model(2, poisoned = true), store).apply {
             membership.heartbeat()
-            prepare()
+            prepareWithMembership()
         }.maintain()
 
         maintenance(model(1), store).apply { membership.heartbeat() }
@@ -293,7 +293,7 @@ class SnapshotRewriteSkipsTest {
             val store = InMemorySnapshotStore()
             val (_, b) = stored(store)
             val maintenance = maintenance(model(2, poisoned = true), store)
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
             maintenance.maintain()
 
             checkNotNull(maintenance.skips[SnapshotTargets.DEFAULT_STORE]).skip(b).assert().isTrue()
@@ -311,7 +311,7 @@ class SnapshotRewriteSkipsTest {
         val ghost = SnapshotRecord(type.ref("tenant", "ghost"), 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
         store.save(ghost)
         val maintenance = maintenance(model(2), store)
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
 
         maintenance.maintain()
 
@@ -329,7 +329,7 @@ class SnapshotRewriteSkipsTest {
             store.save(ghost)
             val unledgered = MaintenanceSkips(CONTEXT, Work.SNAPSHOT_REWRITE, { null })
             val maintenance = maintenance(model(2), store, skips = false, with = unledgered)
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
 
             maintenance.maintain()
 
@@ -356,7 +356,7 @@ class SnapshotRewriteSkipsTest {
         val (a, b, c) = stored(store)
         val maintenance = maintenance(model(2, poisoned = true), store, skips = false)
         maintenance.membership.heartbeat()
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         maintenance.rebuildSubscription.handle(SubscribedEntry(rebuildRequest("a"), null, emptyList()))
         store.load(a)!!.stateRevision.assert().isEqualTo(2)
         // Nowhere to park it: the request fails as it did, and its subscription retries and parks it.
@@ -400,7 +400,7 @@ class SnapshotRewriteSkipsTest {
             "main" to skipsOf(Work.SNAPSHOT_REWRITE, MaintenanceSkips.snapshotRewriteOf("main", "main")),
             "search" to skipsOf(Work.SNAPSHOT_REWRITE, MaintenanceSkips.snapshotRewriteOf("search", "main")),
         )
-        val maintenance = SnapshotMaintenance(
+        val maintenance = snapshotMaintenanceWithMembership(
             CONTEXT,
             GROUP,
             "node",
@@ -415,7 +415,7 @@ class SnapshotRewriteSkipsTest {
             skips = skipsByStore,
         )
         maintenance.membership.heartbeat()
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         searchStore.memory.table(type)!!.let { searchStore.memory.replace(type, it, it.filled()) }
         mainStore.table(type)!!.let { mainStore.replace(type, it, it.filled()) }
 
@@ -446,7 +446,7 @@ class SnapshotRewriteSkipsTest {
             val store = InMemorySnapshotStore()
             stored(store)
             val maintenance = maintenance(model(2, poisoned = true), store, skips = false)
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
 
             assertThrows<RoundFailure> { runBlocking { maintenance.maintain() } }.cause.assert()
                 .isInstanceOf(UnreplayableHistoryException::class.java)

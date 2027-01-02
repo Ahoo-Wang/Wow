@@ -110,7 +110,7 @@ class SnapshotRewriteGapTest {
         store: SnapshotStore,
         skipsLedger: InMemoryFailureLedger = ledger,
         skips: Boolean = true,
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         "node",
@@ -184,7 +184,7 @@ class SnapshotRewriteGapTest {
             val full = backing.read(b).toList()
             val log = BrokenEventLog(backing, b, override = transform(full))
             val maintenance = maintenance(log, model(2), store, skipsLedger = runLedger)
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
             store.table(type)!!.let { store.replace(type, it, it.filled()).assert().isTrue() }
 
             maintenance.maintain()
@@ -216,7 +216,7 @@ class SnapshotRewriteGapTest {
             val log = BrokenEventLog(backing, broken, override = listOf(full[0], full[2]))
             val maintenance = maintenance(log, model(2), store)
             maintenance.membership.heartbeat()
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
             store.table(type)!!.let { store.replace(type, it, it.filled()).assert().isTrue() }
             maintenance.maintain()
 
@@ -247,7 +247,7 @@ class SnapshotRewriteGapTest {
             val log = BrokenEventLog(backing, b, override = listOf(full[0], full[2]))
             val maintenance = maintenance(log, model(2), store)
             maintenance.membership.heartbeat()
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
 
             maintenance.rebuildSubscription.handle(SubscribedEntry(rebuildRequest("b", "c"), null, emptyList()))
 
@@ -258,7 +258,7 @@ class SnapshotRewriteGapTest {
             // Without skips, a rebuild request throws UnreplayableHistoryException directly.
             val withoutSkips = maintenance(log, model(2), store, skips = false).apply {
                 membership.heartbeat()
-                prepare()
+                prepareWithMembership()
             }
             assertThrows<UnreplayableHistoryException> { runBlocking { withoutSkips.rebuildForTest(b) } }
         }
@@ -270,7 +270,7 @@ class SnapshotRewriteGapTest {
         val ghost = SnapshotRecord(type.ref("tenant", "ghost"), 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
         store.save(ghost)
         val maintenance = maintenance(backing, model(2), store)
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
 
         maintenance.maintain()
 

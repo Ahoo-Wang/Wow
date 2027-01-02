@@ -75,7 +75,7 @@ class SnapshotWritersGuardsTest {
         own: String = default,
         copy: String? = null,
         progress: List<LogProgress> = listOf(LogProgress(GROUP, log, checkpoints, ledger)),
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         name,
@@ -119,7 +119,7 @@ class SnapshotWritersGuardsTest {
     private suspend fun table(store: String): SnapshotTable = checkNotNull(stores.getValue(store).rebuilds.table(type))
 
     private suspend fun runNode(maintenance: SnapshotMaintenance, vararg subscriptions: String) {
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         subscriptions.forEach { atHeads(it) }
         repeat(2) { maintenance.maintain() }
         maintenance.membership.leave()
@@ -130,7 +130,7 @@ class SnapshotWritersGuardsTest {
         runBlocking {
             commit()
             val old = node("old-1", default = "a", copy = "b")
-            old.prepare()
+            old.prepareWithMembership()
             atHeads(SNAPSHOT)
             atHeads("$SNAPSHOT:b")
             repeat(2) { old.maintain() }
@@ -138,7 +138,7 @@ class SnapshotWritersGuardsTest {
 
             // New node promotes `b` to default while `old-1` is still live: seeded at heads, yet cannot mark yet.
             val promoted = node("new-1", default = "b")
-            promoted.prepare().map { it.name }.assert().containsExactly("wow.snapshot:b#counter@2")
+            promoted.prepareWithMembership().map { it.name }.assert().containsExactly("wow.snapshot:b#counter@2")
             promoted.rebuilding(type).assert().isTrue()
             repeat(2) { promoted.maintain() }
             table("b").backfilled.assert().isFalse()
@@ -160,14 +160,14 @@ class SnapshotWritersGuardsTest {
         runBlocking {
             commit()
             val old = node("old-1", default = "a")
-            old.prepare()
+            old.prepareWithMembership()
             atHeads(SNAPSHOT)
             repeat(2) { old.maintain() }
 
             // Rolling restart adds copy `b` while `old-1` is still live: `firstFill` chooses BACKFILL even though
             // `wow.snapshot:b` has no checkpoints yet.
             val rolling = node("new-1", default = "a", copy = "b")
-            rolling.prepare().map { it.name }.assert().containsExactly("wow.snapshot:b#counter")
+            rolling.prepareWithMembership().map { it.name }.assert().containsExactly("wow.snapshot:b#counter")
             old.membership.leave()
 
             // Backfill reaches heads first while `wow.snapshot:b` is still behind: table must stay rebuilding.
@@ -193,14 +193,14 @@ class SnapshotWritersGuardsTest {
             table("a").backfilled.assert().isTrue()
 
             val onB = node("n-2", default = "b")
-            onB.prepare()
+            onB.prepareWithMembership()
             atHeads(SNAPSHOT)
             atHeads("wow.snapshot:b#counter")
             repeat(2) { onB.maintain() }
 
             // Return to `a` while `onB` is still alive: even after catching up the non-empty partition, cannot mark.
             val back = node("n-3", default = "a")
-            back.prepare().map { it.name }.assert().containsExactly("wow.snapshot:a#counter@2")
+            back.prepareWithMembership().map { it.name }.assert().containsExactly("wow.snapshot:a#counter@2")
             atHeads("wow.snapshot:a#counter@2")
             repeat(2) { back.maintain() }
             table("a").backfilled.assert().isFalse()
@@ -216,10 +216,10 @@ class SnapshotWritersGuardsTest {
     fun `first claim on an empty log beside another store config uses backfill and does not mark at once`(): Unit =
         runBlocking {
             val onA = node("n-1", default = "a")
-            onA.prepare()
+            onA.prepareWithMembership()
 
             val onB = node("n-2", default = "b")
-            onB.prepare().map { it.name }.assert().containsExactly("wow.snapshot:b#counter")
+            onB.prepareWithMembership().map { it.name }.assert().containsExactly("wow.snapshot:b#counter")
             table("b").fill.assert().isEqualTo(SnapshotFill.BACKFILL)
             table("b").backfilled.assert().isFalse()
             onB.rebuilding(type).assert().isTrue()
@@ -243,7 +243,7 @@ class SnapshotWritersGuardsTest {
 
             // Return to `a` via `.snapshot.store = a` while default stays `b`: `wow.snapshot:a` has no checkpoints.
             val backOwn = node("n-3", default = "b", own = "a")
-            backOwn.prepare().assert().isEmpty()
+            backOwn.prepareWithMembership().assert().isEmpty()
             table("a").let {
                 it.backfilled.assert().isFalse()
                 it.fill.assert().isEqualTo(SnapshotFill.SUBSCRIPTION)
@@ -281,7 +281,7 @@ class SnapshotWritersGuardsTest {
                 default = "b",
                 progress = listOf(LogProgress(GROUP, log, parkingOnLoad, ledger)),
             )
-            promoted.prepare().map { it.name }.assert().containsExactly("wow.snapshot:b#counter@2")
+            promoted.prepareWithMembership().map { it.name }.assert().containsExactly("wow.snapshot:b#counter@2")
             checkpoints.list(LOG, "wow.snapshot:b#counter@2").assert().isEmpty()
         }
 
@@ -302,7 +302,7 @@ class SnapshotWritersGuardsTest {
             commit(log, kernel)
             commit(log2, kernel2)
             val first = node("n-1", default = "a", copy = "b", progress = twoGroups)
-            first.prepare()
+            first.prepareWithMembership()
             atHeads(SNAPSHOT, log, checkpoints, LOG)
             atHeads(SNAPSHOT, log2, checkpoints2, logGroup2)
             atHeads("$SNAPSHOT:b", log, checkpoints, LOG)
@@ -312,7 +312,7 @@ class SnapshotWritersGuardsTest {
 
             // Promote `b` with nothing parked -> both groups seeded from `wow.snapshot:b`.
             val promoted = node("n-2", default = "b", progress = twoGroups)
-            promoted.prepare().map { it.name }.assert().containsExactly("wow.snapshot:b#counter@2")
+            promoted.prepareWithMembership().map { it.name }.assert().containsExactly("wow.snapshot:b#counter@2")
             checkpoints.list(LOG, "wow.snapshot:b#counter@2").size.assert().isEqualTo(PARTITIONS)
             checkpoints2.list(logGroup2, "wow.snapshot:b#counter@2").size.assert().isEqualTo(PARTITIONS)
             atHeads("wow.snapshot:b#counter@2", log, checkpoints, LOG)
@@ -322,7 +322,7 @@ class SnapshotWritersGuardsTest {
 
             // Switch back to `a` + copy `b`, park an aggregate ONLY in the second group's ledger, promote `b` again.
             val backToCopy = node("n-3", default = "a", copy = "b", progress = twoGroups)
-            backToCopy.prepare()
+            backToCopy.prepareWithMembership()
             atHeads("wow.snapshot:a#counter@2", log, checkpoints, LOG)
             atHeads("wow.snapshot:a#counter@2", log2, checkpoints2, logGroup2)
             atHeads("wow.snapshot:b#counter@3", log, checkpoints, LOG)
@@ -335,7 +335,9 @@ class SnapshotWritersGuardsTest {
                 .park(ParkedAggregate.of(copy, type.ref("tenant", "c-0"), 0, 1, "parked in second group", 0L))
 
             val promotedWithPark = node("n-4", default = "b", progress = twoGroups)
-            promotedWithPark.prepare().map { it.name }.assert().containsExactly("wow.snapshot:b#counter@4")
+            promotedWithPark.prepareWithMembership().map { it.name }.assert().containsExactly(
+                "wow.snapshot:b#counter@4"
+            )
             checkpoints.list(LOG, "wow.snapshot:b#counter@4").assert().isEmpty()
             checkpoints2.list(logGroup2, "wow.snapshot:b#counter@4").assert().isEmpty()
         }
@@ -346,12 +348,12 @@ class SnapshotWritersGuardsTest {
         atHeads(SNAPSHOT)
         val maintenance = node("n-1", default = "a")
         // Standby sees a gen-1 backfill (log already has checkpoints, table not yet backfilled).
-        val gen1 = maintenance.prepare(standby = true).single { it.name == "wow.snapshot:a#counter" }
+        val gen1 = maintenance.prepareWithMembership(standby = true).single { it.name == "wow.snapshot:a#counter" }
 
         // Gen 1 catches up on another node, then another store takes over and leaves, so activation refills at gen 2.
         runNode(node("n-1b", default = "a"), SNAPSHOT, "wow.snapshot:a#counter")
         runNode(node("n-2", default = "b"), SNAPSHOT, "wow.snapshot:b#counter")
-        val gen2 = maintenance.prepare(standby = false).single { it.name == "wow.snapshot:a#counter@2" }
+        val gen2 = maintenance.prepareWithMembership(standby = false).single { it.name == "wow.snapshot:a#counter@2" }
 
         // Handling an entry on the superseded gen-1 backfill must write nothing, while gen-2 writes the snapshot.
         val ref = type.ref("tenant", "c-0")

@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -98,7 +99,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
                     super.aggregates(type, after, limit).also { time += 2.seconds }
             }
-            fun node(id: String) = AccessWalking(
+            fun node(id: String) = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 id,
@@ -136,7 +137,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             staying.pending(type).assert().isTrue()
 
             // The node that saw the older one is replaced: its successor finishes the walk the log records.
-            staying.stop()
+            staying.stopWithMembership()
             val successor = node("n-2")
             repeat(4) { successor.maintain() }
             successor.pending(type).assert().isFalse()
@@ -169,7 +170,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             val walking = walkingOf(
                 stepping,
                 leases,
-                AccessStampOptions(walkBatch = 1, walkRate = 1_000_000, interval = 1.seconds),
+                AccessStampOptions(walkBatch = 1, walkRate = 1_000_000, interval = 1.seconds, memberTtl = 1.hours),
                 time,
             )
             walking.maintain().assert().isTrue()
@@ -204,7 +205,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             val leases = InMemoryLeaseStore()
             unstamped(log, listOf("d-1", "d-2"), "sales")
             val first = walking(log, leases)
-            val second = AccessWalking(
+            val second = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-2",
@@ -221,6 +222,8 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 first.maintain().assert().isFalse()
                 second.maintain().assert().isFalse()
                 walkTime += options.memberTtl
+                first.membership.heartbeat()
+                second.membership.heartbeat()
             }
             first.pending(type).assert().isFalse()
             second.pending(type).assert().isFalse()
@@ -323,7 +326,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog()
             val leases = InMemoryLeaseStore()
             unstamped(log, listOf("d-1"), "sales")
-            fun node(id: String) = AccessWalking(
+            fun node(id: String) = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 id,
@@ -343,7 +346,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             leases.leave("service", "n-0", members)
             // The second claims the walk again, completes it and stops, before the first's next run.
             second.maintain().assert().isFalse()
-            second.stop()
+            second.stopWithMembership()
             log.accessWalks.walk(type)!!.walked.assert().isEqualTo(2L)
 
             // The first sees the next one with that walk recorded.
@@ -373,7 +376,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 return page
             }
         }
-        val first = AccessWalking(
+        val first = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",
@@ -385,7 +388,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             observer = observer,
             time = time,
         )
-        val second = AccessWalking(
+        val second = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-2",

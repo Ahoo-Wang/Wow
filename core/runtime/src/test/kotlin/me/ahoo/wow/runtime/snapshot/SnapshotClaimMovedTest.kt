@@ -92,7 +92,7 @@ class SnapshotClaimMovedTest {
         node: String = "node",
         options: SnapshotOptions = OPTIONS,
         rebuildLog: EventLog = log,
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         node,
@@ -137,7 +137,7 @@ class SnapshotClaimMovedTest {
     private suspend fun rebuiltBy(store: HookedStore, revision: Int, vararg ids: String) {
         val node = maintenance(revision, store, node = "node-$revision")
         node.membership.heartbeat()
-        node.prepare()
+        node.prepareWithMembership()
         repeat(RUNS) {
             node.maintain()
             if (!store.memory.table(type)!!.rebuilding) {
@@ -154,7 +154,7 @@ class SnapshotClaimMovedTest {
         val store = HookedStore()
         val maintenance = maintenance(2, store)
         maintenance.membership.heartbeat()
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         val ref = commit("a", 3)
         val table3 = claimAt(store, 3)
         store.save(
@@ -193,7 +193,7 @@ class SnapshotClaimMovedTest {
         }
         val maintenance = maintenance(2, store, rebuildLog = raising)
         maintenance.membership.heartbeat()
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         raise = true
         maintenance.rebuildForTest(ref)
         // The older node saved a missing row at its epoch (1) after revision 3 finished, so epoch 1 < 2 is pending
@@ -202,7 +202,7 @@ class SnapshotClaimMovedTest {
         table3.revision.assert().isEqualTo(3)
         store.memory.pending(type, table3.epoch, limit = 10).map { it.ref }.assert().containsExactly(ref)
         // Revision 2 drains and revision 3 re-marks and rebuilds a cleanly once maintenance runs.
-        maintenance.stop()
+        maintenance.stopWithMembership()
         SnapshotTableMarks.markTable(store.memory, type, table3)
         rebuiltBy(store, 3, "a")
     }
@@ -225,7 +225,7 @@ class SnapshotClaimMovedTest {
         )
         val maintenance = maintenance(2, store, options = options)
         maintenance.membership.heartbeat()
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         // During its first page, a node of revision 3 claims the table.
         store.afterRewrite = { if (it.ref.id == "a") claimAt(store, 3) }
         maintenance.maintain()
@@ -233,7 +233,7 @@ class SnapshotClaimMovedTest {
         table3.revision.assert().isEqualTo(3)
         table3.rebuilding.assert().isTrue()
         store.memory.pending(type, table3.epoch, limit = 10).map { it.ref.id }.assert().containsExactly("a", "b")
-        maintenance.stop()
+        maintenance.stopWithMembership()
         rebuiltBy(store, 3, "a", "b")
     }
 
@@ -256,17 +256,17 @@ class SnapshotClaimMovedTest {
         }
         val two = maintenance(2, store, rebuildLog = claiming)
         two.membership.heartbeat()
-        two.prepare()
+        two.prepareWithMembership()
         // Between node-2 reading stored (rev 1, epoch 0) and rewriting, node-3 claims and rewrites a to rev 3!
         during = {
-            three.prepare()
+            three.prepareWithMembership()
             three.maintain()
             store.load(a)!!.stateRevision.assert().isEqualTo(3)
         }
         two.rebuildForTest(a)
         // Tag-CAS rejected node-2's stale rewrite: rev 3 stayed untouched, and once node-2 drains rev 3 seals cleanly.
         store.load(a)!!.stateRevision.assert().isEqualTo(3)
-        two.stop()
+        two.stopWithMembership()
         three.maintain()
         store.memory.table(type)!!.rebuilding.assert().isFalse()
     }
@@ -276,14 +276,14 @@ class SnapshotClaimMovedTest {
         val store = HookedStore()
         val two = maintenance(2, store)
         two.membership.heartbeat()
-        two.prepare()
+        two.prepareWithMembership()
         val ref = commit("a", 3)
         two.rebuildForTest(ref)
         store.load(ref)!!.stateRevision.assert().isEqualTo(2)
         val three = maintenance(3, store, node = "three")
-        two.stop()
+        two.stopWithMembership()
         three.membership.heartbeat()
-        three.prepare()
+        three.prepareWithMembership()
         three.maintain()
         store.load(ref)!!.stateRevision.assert().isEqualTo(3)
         store.memory.table(type)!!.rebuilding.assert().isFalse()

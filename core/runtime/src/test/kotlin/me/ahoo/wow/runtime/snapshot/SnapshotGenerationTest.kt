@@ -114,7 +114,7 @@ class SnapshotGenerationTest {
         }
     }
 
-    private fun maintenance(node: String, generation: Int, store: SnapshotStore = memory) = SnapshotMaintenance(
+    private fun maintenance(node: String, generation: Int, store: SnapshotStore = memory) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         node,
@@ -145,7 +145,7 @@ class SnapshotGenerationTest {
     }
 
     private suspend fun caughtUp(node: SnapshotMaintenance): SnapshotTable {
-        node.prepare().assert().isEmpty()
+        node.prepareWithMembership().assert().isEmpty()
         atHeads(primary)
         node.maintain()
         node.maintain()
@@ -174,7 +174,7 @@ class SnapshotGenerationTest {
             caughtUp(maintenance("one", 1))
             val raised = maintenance("two", 2)
             lateinit var backfills: List<SnapshotSubscription>
-            val warnings = warned { backfills = raised.prepare() }
+            val warnings = warned { backfills = raised.prepareWithMembership() }
             backfills.map { it.name }.assert().containsExactly("$backfill@2")
             checkNotNull(memory.table(type)).let {
                 it.revision.assert().isEqualTo(1)
@@ -195,11 +195,11 @@ class SnapshotGenerationTest {
         runBlocking {
             commit("a")
             caughtUp(maintenance("one", 1))
-            maintenance("two", 3).prepare()
+            maintenance("two", 3).prepareWithMembership()
             val lowered = maintenance("three", 2)
             lateinit var backfills: List<SnapshotSubscription>
             val warnings = warned {
-                backfills = lowered.prepare()
+                backfills = lowered.prepareWithMembership()
                 lowered.maintain()
             }
             backfills.map { it.name }.assert().containsExactly("$backfill@3")
@@ -215,12 +215,12 @@ class SnapshotGenerationTest {
     fun `a key at its default below the record's generation is told once, but warns of nothing`(): Unit = runBlocking {
         commit("a")
         caughtUp(maintenance("one", 1))
-        maintenance("two", 2).prepare()
+        maintenance("two", 2).prepareWithMembership()
         val standing = maintenance("three", 1)
         lateinit var told: List<String>
         warned {
             told = warned(Level.INFO) {
-                standing.prepare()
+                standing.prepareWithMembership()
                 standing.maintain()
             }
         }.assert().isEmpty()
@@ -233,9 +233,9 @@ class SnapshotGenerationTest {
         Unit = runBlocking {
         commit("a")
         val running = maintenance("running", 1)
-        running.prepare().assert().isEmpty()
+        running.prepareWithMembership().assert().isEmpty()
         running.maintain()
-        maintenance("renewing", 2).prepare()
+        maintenance("renewing", 2).prepareWithMembership()
         atHeads("$backfill@2")
         running.maintain()
         checkNotNull(memory.table(type)).backfilled.assert().isFalse()
@@ -262,7 +262,7 @@ class SnapshotGenerationTest {
             commit("a")
             caughtUp(maintenance("one", 1))
             val raised = maintenance("two", 2)
-            raised.prepare()
+            raised.prepareWithMembership()
             atHeads("$backfill@2")
             raised.maintain()
             checkNotNull(memory.table(type)).backfilled.assert().isFalse()
@@ -275,7 +275,7 @@ class SnapshotGenerationTest {
         commit("a")
         caughtUp(maintenance("one", 1))
         val raised = maintenance("two", 2, RenewedBeforeMark(memory))
-        raised.prepare()
+        raised.prepareWithMembership()
         atHeads("$backfill@2")
         raised.maintain()
         raised.maintain()
@@ -295,7 +295,7 @@ class SnapshotGenerationTest {
         commit("a")
         val store = Removable(memory)
         val running = maintenance("running", 1, store)
-        running.prepare()
+        running.prepareWithMembership()
         atHeads(primary)
         running.maintain()
         running.maintain()
@@ -305,7 +305,7 @@ class SnapshotGenerationTest {
         errors.single().assert().contains(
             "Raise wow.aggregates.[shop.counter].snapshot.generation above 1 and restart the nodes",
         )
-        maintenance("renewing", 2, store).prepare()
+        maintenance("renewing", 2, store).prepareWithMembership()
         running.maintain()
         running.removedFrom(type).assert().isNull()
         running.rebuilding(type).assert().isTrue()

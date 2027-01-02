@@ -102,7 +102,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
 
     private fun TestScope.node(name: String, log: InMemoryEventLog, leases: LeaseStore, calls: MutableList<String>) =
         Recorded(log, name, calls).let { walks ->
-            AccessWalking(
+            accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 name,
@@ -156,7 +156,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val leases = Losing(InMemoryLeaseStore(clockOf { testScheduler.currentTime }))
             val calls = CopyOnWriteArrayList<String>()
             val walks = Refusing(log, "n-1", calls)
-            val walking = AccessWalking(
+            val walking = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-1",
@@ -184,7 +184,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             // A pace that never waits: the run's first page holds one aggregate, and the lease is lost once it is
             // recorded.
             val walks = Recorded(log, "n-1", calls) { leases.lost = true }
-            val walking = AccessWalking(
+            val walking = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-1",
@@ -254,7 +254,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
                     return member
                 }
             }
-            val walking = AccessWalking(
+            val walking = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-1",
@@ -264,12 +264,13 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
                 slowHeartbeat,
                 AccessStampOptions(interval = 200.milliseconds, memberTtl = 240.milliseconds),
                 time = testScheduler.timeSource,
+                heartbeat = false,
             )
-            walking.enter(backgroundScope)
+            walking.enterMembership(backgroundScope)
             // At 250 ms (past the initial 240 ms expiry), the member must still be live.
             delay(50.milliseconds)
             slowHeartbeat.members("service", "office#model").map { it.node }.assert().containsExactly("n-1")
-            walking.stop()
+            walking.stopWithMembership()
         }
 
     @Test
@@ -291,7 +292,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
                     return super.replace(type, before, after)
                 }
             }
-            val stalledNode = AccessWalking(
+            val stalledNode = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-1",
@@ -314,7 +315,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             log.accessWalks.walk(type)!!.completed.assert().isFalse()
 
             clock.advance(options.leaseTtl + 1.milliseconds)
-            val taking = AccessWalking(
+            val taking = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-2",
@@ -361,7 +362,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
                     return super.replace(type, before, after)
                 }
             }
-            val stalledNode = AccessWalking(
+            val stalledNode = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-1",

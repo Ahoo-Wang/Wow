@@ -254,7 +254,7 @@ internal abstract class RestampFixtures : AccessWalkingFixtures() {
 
         /** A node that starts now: what its walks and its `wow.access` remember is its own. */
         inner class Node {
-            val walking = AccessWalking(
+            val walking = accessWalkingWithMembership(
                 "office",
                 GROUP,
                 "n-1",

@@ -77,8 +77,9 @@ class AccessWalking(
     /** The log of each type's history, its log group's own; none for a type of another context. */
     private val logOf: (AggregateType) -> EventLog?,
     private val leases: LeaseStore,
+    /** Shared per-context model membership, owned by the assembly root. */
+    internal val membership: ModelMembership,
     private val options: AccessStampOptions = AccessStampOptions(),
-    private val address: () -> String = { node },
     private val observer: Observer = Observer.NONE,
     /** Where the walk's history reads run, and whether the log store's writes are pressed. */
     private val gate: ReplayGate = ReplayGate.OPEN,
@@ -87,19 +88,8 @@ class AccessWalking(
     val skips: MaintenanceSkips? = null,
     /** Where each type's log group keeps its subscriptions' checkpoints; none: the walk stamps without waiting. */
     progressOf: (AggregateType) -> LogProgress? = { null },
-    /** Shared per-context model membership; defaults to one owned by this walking for standalone tests. */
-    internal val membership: ModelMembership = ModelMembership(
-        group,
-        node,
-        models,
-        leases,
-        options.memberTtl,
-        address,
-        time,
-    ),
     /** Shared monotonic claim epoch cache per aggregate type. */
     internal val epochs: ClaimEpochs<AggregateType> = ClaimEpochs { membership.held },
-    private val ownsMembership: Boolean = true,
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
 
@@ -112,15 +102,6 @@ class AccessWalking(
 
     /** The claims and cached walks of each type, tracking epochs, schema crossings, and absent stores. */
     private val claims = AccessWalkClaims(schemas, logOf, membership, epochs, partials::done)
-
-    init {
-        if (ownsMembership) {
-            membership.onReenter {
-                epochs.clear()
-                bumpForeign(throwOnFailure = true)
-            }
-        }
-    }
 
     /** The other stores of each type's history ([target]): the indices of its streams. */
     private val targets = AccessWalkTargets(options.stampBatch, skips)
@@ -195,18 +176,12 @@ class AccessWalking(
         }
     }
 
-    /** Stops the runs, releases walk leases, and leaves membership when owned by this instance. */
+    /** Stops the runs and releases walk leases. */
     suspend fun stop() {
         loop?.cancelAndJoin()
         loop = null
         partials.clear()
-        if (ownsMembership) {
-            membership.endHeartbeats()
-        }
         schemas.keys.forEach { leases.release(walkGroup(it), 0, node) }
-        if (ownsMembership) {
-            membership.leave()
-        }
     }
 
     /**
@@ -375,7 +350,7 @@ class AccessWalking(
         return written
     }
 
-    private fun membershipLapsed(): Boolean = (!ownsMembership || membership.hasEntered) && !membership.held
+    private fun membershipLapsed(): Boolean = !membership.held
 
     private fun me.ahoo.wow.spi.log.EventStreamRecord.needsStamp(model: AggregateModel<*>, epoch: Int): Boolean {
         val held = access
@@ -437,14 +412,6 @@ class AccessWalking(
         schemas.keys.groupBy { checkNotNull(walksOf(it)) }.forEach { (walks, types) ->
             walks.serve(types.associateWith { schemas.getValue(it) })
         }
-    }
-
-    /** Enters model membership and bumps any existing foreign-schema walks (for standalone usage/tests). */
-    suspend fun enter(scope: CoroutineScope) {
-        if (ownsMembership) {
-            membership.enter(scope)
-        }
-        bumpForeign()
     }
 
     /** Walks [type] from [start] under its walk lease via [ClaimedRun], scoped by [AccessWalks.afterClaim]. */

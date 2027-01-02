@@ -158,7 +158,7 @@ abstract class IncompleteSnapshotFixtures {
                 return log.read(ref, fromVersion, toVersion)
             }
         }
-        val maintenance = SnapshotMaintenance(
+        val maintenance = snapshotMaintenanceWithMembership(
             TYPE.context,
             GROUP,
             name,

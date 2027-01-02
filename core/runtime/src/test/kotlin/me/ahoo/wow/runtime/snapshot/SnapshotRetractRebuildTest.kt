@@ -100,7 +100,7 @@ class SnapshotRetractRebuildTest {
             stores = mapOf(SnapshotTargets.DEFAULT_STORE to store),
             apart = { apart },
         )
-        return SnapshotMaintenance(
+        return snapshotMaintenanceWithMembership(
             CONTEXT,
             GROUP,
             node,
@@ -169,7 +169,7 @@ class SnapshotRetractRebuildTest {
                     return store.rewrite(snapshot, before)
                 }
             }
-            val maint = maintenance(log, tracked, m, ledger).apply { prepare() }
+            val maint = maintenance(log, tracked, m, ledger).apply { prepareWithMembership() }
             store.markStale(ref).assert().isTrue()
             SnapshotTableMarks.markTable(store.rebuilds, TYPE, checkNotNull(store.table(TYPE)))
 
@@ -206,12 +206,12 @@ class SnapshotRetractRebuildTest {
                 rebuildMaxPages = 1,
             ),
             node = "node-1",
-        ).apply { prepare() }
+        ).apply { prepareWithMembership() }
         store.markStale(ref).assert().isTrue()
         SnapshotTableMarks.markTable(store.rebuilds, TYPE, checkNotNull(store.table(TYPE)))
 
         firstNode.maintain()
-        firstNode.stop()
+        firstNode.stopWithMembership()
 
         // Between the two visits: row is durably at v2 AND still marked stale at v2; table is still rebuilding.
         val mid = checkNotNull(store.load(ref))
@@ -220,9 +220,9 @@ class SnapshotRetractRebuildTest {
         store.table(TYPE)!!.rebuilding.assert().isTrue()
 
         // A second node starts after the crash, confirms v2 against the log, clears staleVersion, and seals the table.
-        val secondNode = maintenance(log, store, m, node = "node-2").apply { prepare() }
+        val secondNode = maintenance(log, store, m, node = "node-2").apply { prepareWithMembership() }
         secondNode.maintain()
-        secondNode.stop()
+        secondNode.stopWithMembership()
 
         val confirmed = checkNotNull(store.load(ref))
         confirmed.version.assert().isEqualTo(2)
@@ -241,7 +241,7 @@ class SnapshotRetractRebuildTest {
             val ledger = InMemoryFailureLedger()
             store.save(v1).written.assert().isTrue()
 
-            val maint = maintenance(log, store, m, ledger).apply { prepare() }
+            val maint = maintenance(log, store, m, ledger).apply { prepareWithMembership() }
             store.markStale(ref).assert().isTrue()
             SnapshotTableMarks.markTable(store.rebuilds, TYPE, checkNotNull(store.table(TYPE)))
 
@@ -265,9 +265,9 @@ class SnapshotRetractRebuildTest {
 
         val store = InMemorySnapshotStore()
         // Seed epoch 1 with m1, then swap in an ahead row (v4) and a diverged same-version row (wrong lastEventTime).
-        val m1Maint = maintenance(log, store, m1).apply { prepare() }
+        val m1Maint = maintenance(log, store, m1).apply { prepareWithMembership() }
         m1Maint.maintain()
-        m1Maint.stop()
+        m1Maint.stopWithMembership()
 
         store.save(aheadV1.copyWith(version = 4, epoch = 1, state = """{"total":40,"dept":"sales"}"""))
             .written.assert().isTrue()
@@ -281,9 +281,9 @@ class SnapshotRetractRebuildTest {
         store.save(goodV1.copyWith(epoch = 1)).written.assert().isTrue()
 
         // Access-revision bump triggers epoch-2 rebuild on the apart store.
-        val m2Maint = maintenance(log, store, m2, apart = true).apply { prepare() }
+        val m2Maint = maintenance(log, store, m2, apart = true).apply { prepareWithMembership() }
         repeat(3) { m2Maint.maintain() }
-        m2Maint.stop()
+        m2Maint.stopWithMembership()
 
         store.table(TYPE)!!.rebuilding.assert().isFalse()
         // Ahead row was NOT laundered to epoch 2 at v4 — it was marked stale, retracted, and confirmed at v1!
@@ -316,7 +316,7 @@ class SnapshotRetractRebuildTest {
         val ledger = InMemoryFailureLedger()
         store.save(v1).written.assert().isTrue()
 
-        val maint = maintenance(log, store, m, ledger).apply { prepare() }
+        val maint = maintenance(log, store, m, ledger).apply { prepareWithMembership() }
         store.markStale(ref).assert().isTrue()
         SnapshotTableMarks.markTable(store.rebuilds, TYPE, checkNotNull(store.table(TYPE)))
         maint.maintain()
@@ -349,7 +349,7 @@ class SnapshotRetractRebuildTest {
                 return deleted
             }
         }
-        val maint = maintenance(log, racingStore, m, ledger).apply { prepare() }
+        val maint = maintenance(log, racingStore, m, ledger).apply { prepareWithMembership() }
         store.markStale(ref).assert().isTrue()
         SnapshotTableMarks.markTable(store.rebuilds, TYPE, checkNotNull(store.table(TYPE)))
         maint.maintain()
@@ -384,7 +384,7 @@ class SnapshotRetractRebuildTest {
                 return deleted
             }
         }
-        val maint = maintenance(log, racingStore, m, ledger).apply { prepare() }
+        val maint = maintenance(log, racingStore, m, ledger).apply { prepareWithMembership() }
         store.markStale(ref).assert().isTrue()
         SnapshotTableMarks.markTable(store.rebuilds, TYPE, checkNotNull(store.table(TYPE)))
         maint.maintain()
@@ -425,7 +425,7 @@ class SnapshotRetractRebuildTest {
                 return store.retract(ref, before, snapshot)
             }
         }
-        val maint = maintenance(log, racingStore, m, ledger).apply { prepare() }
+        val maint = maintenance(log, racingStore, m, ledger).apply { prepareWithMembership() }
         store.markStale(ref).assert().isTrue()
         SnapshotTableMarks.markTable(store.rebuilds, TYPE, checkNotNull(store.table(TYPE)))
         maint.maintain()

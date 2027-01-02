@@ -112,7 +112,7 @@ class SnapshotMaintenanceFailuresTest {
         targets: SnapshotTargets,
         progressLog: EventLog = log,
         interval: Duration = 1.hours,
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         "node",
@@ -148,7 +148,7 @@ class SnapshotMaintenanceFailuresTest {
     fun `a table that fails should leave the one after it claimed, rebuilt and marked backfilled`(): Unit = runBlocking {
         val refs = committed("one", "two", "three", stores = listOf(failing, healthy))
         val maintenance = maintenance(both)
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         healthy.table(type)!!.let {
             it.revision.assert().isEqualTo(2)
             it.rebuilding.assert().isTrue()
@@ -189,7 +189,7 @@ class SnapshotMaintenanceFailuresTest {
         val single = SnapshotTargets.single(healthy)
         committed("one", stores = listOf(healthy))
         val maintenance = maintenance(single, progressLog = heads)
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         maintenance.maintain()
 
         down.set(true)
@@ -209,7 +209,7 @@ class SnapshotMaintenanceFailuresTest {
     @Test
     fun `runs of which a table keeps failing should be named, until none does`(): Unit = runBlocking {
         val maintenance = maintenance(both, interval = 10.milliseconds)
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         failing.down = true
         maintenance.start(scope)
 
@@ -219,7 +219,7 @@ class SnapshotMaintenanceFailuresTest {
 
         failing.down = false
         eventually { fatals.failingLoops.isEmpty() }
-        maintenance.stop()
+        maintenance.stopWithMembership()
     }
 
     @Test

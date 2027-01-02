@@ -194,7 +194,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
         val position = log.readEntries(type.ref("tenant", "d-1")).toList().single().position
         walking.covers(type, position).assert().isFalse()
         walking.stampCurrent(model, type.ref("tenant", "d-1"), Cause.CATCH_UP).assert().isNull()
-        walking.stop()
+        walking.stopWithMembership()
     }
 
     @Test
@@ -239,7 +239,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             walking.maintain()
             memory.accessWalks.walk(type)!!.heads.assert().isEqualTo(mapOf(0 to first.sequence))
             walkingOf(log).covers(type, second).assert().isFalse()
-            walking.stop()
+            walking.stopWithMembership()
         }
 
     @Test
@@ -258,7 +258,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
                 it.walked.assert().isEqualTo(1)
             }
             history(memory, "d-1").assert().containsExactly(access("sales"))
-            walking.stop()
+            walking.stopWithMembership()
         }
 
     @Test

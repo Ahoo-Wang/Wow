@@ -72,18 +72,31 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
         leases: InMemoryLeaseStore,
         skips: MaintenanceSkips? = null,
         time: TestTimeSource = walkTime,
-    ): AccessWalking = AccessWalking(
-        "office",
-        LeaseGroup.of("service", "office"),
-        owner,
-        listOf(target),
-        Kernel(log),
-        { log },
-        leases,
-        options,
-        skips = skips,
-        time = time,
-    )
+    ): AccessWalking {
+        val group = LeaseGroup.of("service", "office")
+        val models = listOf(target)
+        val membership = ModelMembership(group, owner, models, leases, options.memberTtl, time = time)
+        val epochs = ClaimEpochs<AggregateType> { membership.held }
+        return AccessWalking(
+            "office",
+            group,
+            owner,
+            models,
+            Kernel(log),
+            { log },
+            leases,
+            membership,
+            options,
+            skips = skips,
+            time = time,
+            epochs = epochs,
+        ).also { walking ->
+            membership.onReenter {
+                epochs.clear()
+                walking.bumpForeign(throwOnFailure = true)
+            }
+        }
+    }
 
     @Test
     fun `ModelMembership suspend serves and servesAccess overloads reflect live and departed members`(): Unit =
@@ -137,7 +150,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
 
             // First claimFirst CAS fails, leaving walk unclaimed until next maintain.
             failWalk.set(false)
-            walker.enter(noHeartbeats)
+            walker.enterMembership(noHeartbeats)
             walker.maintain().assert().isFalse()
             backing.accessWalks.walk(type).assert().isNull()
 
@@ -193,7 +206,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
                 }
             }
             val walker = walkingNode("n-1", model, hooked, leases)
-            walker.enter(noHeartbeats)
+            walker.enterMembership(noHeartbeats)
             // Foreign member joins during stamping: advance sees foreignAccess == true, bumps crossings instead of completing.
             walker.maintain().assert().isFalse()
             backing.accessWalks.walk(type)!!.let {
@@ -211,20 +224,21 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
                 }
             }
             val walker2 = walkingNode("n-2", model, casLost, leases)
-            walker2.enter(noHeartbeats)
+            walker2.enterMembership(noHeartbeats)
             walker2.maintain().assert().isFalse()
             backing.accessWalks.walk(type)!!.completed.assert().isFalse()
 
-            // retry without skips returns false cleanly, and enter() with ownsMembership=false skips membership.enter.
+            // retry without skips returns false cleanly, and stamping fails closed while explicit membership is not held.
             walker2.retry(type.ref("tenant", "d-1")).assert().isFalse()
             val shared = ModelMembership(
                 LeaseGroup.of("service", "office"),
                 "shared-1",
                 listOf(model),
                 leases,
-                30.seconds
+                30.seconds,
+                time = walkTime,
             )
-            val nonOwning = AccessWalking(
+            val sharedWalker = AccessWalking(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "shared-1",
@@ -232,13 +246,17 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
                 Kernel(backing),
                 { backing },
                 leases,
+                shared,
                 options,
-                membership = shared,
-                ownsMembership = false,
                 time = walkTime,
             )
-            nonOwning.enter(noHeartbeats)
-            shared.hasEntered.assert().isFalse()
+            shared.held.assert().isFalse()
+            assertThrows<StorageUnavailableException> {
+                sharedWalker.stampCurrent(model, type.ref("tenant", "d-1"), ObservedEvent.AccessStamped.Cause.CATCH_UP)
+            }
+            shared.heartbeat()
+            sharedWalker.stampCurrent(model, type.ref("tenant", "d-1"), ObservedEvent.AccessStamped.Cause.CATCH_UP)
+                .assert().isNotNull()
         }
 
     @Test
@@ -263,7 +281,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
             }
         }
         val walker = walkingNode("n-1", model, hooked, leases, skips = skips, time = clock)
-        walker.enter(noHeartbeats)
+        walker.enterMembership(noHeartbeats)
         backing.accessWalks.replace(
             type,
             null,
@@ -290,7 +308,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
             kernel.execute(model, Command("c-1", "r-1", ref, Move("sales"), scope = Scope("alice")))
             val stream = log.read(ref).toList().single()
             val walking = walkingNode("n-1", model, log, leases)
-            walking.enter(noHeartbeats)
+            walking.enterMembership(noHeartbeats)
             // Force uncovered by reporting a position beyond the frontier.
             val uncovered = SubscribedEntry(
                 stream = stream.copyWith(access = null, accessVersion = null, accessEpoch = 0),

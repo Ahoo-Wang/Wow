@@ -82,7 +82,7 @@ class LessIncompleteSnapshotTest : IncompleteSnapshotFixtures() {
     fun `node N+1 writes over node N's snapshot, never node N over its own, and node N+2 completes it`(): Unit =
         runBlocking {
             val (n, n1, n2) = listOf(modelOfN, modelOfN1, modelOfN2()).mapIndexed { index, model ->
-                Node("n$index", model).also { it.maintenance.prepare() }
+                Node("n$index", model).also { it.maintenance.prepareWithMembership() }
             }
             val ref = priced("a")
             leftBy(modelOfN, ref)
@@ -107,7 +107,7 @@ class LessIncompleteSnapshotTest : IncompleteSnapshotFixtures() {
 
     @Test
     fun `node N+1 starts over at the shortest wait once it wrote over a snapshot of node N`(): Unit = runBlocking {
-        val n1 = Node("n1", modelOfN1).also { it.maintenance.prepare() }
+        val n1 = Node("n1", modelOfN1).also { it.maintenance.prepareWithMembership() }
         val own = priced("a")
         leftBy(modelOfN1, own)
         n1.rounds(1.hours)
@@ -126,7 +126,7 @@ class LessIncompleteSnapshotTest : IncompleteSnapshotFixtures() {
     @Test
     fun `a snapshot that lacks more fields than its mark names is written over by one that names them`(): Unit =
         runBlocking {
-            val n = Node("n", modelOfN).also { it.maintenance.prepare() }
+            val n = Node("n", modelOfN).also { it.maintenance.prepareWithMembership() }
             val ref = priced("a")
             val named = snapshotBy(modelOfN, ref)
             val fingerprint = named.schemaFingerprint.substringBefore(" without ")
@@ -142,7 +142,7 @@ class LessIncompleteSnapshotTest : IncompleteSnapshotFixtures() {
     fun `node N+1 leaves the entry node N+2 parked as it is, though it wrote a better snapshot`(): Unit = runBlocking {
         val n2 = Node("n2", modelOfN2(broken = true))
         val n1 = Node("n1", modelOfN1)
-        listOf(n2, n1).forEach { it.maintenance.prepare() }
+        listOf(n2, n1).forEach { it.maintenance.prepareWithMembership() }
         val ref = priced("a")
         leftBy(modelOfN, ref)
         n2.round()

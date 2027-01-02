@@ -23,7 +23,9 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.runtime.access.AccessSchema
+import me.ahoo.wow.runtime.access.AccessStampOptions
 import me.ahoo.wow.runtime.access.AccessWalking
+import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
@@ -76,21 +78,35 @@ class ImportWalkTest {
         }
 
         /** The access walks of a node of the order's context, as it starts or is activated from standby. */
-        fun node() = AccessWalking(
-            type.context,
-            LeaseGroup.of("service", type.context),
-            "n-1",
-            listOf(NineXExample.orderModel),
-            Kernel(log),
-            { log },
-            InMemoryLeaseStore(),
-            observer = object : Observer {
-                override fun observed(event: ObservedEvent) {
-                    if (event is ObservedEvent.AccessWalked) walked += event
-                }
-            },
-            time = walkTime,
-        ).also { it.serve() }
+        suspend fun node(): AccessWalking {
+            val group = LeaseGroup.of("service", type.context)
+            val leases = InMemoryLeaseStore()
+            val membership = ModelMembership(
+                group,
+                "n-1",
+                listOf(NineXExample.orderModel),
+                leases,
+                AccessStampOptions().memberTtl,
+                time = walkTime,
+            )
+            membership.heartbeat()
+            return AccessWalking(
+                type.context,
+                group,
+                "n-1",
+                listOf(NineXExample.orderModel),
+                Kernel(log),
+                { log },
+                leases,
+                membership,
+                observer = object : Observer {
+                    override fun observed(event: ObservedEvent) {
+                        if (event is ObservedEvent.AccessWalked) walked += event
+                    }
+                },
+                time = walkTime,
+            ).also { it.serve() }
+        }
 
         /** Whether each of the order's streams carries attributes. */
         suspend fun stamped(): List<Boolean> =

@@ -110,20 +110,34 @@ class SnapshotEpochFenceTest {
         node: String = "node-2",
         ledger: InMemoryFailureLedger = InMemoryFailureLedger(),
         skips: MaintenanceSkips? = null,
-    ) = SnapshotMaintenance(
-        CONTEXT,
-        GROUP,
-        node,
-        listOf(m),
-        SnapshotTargets.single(store),
-        Kernel(log, codec),
-        codec,
-        log,
-        leases,
-        listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), ledger)),
-        SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
-        skips = skips?.let { mapOf(SnapshotTargets.DEFAULT_STORE to it) }.orEmpty(),
-    )
+    ): SnapshotMaintenance {
+        val targets = SnapshotTargets.single(store)
+        val options = SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours)
+        val models = listOf(m)
+        val membership = ModelMembership(
+            GROUP,
+            node,
+            models,
+            leases,
+            options.memberTtl,
+            extra = SnapshotWriter.tagsOf(models, targets),
+        )
+        return SnapshotMaintenance(
+            CONTEXT,
+            GROUP,
+            node,
+            models,
+            targets,
+            Kernel(log, codec),
+            codec,
+            log,
+            leases,
+            listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), ledger)),
+            membership,
+            options,
+            skips = skips?.let { mapOf(SnapshotTargets.DEFAULT_STORE to it) }.orEmpty(),
+        )
+    }
 
     @Test
     fun `a finished table holds only rows of its own claim`(): Unit = runBlocking {
@@ -134,6 +148,7 @@ class SnapshotEpochFenceTest {
         val b = commit(log, model(revision = 1), "b", "legal")
 
         val maint = maintenanceOf(log, store, InMemoryLeaseStore(), m2)
+        maint.membership.heartbeat()
         maint.prepare()
         maint.maintain()
         val claimed = checkNotNull(store.table(type))
@@ -245,11 +260,10 @@ class SnapshotEpochFenceTest {
                 log,
                 leases,
                 listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), InMemoryFailureLedger())),
+                membership,
                 SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 30.seconds),
                 time = time,
-                membership = membership,
                 epochs = epochs,
-                ownsMembership = false,
             )
             assertThrows<StorageUnavailableException> { runBlocking { maint.rebuildForTest(ref) } }
             maint.refresh(m1, ref, codec, ReplayGate.OPEN).assert().isFalse()
@@ -394,6 +408,7 @@ class SnapshotEpochFenceTest {
                 FailureClassification.DEFAULT,
             )
             val maint = maintenanceOf(countingLog, store, InMemoryLeaseStore(), m2, ledger = ledger, skips = skips)
+            maint.membership.heartbeat()
             maint.prepare()
             maint.maintain()
 
@@ -500,6 +515,7 @@ class SnapshotEpochFenceTest {
                 }
             }
             val maint = maintenanceOf(log, hooked, leases, m2)
+            maint.membership.heartbeat()
             maint.prepare()
             // Because old-1 was alive when the scan began, the scan must NOT seal on the empty result; it restarts,
             // finds a, rewrites it to revision 2 / epoch 1, and only seals after a clean scan with no foreign member.
@@ -519,15 +535,26 @@ class SnapshotEpochFenceTest {
             val leases = InMemoryLeaseStore()
             val m1 = model(revision = 1)
             val m2 = model(revision = 2)
-            val epochs = ClaimEpochs<Pair<String, AggregateType>>()
-            val membership = ModelMembership(GROUP, "node-1", listOf(m1), leases, ttl = 30.seconds, time = time)
+            val targets = SnapshotTargets.single(store)
+            val membership = ModelMembership(
+                GROUP,
+                "node-1",
+                listOf(m1),
+                leases,
+                ttl = 30.seconds,
+                time = time,
+                extra = SnapshotWriter.tagsOf(listOf(m1), targets),
+            )
+            val epochs = ClaimEpochs<Pair<String, AggregateType>> { membership.held }
             val maint = SnapshotMaintenance(
-                CONTEXT, GROUP, "node-1", listOf(m1), SnapshotTargets.single(store), Kernel(InMemoryEventLog(1), codec),
+                CONTEXT, GROUP, "node-1", listOf(m1), targets, Kernel(InMemoryEventLog(1), codec),
                 codec, InMemoryEventLog(1), leases,
                 listOf(LogProgress(GROUP, InMemoryEventLog(1), InMemoryCheckpointStore(), InMemoryFailureLedger())),
+                membership,
                 SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 30.seconds),
-                time = time, membership = membership, epochs = epochs, ownsMembership = true,
+                time = time, epochs = epochs,
             )
+            membership.heartbeat()
             maint.prepare()
             epochs.get("default" to type).assert().isEqualTo(1)
             // Pause past 2/3 TTL; meanwhile node-2 claims revision 2 (epoch 2) and finishes it.

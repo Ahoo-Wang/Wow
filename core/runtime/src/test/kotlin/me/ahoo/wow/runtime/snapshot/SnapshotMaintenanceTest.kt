@@ -89,7 +89,7 @@ class SnapshotMaintenanceTest {
         progressLog: EventLog = log,
         targets: SnapshotTargets = SnapshotTargets.single(store),
         rebuildLog: EventLog = log,
-    ) = SnapshotMaintenance(
+    ) = snapshotMaintenanceWithMembership(
         CONTEXT,
         GROUP,
         node,
@@ -182,7 +182,7 @@ class SnapshotMaintenanceTest {
         )
             .assert().isTrue()
         val maintenance = maintenance(1, store)
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         maintenance.rebuilding(type).assert().isFalse()
         val ref = commit("a")
         maintenance.rebuildForTest(ref)
@@ -235,7 +235,7 @@ class SnapshotMaintenanceTest {
         val ref = commit("a")
         store.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0, appendId = "append-1"))
         val maintenance = maintenance(2, store)
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         val epoch = checkNotNull(store.table(type)).epoch
         leases.acquire(
             LeaseGroup.of(GROUP.service, "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"),
@@ -305,7 +305,7 @@ class SnapshotMaintenanceTest {
                 memberTtl = 2.hours,
             )
             val maintenance = maintenance(2, store, options = one)
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
             maintenance.maintain()
             maintenance.maintain()
             // Each run reads on from the snapshot the last one stopped at, not from the first again.
@@ -343,7 +343,7 @@ class SnapshotMaintenanceTest {
             memberTtl = 2.hours
         )
         val maintenance = maintenance(2, store, options = options)
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         // Once a and b are rewritten, a refused save of a node of the old revision marks a stale again.
         store.beforeScan = { after -> if (after == b) store.memory.markStale(a) }
         maintenance.maintain()
@@ -372,7 +372,7 @@ class SnapshotMaintenanceTest {
                 memberTtl = 2.hours
             )
             val maintenance = maintenance(2, store, options = options)
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
             maintenance.maintain()
             val epoch = checkNotNull(store.memory.table(type)).epoch
             store.memory.pending(type, epoch, limit = 10).assert().isEmpty()
@@ -404,7 +404,7 @@ class SnapshotMaintenanceTest {
                 memberTtl = 2.hours
             )
             val maintenance = maintenance(2, store, options = options)
-            maintenance.prepare()
+            maintenance.prepareWithMembership()
             store.memory.table(type)!!.let { store.memory.replace(type, it, it.filled()).assert().isTrue() }
             // A node of revision 3 arrives and claims the table just before the scan from the first that would end it.
             store.beforeScan = { after ->
@@ -464,7 +464,7 @@ class SnapshotMaintenanceTest {
             leaseTtl = 2.hours,
             memberTtl = 2.hours,
         )
-        return maintenance(2, store, options = options).also { it.prepare() }
+        return maintenance(2, store, options = options).also { it.prepareWithMembership() }
     }
 
     @Test
@@ -545,7 +545,7 @@ class SnapshotMaintenanceTest {
         val ghost = SnapshotRecord(type.ref("tenant", "ghost"), 1, "f", "{}", firstEventTime = 0, lastEventTime = 0)
         store.save(ghost)
         val maintenance = maintenance(2, store)
-        maintenance.prepare()
+        maintenance.prepareWithMembership()
         maintenance.maintain()
         store.load(ghost.ref).assert().isEqualTo(ghost)
         store.rebuilds.table(type)!!.rebuilding.assert().isTrue()
@@ -572,7 +572,7 @@ class SnapshotMaintenanceTest {
         try {
             maintenance.start(scope)
             eventually { tables.get() >= 2 }
-            maintenance.stop()
+            maintenance.stopWithMembership()
             val stopped = tables.get()
             // stop() joins the maintenance loop before returning, so no further round can run after stop().
             scope.coroutineContext.job.children.forEach { it.join() }
@@ -590,7 +590,7 @@ class SnapshotMaintenanceTest {
         val refs = listOf("a", "b", "c").map { commit(it, 1) }
         val v1 = maintenance(1, store, node = "n-1")
         v1.membership.heartbeat()
-        v1.prepare()
+        v1.prepareWithMembership()
         refs.forEach { v1.rebuildForTest(it) }
         v1.stop()
 
@@ -606,7 +606,7 @@ class SnapshotMaintenanceTest {
                 rebuildMaxPages = 1,
             ),
         )
-        v2.prepare()
+        v2.prepareWithMembership()
         v2.maintain()
         val rebuildLease = LeaseGroup.of(
             GROUP.service,

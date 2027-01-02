@@ -88,7 +88,7 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
         target: AggregateModel<Document>,
         log: EventLog,
         leases: InMemoryLeaseStore,
-    ): AccessWalking = AccessWalking(
+    ): AccessWalking = accessWalkingWithMembership(
         "office",
         LeaseGroup.of("service", "office"),
         owner,
@@ -98,6 +98,7 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
         leases,
         options,
         time = walkTime,
+        heartbeat = false,
     )
 
     @Test
@@ -116,17 +117,17 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
             }
 
             val oldNode = walkingNode("old-1", model, counted, leases)
-            oldNode.enter(noHeartbeats)
+            oldNode.enterMembership(noHeartbeats)
             oldNode.maintain().assert().isFalse()
             log.accessWalks.walk(type)!!.let {
                 it.completed.assert().isTrue()
                 it.crossings.assert().isEqualTo(0)
             }
 
-            // New node starts up: enter() calls bumpForeign() which bumps crossings from 0 -> 1 once.
+            // New node starts up: enterMembership() calls bumpForeign() which bumps crossings from 0 -> 1 once.
             val newNode = walkingNode("new-1", accessRev2Model, counted, leases)
             replaceCalls.set(0)
-            newNode.enter(noHeartbeats)
+            newNode.enterMembership(noHeartbeats)
             replaceCalls.get().assert().isEqualTo(1)
             log.accessWalks.walk(type)!!.crossings.assert().isEqualTo(1)
 
@@ -139,7 +140,7 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
             log.accessWalks.walk(type)!!.crossings.assert().isEqualTo(1)
 
             // A second new node booting still bumps crossings once on startup to break any in-flight seal.
-            walkingNode("new-2", accessRev2Model, counted, leases).enter(noHeartbeats)
+            walkingNode("new-2", accessRev2Model, counted, leases).enterMembership(noHeartbeats)
             replaceCalls.get().assert().isEqualTo(2)
             log.accessWalks.walk(type)!!.crossings.assert().isEqualTo(2)
         }
@@ -215,7 +216,7 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
                 }
             }
             val walker = walkingNode("old-1", model, hooked, leases)
-            walker.enter(noHeartbeats)
+            walker.enterMembership(noHeartbeats)
             moveClaim = true
             walker.maintain().assert().isFalse()
             stamps.get().assert().isZero()
@@ -241,7 +242,7 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
             )
                 .assert().isTrue()
             val walker = walkingNode("n-1", model, log, leases)
-            walker.enter(noHeartbeats)
+            walker.enterMembership(noHeartbeats)
             walker.stampRetried(ref)
             log.read(ref).toList().single().accessEpoch.assert().isEqualTo(1)
         }
@@ -269,7 +270,7 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
             val ledger = InMemoryFailureLedger()
             val skips = MaintenanceSkips("office", Work.ACCESS_WALK, { SkipLedger(ledger, log.partitions) })
             val clock = TestTimeSource()
-            val walker = AccessWalking(
+            val walker = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-1",
@@ -280,8 +281,9 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
                 options,
                 skips = skips,
                 time = clock,
+                heartbeat = false,
             )
-            walker.enter(noHeartbeats)
+            walker.enterMembership(noHeartbeats)
             log.accessWalks.replace(
                 type,
                 null,

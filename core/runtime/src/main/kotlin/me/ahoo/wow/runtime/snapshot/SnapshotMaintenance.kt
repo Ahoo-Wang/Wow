@@ -78,27 +78,16 @@ class SnapshotMaintenance(
     private val log: EventLog,
     private val leases: LeaseStore,
     private val progress: List<LogProgress>,
+    /** Shared per-context model membership, owned by the assembly root. */
+    internal val membership: ModelMembership,
     private val options: SnapshotOptions = SnapshotOptions(),
-    private val address: () -> String = { node },
     private val gate: ReplayGate = ReplayGate.OPEN,
     /** Per-store skip ledgers keyed by store name (`wow.snapshot.rewrite` / `wow.snapshot.rewrite:<store>`). */
     val skips: Map<String, MaintenanceSkips> = emptyMap(),
     private val time: TimeSource = TimeSource.Monotonic,
     internal val refreshes: SnapshotRefreshes = SnapshotRefreshes(context),
-    /** Shared per-context model membership; defaults to one owned by this maintenance for standalone tests. */
-    internal val membership: ModelMembership = ModelMembership(
-        group,
-        node,
-        models,
-        leases,
-        options.memberTtl,
-        address,
-        time,
-        extra = SnapshotWriter.tagsOf(models, targets),
-    ),
     /** Shared monotonic claim epoch cache per `(store, type)`. */
     internal val epochs: ClaimEpochs<Pair<String, AggregateType>> = ClaimEpochs { membership.held },
-    private val ownsMembership: Boolean = true,
     internal val backfillThrottle: BackfillThrottle? = BackfillThrottle.of(options, time),
     private val subscriptionBackfilling: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet(),
     /** What the backfills of a store tell of the snapshots there that they give up ([SnapshotBackfills]). */
@@ -145,15 +134,6 @@ class SnapshotMaintenance(
 
     /** The check of the tables of which the start could not tell whether they go with the log. */
     internal val audit = SnapshotAudit(context, targets, kernel, options, skips, observer, ::recorded)
-
-    init {
-        if (ownsMembership) {
-            membership.onReenter {
-                epochs.clear()
-                bumpForeign(throwOnFailure = true)
-            }
-        }
-    }
 
     /** This node's maintenance rounds so far: [prepare] is round 0, each [maintain] the next. */
     @Volatile
@@ -238,18 +218,14 @@ class SnapshotMaintenance(
     }
 
     /**
-     * Heartbeats this node's model membership once (when owned by this maintenance), claims every target's table at
-     * this node's model, and returns backfill subscriptions for targets whose store subscription is already past the
-     * log's beginning.
+     * Claims every target's table at this node's model, and returns backfill subscriptions for targets whose store
+     * subscription is already past the log's beginning.
      *
      * A node about to join also records which tables its subscriptions write ([SnapshotWriters]), and has those filled
      * again that no subscription, or another one, wrote until now ([SnapshotRefills]). One on [standby] writes no
      * snapshot, so records nothing: it prepares again as it is activated.
      */
     suspend fun prepare(standby: Boolean = false): List<SnapshotSubscription> {
-        if (ownsMembership) {
-            membership.heartbeat()
-        }
         val members = membership.members()
         stored.forEach { (store, types) -> types.forEach { type -> claim(store, type) } }
         if (!standby) {
@@ -326,14 +302,6 @@ class SnapshotMaintenance(
         }
     }
 
-    /** Enters [membership] when owned by this maintenance (standalone tests). */
-    suspend fun enter(scope: CoroutineScope) {
-        if (ownsMembership) {
-            membership.enter(scope)
-        }
-        bumpForeign()
-    }
-
     /** Runs [maintain] every interval in [scope], the first one an interval after [prepare], until [stop]. */
     fun start(scope: CoroutineScope) {
         refreshes.start(scope) { ref -> models[ref.type]?.let { refresh(it, ref, codec, gate) } == true }
@@ -344,18 +312,16 @@ class SnapshotMaintenance(
         audit.start(scope)
     }
 
-    /** Stops the refreshes, audit and maintenance loop, releases rebuild leases, and leaves [membership] if owned. */
+    /** Stops the refreshes, audit and maintenance loop, and releases rebuild leases. */
     suspend fun stop() {
         refreshes.stop()
         audit.stop()
         loop?.cancelAndJoin()
         loop = null
         rebuilds.clear()
-        if (ownsMembership) membership.endHeartbeats()
         stored.forEach { (store, types) ->
             types.forEach { type -> leases.release(rebuildGroup(store, type), 0, node) }
         }
-        if (ownsMembership) membership.leave()
     }
 
     /**

@@ -172,7 +172,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog()
             val leases = InMemoryLeaseStore()
             val first = walking(log, leases)
-            val second = AccessWalking(
+            val second = accessWalkingWithMembership(
                 "office",
                 LeaseGroup.of("service", "office"),
                 "n-2",
@@ -309,7 +309,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
     @Test
     fun `a node enters its walks' membership, serving its schema of each type`(): Unit = runBlocking {
         val leases = InMemoryLeaseStore()
-        walking(InMemoryEventLog(), leases).enter(noHeartbeats)
+        walking(InMemoryEventLog(), leases).enterMembership(noHeartbeats)
         leases.members("service", members).single().let {
             it.node.assert().isEqualTo("n-1")
             it.groups.assert().containsExactly(ModelMembership.groupOf(type, 1, schema))

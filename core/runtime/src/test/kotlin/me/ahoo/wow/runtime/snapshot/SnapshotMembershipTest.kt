@@ -52,7 +52,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * A node's state revision membership means that it is alive and working (#7430): it is heartbeated on a timer of its
- * own from when the node is ready to join ([SnapshotMaintenance.enter]) until it stops, so a maintenance round longer
+ * own from when the node is ready to join ([ModelMembership.enter]) until it stops, so a maintenance round longer
  * than the membership's TTL, a single store call in it included, does not let a node of another revision find none of
  * its revision left and roll the table back. A node on standby has its prepare's one heartbeat only.
  */
@@ -114,7 +114,7 @@ class SnapshotMembershipTest {
     }
 
     private fun TestScope.maintenance(revision: Int, store: SnapshotStore, node: String, leases: LeaseStore) =
-        SnapshotMaintenance(
+        snapshotMaintenanceWithMembership(
             CONTEXT,
             GROUP,
             node,
@@ -146,10 +146,10 @@ class SnapshotMembershipTest {
             val refs = storedAt1(store, listOf("a0", "a1", "a2"))
             val older = maintenance(1, store, "node-1", leases)
             val raised = maintenance(2, store, "node-2", leases)
-            older.prepare()
-            raised.prepare()
-            older.enter(backgroundScope)
-            raised.enter(backgroundScope)
+            older.prepareWithMembership()
+            raised.prepareWithMembership()
+            older.enterMembership(backgroundScope)
+            raised.enterMembership(backgroundScope)
             store.memory.table(type)!!.let {
                 it.revision.assert().isEqualTo(2)
                 it.rebuilding.assert().isTrue()
@@ -170,14 +170,14 @@ class SnapshotMembershipTest {
             // Its rebuild lease, of the same TTL, expired in that call: the run stopped after its page, the table
             // still claimed at 2; once node-1 drains, node-2's next round seals the rebuild there.
             store.memory.table(type)!!.revision.assert().isEqualTo(2)
-            older.stop()
+            older.stopWithMembership()
             raised.maintain()
             store.memory.table(type)!!.let {
                 it.revision.assert().isEqualTo(2)
                 it.rebuilding.assert().isFalse()
             }
             refs.forEach { store.load(it)!!.stateRevision.assert().isEqualTo(2) }
-            raised.stop()
+            raised.stopWithMembership()
         }
 
     @Test
@@ -188,16 +188,16 @@ class SnapshotMembershipTest {
             storedAt1(store, listOf("b0"))
             val older = maintenance(1, store, "node-1", leases)
             val raised = maintenance(2, store, "node-2", leases)
-            older.prepare()
-            raised.prepare()
-            older.enter(backgroundScope)
-            raised.enter(backgroundScope)
-            raised.stop()
+            older.prepareWithMembership()
+            raised.prepareWithMembership()
+            older.enterMembership(backgroundScope)
+            raised.enterMembership(backgroundScope)
+            raised.stopWithMembership()
             // Heartbeats would have come every third of the TTL: past one, node-2 is still no member.
             delay(SnapshotOptions.DEFAULT_TTL / 2)
             older.maintain()
             store.memory.table(type)!!.revision.assert().isEqualTo(1)
-            older.stop()
+            older.stopWithMembership()
         }
 
     @Test
@@ -208,9 +208,9 @@ class SnapshotMembershipTest {
             storedAt1(store, listOf("c0"))
             val older = maintenance(1, store, "node-1", leases)
             val standby = maintenance(2, store, "node-2", leases)
-            older.prepare()
-            older.enter(backgroundScope)
-            standby.prepare()
+            older.prepareWithMembership()
+            older.enterMembership(backgroundScope)
+            standby.prepareWithMembership()
             store.memory.table(type)!!.revision.assert().isEqualTo(2)
             // Within the TTL of its prepare's heartbeat, node-2 is a member still.
             delay(SnapshotOptions.DEFAULT_TTL / 2)
@@ -219,8 +219,8 @@ class SnapshotMembershipTest {
             delay(SnapshotOptions.DEFAULT_TTL)
             older.maintain()
             store.memory.table(type)!!.revision.assert().isEqualTo(1)
-            older.stop()
-            standby.stop()
+            older.stopWithMembership()
+            standby.stopWithMembership()
         }
 
     @Test
@@ -229,14 +229,14 @@ class SnapshotMembershipTest {
         val store = HookedStore()
         storedAt1(store, listOf("d0"))
         val raised = maintenance(2, store, "node-2", leases)
-        raised.prepare()
+        raised.prepareWithMembership()
         // The prepare's and the enter's heartbeats pass; the timer's first one fails, its second one is written.
         leases.during = { if (it == 3) error("The lease store is down.") }
-        raised.enter(backgroundScope)
+        raised.enterMembership(backgroundScope)
         delay(SnapshotOptions.DEFAULT_TTL + SnapshotOptions.DEFAULT_MAINTENANCE_INTERVAL)
         leases.heartbeats.get().assert().isGreaterThanOrEqualTo(5)
         leases.membersOf(2).map { it.node }.assert().containsExactly("node-2")
-        raised.stop()
+        raised.stopWithMembership()
         leases.membersOf(2).assert().isEmpty()
     }
 
@@ -247,7 +247,7 @@ class SnapshotMembershipTest {
             val store = HookedStore()
             storedAt1(store, listOf("e0"))
             val raised = maintenance(2, store, "node-2", leases)
-            raised.prepare()
+            raised.prepareWithMembership()
             // The timer's first heartbeat waits on a store that does not answer until the stop has left.
             val answered = CompletableDeferred<Unit>()
             val waiting = CompletableDeferred<Unit>()
@@ -257,9 +257,9 @@ class SnapshotMembershipTest {
                     answered.await()
                 }
             }
-            raised.enter(backgroundScope)
+            raised.enterMembership(backgroundScope)
             waiting.await()
-            raised.stop()
+            raised.stopWithMembership()
             answered.complete(Unit)
             delay(SnapshotOptions.DEFAULT_TTL / 2)
             leases.heartbeats.get().assert().isEqualTo(3)
@@ -293,11 +293,11 @@ class SnapshotMembershipTest {
             val store = HookedStore()
             storedAt1(store, listOf("f0"))
             val raised = maintenance(2, store, "node-2", slowLeases)
-            raised.enter(backgroundScope)
+            raised.enterMembership(backgroundScope)
             // Advance past the initial 30 s expiry (already at t=22 s after enter returned; +9 s reaches t=31 s).
             delay(9.seconds)
             slowLeases.membersOf(2).map { it.node }.assert().containsExactly("node-2")
-            raised.stop()
+            raised.stopWithMembership()
         }
 
     private companion object {

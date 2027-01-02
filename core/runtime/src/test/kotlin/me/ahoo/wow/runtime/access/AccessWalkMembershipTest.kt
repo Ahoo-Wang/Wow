@@ -41,7 +41,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * A node's membership in the access walks means that it is alive (#7452): it is heartbeated on a timer of its own from
- * [AccessWalking.enter] until the node stops, so a node of another schema does not take the only node of the recorded
+ * [ModelMembership.enter] until the node stops, so a node of another schema does not take the only node of the recorded
  * schema for gone while that node sits inside one store call longer than the membership's TTL, and the walk of the new
  * schema starts once the old node stopped, over heads that include what it committed.
  */
@@ -82,9 +82,10 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
 
     /** A node of [model] on the test's virtual time, as its lease store is. */
     private fun TestScope.node(log: InMemoryEventLog, model: AggregateModel<*>, node: String, leases: LeaseStore) =
-        AccessWalking(
+        accessWalkingWithMembership(
             "office", LeaseGroup.of("service", "office"), node, listOf(model), Kernel(log), { log }, leases, defaults,
             time = testScheduler.timeSource,
+            heartbeat = false,
         )
 
     private suspend fun LeaseStore.nodes() = members("service", "office#model").map { it.node }
@@ -96,12 +97,12 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog()
             unstamped(log, listOf("d-1", "d-2"), "sales", "legal")
             val earlier = node(log, model, "n-1", leases)
-            earlier.enter(backgroundScope)
+            earlier.enterMembership(backgroundScope)
             earlier.maintain()
             val recorded = log.accessWalks.walk(type)!!
             recorded.schema.assert().isEqualTo(AccessSchema.of(model))
             val later = node(log, raised, "n-2", leases)
-            later.enter(backgroundScope)
+            later.enterMembership(backgroundScope)
             later.maintain()
             log.accessWalks.walk(type).assert().isEqualTo(recorded.joined())
 
@@ -117,7 +118,7 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             val ref = type.ref("tenant", "d-1")
             Kernel(log).execute(model, Command("c-late", "r-late", ref, Move("hr"), scope = Scope("alice")))
             // The deployment ends: n-1 stops, and n-2's next round claims the walk over heads that reach that stream.
-            earlier.stop()
+            earlier.stopWithMembership()
             later.maintain()
             log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(AccessSchema.of(raised))
@@ -125,7 +126,7 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             }
             history(log, "d-1").toSet().assert().containsExactly(access("HR"))
             history(log, "d-2").toSet().assert().containsExactly(access("LEGAL"))
-            later.stop()
+            later.stopWithMembership()
         }
 
     @Test
@@ -143,12 +144,12 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
                     )
                     versions.forEachIndexed { index, (version, up, apart) ->
                         val node = node(log, version, "n-$index", leases)
-                        node.enter(backgroundScope)
+                        node.enterMembership(backgroundScope)
                         node.start(backgroundScope)
                         val command = Command("c-$index", "r-$index", type.ref("tenant", "d-$index"), Move("sales"))
                         Kernel(log).execute(version, command)
                         delay(up)
-                        node.stop()
+                        node.stopWithMembership()
                         delay(apart)
                     }
                     log.accessWalks.walk(type)!!.let {
@@ -168,11 +169,11 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
         val walking = node(InMemoryEventLog(), model, "n-1", leases)
         // The enter's heartbeat passes; the timer's first one fails, its second one is written.
         leases.during = { if (it == 2) error("The lease store is down.") }
-        walking.enter(backgroundScope)
+        walking.enterMembership(backgroundScope)
         delay(defaults.memberTtl + defaults.interval)
         leases.heartbeats.get().assert().isGreaterThanOrEqualTo(4)
         leases.nodes().assert().containsExactly("n-1")
-        walking.stop()
+        walking.stopWithMembership()
         leases.nodes().assert().isEmpty()
     }
 
@@ -190,9 +191,9 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
                     answered.await()
                 }
             }
-            walking.enter(backgroundScope)
+            walking.enterMembership(backgroundScope)
             waiting.await()
-            walking.stop()
+            walking.stopWithMembership()
             answered.complete(Unit)
             delay(defaults.memberTtl / 2)
             leases.heartbeats.get().assert().isEqualTo(2)
@@ -235,10 +236,10 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog()
             unstamped(log, listOf("d-1"), "sales")
             val walking = node(log, model, "n-1", hooked)
-            walking.enter(backgroundScope)
+            walking.enterMembership(backgroundScope)
             walking.start(backgroundScope)
             entered.await()
-            val stopping = async { walking.stop() }
+            val stopping = async { walking.stopWithMembership() }
             kotlinx.coroutines.yield()
             // stop() has not released leases yet because the in-flight maintain() loop has not joined.
             events.assert().isEmpty()

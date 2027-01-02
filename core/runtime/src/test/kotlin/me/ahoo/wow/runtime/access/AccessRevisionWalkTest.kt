@@ -49,7 +49,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
         model: AggregateModel<*>,
         node: String = "n-1",
         leases: InMemoryLeaseStore = InMemoryLeaseStore(),
-    ) = AccessWalking(
+    ) = accessWalkingWithMembership(
         "office",
         LeaseGroup.of("service", "office"),
         node,
@@ -65,7 +65,10 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
     private fun walkedAsWritten(leases: InMemoryLeaseStore = InMemoryLeaseStore()): InMemoryEventLog = runBlocking {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1", "d-2"), "sales", "legal")
-        node(log, model, leases = leases).maintain()
+        node(log, model, leases = leases).apply {
+            maintain()
+            stopWithMembership()
+        }
         log.accessWalks.walk(type)!!.completed.assert().isTrue()
         history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
         log
@@ -104,8 +107,8 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             val log = walkedAsWritten(leases)
             val earlier = node(log, model, "n-1", leases)
             val later = node(log, upperCased(revision = 2), "n-2", leases)
-            earlier.enter(noHeartbeats)
-            later.enter(noHeartbeats)
+            earlier.enterMembership(noHeartbeats)
+            later.enterMembership(noHeartbeats)
             repeat(2) {
                 later.maintain()
                 earlier.maintain()
@@ -113,7 +116,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             log.accessWalks.walk(type)!!.schema.assert().isEqualTo("department:string")
             history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
 
-            earlier.stop()
+            earlier.stopWithMembership()
             later.maintain()
             log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string;revision=2")
@@ -133,15 +136,15 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
                 val before = current.claimed(schema, mapOf(0 to 4L), completed = completed)
                 log.accessWalks.replace(type, current, before).assert().isTrue()
                 val earlier = node(log, upperCased(revision = 2), "n-2", leases)
-                earlier.enter(noHeartbeats)
+                earlier.enterMembership(noHeartbeats)
 
                 val raised = node(log, upperCased(revision = 3), "n-3", leases)
-                raised.enter(noHeartbeats)
+                raised.enterMembership(noHeartbeats)
                 raised.maintain()
                 log.accessWalks.walk(type)!!.schema.assert().isEqualTo(schema)
                 raised.pending(type).assert().isTrue()
 
-                earlier.stop()
+                earlier.stopWithMembership()
                 raised.maintain()
                 raised.pending(type).assert().isFalse()
                 log.accessWalks.walk(type)!!.let {
@@ -161,17 +164,17 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             val log = walkedAsWritten()
             val leases = InMemoryLeaseStore()
             val later = node(log, upperCased(revision = 2), "n-2", leases)
-            later.enter(noHeartbeats)
+            later.enterMembership(noHeartbeats)
             later.maintain()
             history(log, "d-1").assert().containsExactly(access("LEGAL"), access("LEGAL"))
 
             val rolledBack = node(log, model, "n-3", leases)
-            rolledBack.enter(noHeartbeats)
+            rolledBack.enterMembership(noHeartbeats)
             rolledBack.maintain()
             log.accessWalks.walk(type)!!.schema.assert().isEqualTo("department:string;revision=2")
             history(log, "d-1").assert().containsExactly(access("LEGAL"), access("LEGAL"))
 
-            later.stop()
+            later.stopWithMembership()
             rolledBack.maintain()
             log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string")

@@ -101,7 +101,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
         }
 
     private fun rev2Walking(log: InMemoryEventLog, leases: InMemoryLeaseStore, node: String = "n-1") =
-        AccessWalking(
+        accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             node,
@@ -123,7 +123,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
                 val log = InMemoryEventLog()
                 val leases = InMemoryLeaseStore()
                 val nodeA = rev2Walking(log, leases, node = "n-1")
-                nodeA.enter(noHeartbeats)
+                nodeA.enterMembership(noHeartbeats)
                 executeAndFollow(log, rev2Stamping(log, nodeA), rev2, "d-1", 1, "rev2-sales")
                 nodeA.maintain().assert().isFalse()
                 nodeA.pending(type).assert().isFalse()
@@ -139,7 +139,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
 
                 // Node B starts, follows d-1@2; Node A then walks once more at the next epoch.
                 val nodeB = rev2Walking(log, leases, node = "n-2")
-                nodeB.enter(noHeartbeats)
+                nodeB.enterMembership(noHeartbeats)
                 nodeB.maintain().assert().isFalse()
                 val stamping = rev2Stamping(log, nodeB)
                 stamping.follows(log, "d-1")
@@ -172,7 +172,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
                     super.aggregates(type, after, 1).also { walkTime += options.interval }
             }
             val (nodeA, nodeB) = listOf("n-1", "n-2").map { node ->
-                AccessWalking(
+                accessWalkingWithMembership(
                     "office",
                     group,
                     node,
@@ -185,7 +185,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
                     progressOf = { LogProgress(group, log, checkpoints, InMemoryFailureLedger()) },
                 )
             }
-            nodeA.enter(noHeartbeats)
+            nodeA.enterMembership(noHeartbeats)
             executeAndFollow(log, rev2Stamping(log, nodeA), model, "d-1", 1, "sales")
             unstamped(log, listOf("d-2", "d-3", "d-4"), "hr")
             passes()
@@ -201,7 +201,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             leases.leave("service", "n-0", members)
 
             // Node B starts before wow.access reads d-1@2 on it.
-            nodeB.enter(noHeartbeats)
+            nodeB.enterMembership(noHeartbeats)
             nodeA.maintain()
             nodeB.maintain()
             val stamping = rev2Stamping(log, nodeB)
@@ -219,7 +219,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
     @Test
     fun `commits stamped at this node's own claim epoch hit the fast path with zero log reads`(): Unit = runBlocking {
         val log = Recording(InMemoryEventLog())
-        val walking = AccessWalking(
+        val walking = accessWalkingWithMembership(
             "office",
             LeaseGroup.of("service", "office"),
             "n-1",
@@ -232,7 +232,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
         )
         val stamping = AccessStamping("office", listOf(model), Kernel(log), { log.accessWalks }, options, walking)
         walking.serve()
-        walking.enter(noHeartbeats)
+        walking.enterMembership(noHeartbeats)
 
         val ref = type.ref("tenant", "d-1")
         // First commit creates the store (recording walk at epoch 1) and teaches walking the own epoch.
@@ -277,7 +277,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
 
             // Rev-1 stops; Rev-2 walks and re-stamps d-1@1 with department=eng at epoch 2.
             leases.leave("service", "n-0", members)
-            walking.enter(noHeartbeats)
+            walking.enterMembership(noHeartbeats)
             walking.maintain().assert().isFalse()
             history(log, "d-1").assert().containsExactly(access("eng"))
 
@@ -304,11 +304,11 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
                 null,
                 AccessWalk.first(rev1Schema, mapOf(0 to 1L), completed = true)
             ).assert().isTrue()
-            nodeB.enter(noHeartbeats)
+            nodeB.enterMembership(noHeartbeats)
             nodeB.maintain().assert().isFalse()
 
             leases.leave("service", "n-0", members)
-            nodeA.enter(noHeartbeats)
+            nodeA.enterMembership(noHeartbeats)
             nodeA.maintain().assert().isFalse()
             history(log, "d-1").assert().containsExactly(access("eng"))
 
@@ -349,7 +349,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
                 null,
                 AccessWalk.first(AccessSchema.of(rev2), mapOf(0 to 1L), completed = true)
             )
-            walking.enter(noHeartbeats)
+            walking.enterMembership(noHeartbeats)
             walking.maintain().assert().isFalse()
             walking.pending(type).assert().isFalse()
 
