@@ -32,6 +32,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.Sort
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.time.ZoneId
 
 class AggregationQueryDslTest {
@@ -620,5 +621,15 @@ class AggregationQueryDslTest {
             DerivedExpression.Running("gmv", month, listOf("province"), 3, RunningFunction.AVG),
         )
         query.having.assert().isEqualTo(HavingExpression.Condition.of("gmv", ComparisonOperator.GT, 0L))
+    }
+
+    @Test
+    fun `expand refuses indexed descendants under its element path instead of redirecting them`() {
+        assertThrows<IllegalArgumentException> {
+            aggregationQuery {
+                expand("items") { "items.0.sku" eq "B" }
+                count("n")
+            }
+        }.message.assert().contains("indexed segment")
     }
 }

@@ -272,6 +272,28 @@ class QueryResolverTest {
         )
         rejection { QueryAdmission.Trusted.list(ListQuery(MatchAllFilter, limit = 1), partial) }
             .assert().isEqualTo(QueryViolation.IncompleteProjection)
+
+        val eventsSchema = boundSchemaFixture(
+            objectFixture(
+                "aggregateId" to scalarFixture(),
+                "events" to arrayFixture(objectFixture("name" to scalarFixture())),
+            ),
+            model = QueryModel.EVENTS,
+        )
+        listOf(QueryField("events.name"), QueryField("events.0.name"), QueryField("events.0")).forEach { field ->
+            rejection {
+                QueryAdmission.Trusted.list(
+                    ListQuery(MatchAllFilter, projection = Projection(include = listOf(field)), limit = 1),
+                    eventsSchema,
+                )
+            }.assert().isEqualTo(QueryViolation.StorageUnsupported("a projection inside [events]", field))
+            rejection {
+                QueryAdmission.Trusted.list(
+                    ListQuery(MatchAllFilter, projection = Projection(exclude = listOf(field)), limit = 1),
+                    eventsSchema,
+                )
+            }.assert().isEqualTo(QueryViolation.StorageUnsupported("a projection inside [events]", field))
+        }
     }
 
     @Test

@@ -438,7 +438,18 @@ class FilterDsl internal constructor(
      * one rule of a path under a prefix ([QueryField.absoluteTo]).
      */
     private fun field(value: String): QueryField<*> {
-        val relative = element?.let { QueryField(value).relativeTo(it)?.path } ?: value
+        val field = QueryField(value)
+        val relative = element?.let {
+            val suffix = field.relativeTo(it)?.path
+            if (suffix != null) {
+                suffix
+            } else {
+                require(!field.path.startsWith("${it.path}.")) {
+                    "Element filter field [$value] cannot address an indexed segment under [${it.path}]."
+                }
+                value
+            }
+        } ?: value
         return QueryField(relative).absoluteTo(scope)
     }
 }
