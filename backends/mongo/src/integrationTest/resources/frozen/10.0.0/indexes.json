@@ -136,6 +136,27 @@
     "unique" : true
   } ],
   "wow_log__shop__order" : [ {
+    "name" : "key_changes_ix",
+    "key" : {
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "tenant_id" : {
+        "$numberInt" : "1"
+      },
+      "aggregate_id" : {
+        "$numberInt" : "1"
+      },
+      "version" : {
+        "$numberInt" : "1"
+      }
+    },
+    "partialFilterExpression" : {
+      "key_changes" : {
+        "$exists" : true
+      }
+    }
+  }, {
     "name" : "request_key",
     "key" : {
       "partition" : {

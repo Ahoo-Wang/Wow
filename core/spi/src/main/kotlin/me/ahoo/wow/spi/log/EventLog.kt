@@ -168,6 +168,16 @@ interface EventLog {
     fun read(ref: AggregateRef, fromVersion: Int = 1, toVersion: Int = Int.MAX_VALUE): Flow<EventStreamRecord>
 
     /**
+     * The [KeyChanges] of [ref]'s streams at versions from [fromVersion] onward that changed any key, in version
+     * order. Streams without [EventStreamRecord.keyChanges] are skipped; returns an empty list when none match.
+     *
+     * Backends index commits with non-null `key_changes` via a partial index so checking whether a reserved key was
+     * released since a commit never scans an aggregate's full stream history. Every backend implements it, and a log
+     * that wraps another forwards the call: it has no default.
+     */
+    suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int = 1): List<KeyChanges>
+
+    /**
      * The first streams of [ref] from [fromVersion] on, at most [VersionPages.SIZE] (512) of them, in version order
      * (facts only, as [read] gives them), and the request keys of its latest streams before [fromVersion], at most
      * [earlier] of them, the latest first, read in one round trip where the backend can: a kernel loading an aggregate

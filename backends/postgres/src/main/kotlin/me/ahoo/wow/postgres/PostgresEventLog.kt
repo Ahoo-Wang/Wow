@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.FilteredTailLog
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
@@ -245,6 +246,9 @@ class PostgresEventLog(
 
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
         aggregateReads.read(ref, fromVersion, toVersion)
+
+    override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> =
+        aggregateReads.readKeyChanges(ref, fromVersion)
 
     private inner class Walks : AccessWalks {
         override suspend fun stamp(stamp: AccessStamp): Int = logAccess.stamp(stamp)

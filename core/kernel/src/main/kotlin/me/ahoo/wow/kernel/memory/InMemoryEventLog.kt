@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
@@ -213,6 +214,12 @@ class InMemoryEventLog(
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
         val snapshot = lock.withLock { streams[ref]?.toList().orEmpty() }
         snapshot.filter { it.version in fromVersion..toVersion }.forEach { emit(it) }
+    }
+
+    override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> {
+        require(fromVersion >= 1) { "A stream has a version from 1." }
+        val snapshot = lock.withLock { streams[ref]?.toList().orEmpty() }
+        return snapshot.mapNotNull { stream -> stream.keyChanges?.takeIf { stream.version >= fromVersion } }
     }
 
     /** One read under the lock: the first page of the tail and the earlier request keys of the same moment. */

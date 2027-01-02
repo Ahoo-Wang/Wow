@@ -387,7 +387,7 @@ class PostgresNoneKeysTest {
         missing.message.assert().contains(orderTable.base, "does not exist")
 
         // Recreate the table without its version key: next append must re-check keys and refuse.
-        execute(orderTable.ddl())
+        orderTable.ddl().forEach { execute(it) }
         execute("""ALTER TABLE ${orderTable.log} DROP CONSTRAINT "${orderTable.versionKey}"""")
         val keyless = (log.append(stream(order, "o-2")) as AppendOutcome.Unwritable).cause
         keyless.message.assert().contains(orderTable.base, orderTable.versionKey, VERSION_COLUMNS)

@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
@@ -226,6 +227,13 @@ internal class FakeStore(
             made(ref.type)
             return storage.entries.map { it.stream }
                 .filter { it.ref == ref && it.version in fromVersion..toVersion }.asFlow()
+        }
+
+        override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> {
+            made(ref.type)
+            return storage.entries.map { it.stream }
+                .filter { it.ref == ref && it.version >= fromVersion }
+                .mapNotNull { it.keyChanges }
         }
 
         override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {

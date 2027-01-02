@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS "wow_log__shop__order" (
     )
 );
 
+CREATE INDEX IF NOT EXISTS "wow_log__shop__order__key_changes_ix" ON "wow_log__shop__order" (tenant_id, aggregate_id, version) WHERE key_changes IS NOT NULL;
+
 -- == snapshot_and_registry ==
 CREATE TABLE IF NOT EXISTS "wow_snapshot__shop__order" (
     first_event_time bigint NOT NULL,

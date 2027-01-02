@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS "wow_log__shop__order" (
     )
 );
 
+CREATE INDEX IF NOT EXISTS "wow_log__shop__order__key_changes_ix" ON "wow_log__shop__order" (tenant_id, aggregate_id, version) WHERE key_changes IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS wow_snapshot_table (
     structure text COLLATE "C" CONSTRAINT "wow_snapshot_table__pkey" PRIMARY KEY,
     revision integer NOT NULL,

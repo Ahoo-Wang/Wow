@@ -27,8 +27,11 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.SnapshotTailReader
+import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.log.EventLogSpec
 import org.junit.jupiter.api.Test
@@ -190,6 +193,40 @@ class PostgresEventLogTest : EventLogSpec() {
             tail.cancel()
         }
     }
+
+    @Test
+    fun `readKeyChanges uses the partial key_changes_ix index without scanning streams without key changes`(): Unit =
+        runBlocking {
+            val context = PostgresFixture.newContext("key_changes_ix")
+            val log = PostgresEventLog(PostgresFixture.dataSource, context, 1).also { it.createSchema() }
+            val order = AggregateType(context, "order")
+            val ref = order.ref("tenant", "o-1")
+            val key = ReservationKey("order.no", ReservationScope(order, "tenant", "order.no").digestOf("d-1"))
+            val reserved = KeyChanges.of(reserved = listOf(key), hold = "h-1")
+            val released = KeyChanges.of(released = listOf(key))
+            log.append(stream("o-1", 1, aggregate = order).copyWith(keyChanges = reserved))
+            for (v in 2..200) {
+                log.append(stream("o-1", v, aggregate = order))
+            }
+            log.append(stream("o-1", 201, aggregate = order).copyWith(keyChanges = released))
+            log.readKeyChanges(ref, 2).map { it.text }.assert().containsExactly(released.text)
+
+            val table = PostgresEventLogTables(context).aggregate("order")
+            PostgresFixture.dataSource.connection.use { connection ->
+                connection.createStatement().use { it.execute("ANALYZE ${table.log}") }
+                val plan = connection.prepareStatement("EXPLAIN (COSTS OFF) ${table.keyChanges}").use { query ->
+                    query.setString(1, "tenant")
+                    query.setString(2, "o-1")
+                    query.setInt(3, 2)
+                    query.executeQuery().use { rows ->
+                        buildList {
+                            while (rows.next()) add(rows.getString(1))
+                        }.joinToString("\n")
+                    }
+                }
+                plan.assert().describedAs(plan).contains(table.keyChangesIndex)
+            }
+        }
 
     /**
      * [target], calling [queried] as each read of a tail queries, and whose [nth] read, once its query has answered,

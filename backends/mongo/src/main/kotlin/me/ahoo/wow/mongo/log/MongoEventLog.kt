@@ -46,6 +46,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
 import me.ahoo.wow.spi.log.FilteredTailLog
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
@@ -407,6 +408,9 @@ class MongoEventLog(
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
         aggregateReads.read(ref, fromVersion, toVersion, point = null)
 
+    override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> =
+        aggregateReads.readKeyChanges(ref, fromVersion)
+
     private inner class Walks : AccessWalks {
         override suspend fun stamp(stamp: AccessStamp): Int = logAccess.stamp(stamp)
 
@@ -621,6 +625,7 @@ class MongoEventLog(
         const val BODY = "body"
         const val VERSION_KEY = "version_key"
         const val REQUEST_KEY = "request_key"
+        const val KEY_CHANGES_IX = "key_changes_ix"
 
         /** The index of `_id`, an entry's position: the one a duplicate position names. */
         const val POSITION_INDEX = "index: _id_ "

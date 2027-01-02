@@ -15,10 +15,16 @@ package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
@@ -135,4 +141,56 @@ class KeyReservationsStaleReadTest {
         }
         deposed.writes.assert().isEqualTo(0)
     }
+
+    @Test
+    fun `releasedSince checks key changes via readKeyChanges without scanning full event streams`(): Unit =
+        runBlocking {
+            val backing = InMemoryEventLog(partitions = 1)
+            backing.append(
+                EventStreamRecord(
+                    ref = owner,
+                    version = 1,
+                    commandId = "c-1",
+                    requestId = "r-1",
+                    commandType = "test.user.Register",
+                    commitTime = 1L,
+                    events = listOf(EventRecord("test.user.Registered", 1, "{}")),
+                    scope = Scope.NONE,
+                    keyChanges = KeyChanges.of(reserved = listOf(key), hold = hold.id),
+                    appendId = "a-1",
+                ),
+                null,
+            )
+            backing.append(
+                EventStreamRecord(
+                    ref = owner,
+                    version = 2,
+                    commandId = "c-2",
+                    requestId = "r-2",
+                    commandType = "test.user.Rename",
+                    commitTime = 2L,
+                    events = listOf(EventRecord("test.user.Renamed", 1, "{}")),
+                    scope = Scope.NONE,
+                    keyChanges = KeyChanges.of(released = listOf(key)),
+                    appendId = "a-2",
+                ),
+                null,
+            )
+            var fullReads = 0
+            var keyChangeReads = 0
+            val countingLog = object : EventLog by backing {
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int) =
+                    backing.read(ref, fromVersion, toVersion).also { fullReads++ }
+
+                override suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> {
+                    keyChangeReads++
+                    return backing.readKeyChanges(ref, fromVersion)
+                }
+            }
+            val reservations = KeyReservations(InMemoryReservationStore(), countingLog)
+            // Missing hold triggers releasedSince(key, owner, 1) which must use readKeyChanges, never full stream read.
+            reservations.confirm(scope, key, owner, 1, hold.id).lost.assert().isFalse()
+            fullReads.assert().isEqualTo(0)
+            keyChangeReads.assert().isEqualTo(1)
+        }
 }

@@ -172,7 +172,12 @@ class MongoLogCollectionsTest : MongoLogFixtures() {
             documents.find(Filters.exists(MongoEventLog.GAP)).toList().assert().isNotEmpty()
             documents.listIndexes().map { it.getString("name") }.toList()
                 .assert().containsExactlyInAnyOrderElementsOf(
-                    listOf("_id_", MongoEventLog.VERSION_KEY, MongoEventLog.REQUEST_KEY) + MongoLogFixture.shardIndexes,
+                    listOf(
+                        "_id_",
+                        MongoEventLog.VERSION_KEY,
+                        MongoEventLog.REQUEST_KEY,
+                        MongoEventLog.KEY_CHANGES_IX,
+                    ) + MongoLogFixture.shardIndexes,
                 )
             // Decision D277: both keys lead with the partition, so they stay unique on a collection sharded by it.
             documents.listIndexes().filter { it.getString("name") in setOf(MongoEventLog.VERSION_KEY, MongoEventLog.REQUEST_KEY) }
@@ -201,9 +206,9 @@ class MongoLogCollectionsTest : MongoLogFixtures() {
             }
         }
         outcomes.assert().allMatch { it is AppendOutcome.Committed }
-        // Its two indexes, and on a sharded cluster the shard key's of the log and of its creation claims, which
-        // sharding each collection creates.
-        sent.count { it.name == "createIndexes" }.assert().isEqualTo(2 + 2 * MongoLogFixture.shardIndexes.size)
+        // Its three indexes (version, request, key_changes partial), and on a sharded cluster the shard key's of the
+        // log and of its creation claims, which sharding each collection creates.
+        sent.count { it.name == "createIndexes" }.assert().isEqualTo(3 + 2 * MongoLogFixture.shardIndexes.size)
         val database = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
         listOf("wow_log", "wow_claim").forEach { prefix ->
             database.getCollection(MongoNames.of(prefix, context, "order"))

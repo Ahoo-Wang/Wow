@@ -339,7 +339,7 @@ class PostgresKeysValidateTest {
     fun `a store's check leaves no temporary table behind, and keeps the caller's transaction open`() {
         val context = PostgresFixture.newContext("shape")
         val table = madeLog(context)
-        val statements = listOf(PostgresEventLogTables(context).aggregate("order").ddl())
+        val statements = PostgresEventLogTables(context).aggregate("order").ddl()
         dataSource.connection.use { connection ->
             connection.autoCommit = false
             connection.createStatement().use { it.execute("CREATE TEMP TABLE caller_mark (id integer)") }
@@ -373,7 +373,7 @@ class PostgresKeysValidateTest {
     fun `a role that may not create temporary tables should be refused, naming the grant`() {
         val context = PostgresFixture.newContext("shape")
         madeLog(context)
-        val statements = listOf(PostgresEventLogTables(context).aggregate("order").ddl())
+        val statements = PostgresEventLogTables(context).aggregate("order").ddl()
         dataSource.connection.use { connection ->
             val denying = java.lang.reflect.Proxy.newProxyInstance(
                 javaClass.classLoader,

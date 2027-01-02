@@ -361,7 +361,7 @@ internal class PostgresLogCatalog(
             connection,
             ddl,
             listOf(table.base to PostgresEventLogTables.FORMAT),
-            listOf(table.ddl()),
+            table.ddl(),
         ) { created ->
             record(connection, table, created = table.base in created)
         }

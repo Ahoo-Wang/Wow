@@ -22,6 +22,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
@@ -59,6 +60,23 @@ internal class PostgresAggregateReads(
                 }
             }
         }
+
+    /** All non-null [KeyChanges] of [ref] from [fromVersion] onward in version order, via the partial index. */
+    suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> {
+        require(fromVersion >= 1) { "A stream has a version from 1." }
+        return dispatcher.jdbc {
+            dataSource.autoCommitted { connection ->
+                catalog.withTable(connection, ref.type) { table ->
+                    connection.prepareStatement(table.keyChanges).use { query ->
+                        query.setString(1, ref.tenantId)
+                        query.setString(2, ref.id)
+                        query.setInt(3, fromVersion)
+                        query.executeQuery().use { rows -> rows.map { KeyChanges.ofText(it.getString(1)) } }
+                    }
+                }
+            }
+        }
+    }
 
     /** One statement: the tail's first page and the earlier request keys, both by the version key. */
     suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {

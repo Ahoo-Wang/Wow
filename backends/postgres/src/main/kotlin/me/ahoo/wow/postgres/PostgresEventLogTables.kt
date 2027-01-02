@@ -470,18 +470,20 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
     val primaryKey = PostgresIdentifiers.limited(base, "pkey")
     val versionKey = PostgresIdentifiers.limited(base, "version_key")
     val requestKey = PostgresIdentifiers.limited(base, "request_key")
+    val keyChangesIndex = PostgresIdentifiers.limited(base, "key_changes_ix")
 
     /** The check that a row is either a whole stream in a partition of the log, or a void ([VOID_PARTITION]). */
     val shape = PostgresIdentifiers.limited(base, "shape")
 
     /**
-     * The table. A void ([AggregateLogTable.void]) is a row of the request key and its command's source alone: its
-     * partition [VOID_PARTITION], its sequence the one after the table's last void's, every [STREAM_FACTS] column NULL;
-     * [shape] keeps a row from
-     * being half of each. A read by aggregate or by partition never meets one, and a query of the streams scopes them
-     * out by `version IS NOT NULL`. The rows are all a void is, so a copy of them carries the voids whole.
+     * The table and its partial index on `key_changes`. A void ([AggregateLogTable.void]) is a row of the request key
+     * and its command's source alone: its partition [VOID_PARTITION], its sequence the one after the table's last
+     * void's, every [STREAM_FACTS] column NULL; [shape] keeps a row from being half of each. A read by aggregate or by
+     * partition never meets one, and a query of the streams scopes them out by `version IS NOT NULL`. The rows are all
+     * a void is, so a copy of them carries the voids whole.
      */
-    fun ddl(): String = """
+    fun ddl(): List<String> = listOf(
+        """
         CREATE TABLE IF NOT EXISTS $log (
             partition integer NOT NULL,
             sequence bigint NOT NULL,
@@ -516,7 +518,9 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
                 OR (partition >= 0 AND ${STREAM_FACTS.joinToString(" AND ") { "$it IS NOT NULL" }})
             )
         )
-    """.trimIndent()
+        """.trimIndent(),
+        """CREATE INDEX IF NOT EXISTS "$keyChangesIndex" ON $log (tenant_id, aggregate_id, version) WHERE key_changes IS NOT NULL""",
+    )
 
     /**
      * The whole append as one autocommitted statement, so it costs one round trip and holds the partition row's lock
@@ -553,6 +557,10 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
     /** A page of an aggregate's streams by version ([me.ahoo.wow.spi.log.VersionPages]): from, to, and the page's size last. */
     val read = "SELECT $FACTS FROM $log WHERE aggregate_id = ? AND tenant_id = ? AND version BETWEEN ? AND ? " +
         "ORDER BY version LIMIT ?"
+
+    /** The non-null key changes of an aggregate from a version onward, served by [keyChangesIndex]. */
+    val keyChanges = "SELECT key_changes FROM $log WHERE tenant_id = ? AND aggregate_id = ? AND version >= ? " +
+        "AND key_changes IS NOT NULL ORDER BY version"
 
     /**
      * The first page of an aggregate's tail from a version and the request keys of its latest streams before it, one

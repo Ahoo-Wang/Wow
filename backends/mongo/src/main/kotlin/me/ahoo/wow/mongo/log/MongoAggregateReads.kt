@@ -28,6 +28,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.BRANCH
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.COMMAND_TYPE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.FACTS
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.KEY_CHANGES
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
@@ -35,9 +36,11 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
+import me.ahoo.wow.mongo.mongoRead
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
@@ -97,6 +100,26 @@ internal class MongoAggregateReads(
                 }
             }
         }
+
+    /**
+     * All non-null [KeyChanges] of [ref] from [fromVersion] onward in version order, served by the partial
+     * `key_changes_ix` index on majority-committed documents.
+     */
+    suspend fun readKeyChanges(ref: AggregateRef, fromVersion: Int): List<KeyChanges> {
+        require(fromVersion >= 1) { "A stream has a version from 1." }
+        val collection = dispatcher.mongo { collections.of(ref.type) }
+        val filter = Filters.and(
+            lookups.refFilter(ref),
+            Filters.gte(VERSION, fromVersion),
+            Filters.exists(KEY_CHANGES),
+        )
+        return dispatcher.mongoRead {
+            collection.committed.find(filter)
+                .projection(KEY_CHANGES_PROJECTION)
+                .sort(Sorts.ascending(VERSION))
+                .mapClosing { KeyChanges.ofText(it.getString(KEY_CHANGES)) }
+        }
+    }
 
     /**
      * One aggregation: the first page of the tail by the version key, a number of streams and never a range of versions
@@ -214,6 +237,8 @@ internal class MongoAggregateReads(
         private val KEYS_ORDER = Aggregates.sort(Sorts.descending(VERSION)).toBsonDocument()
         private val POSITION_PROJECTION =
             Projections.fields(Projections.include(PARTITION, SEQUENCE), Projections.excludeId())
+        private val KEY_CHANGES_PROJECTION =
+            Projections.fields(Projections.include(KEY_CHANGES), Projections.excludeId())
         private val KEYS_FIELDS = Aggregates.project(
             Projections.fields(
                 Projections.include(VERSION, REQUEST_ID, COMMAND_TYPE, SEQUENCE),
