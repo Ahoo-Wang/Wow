@@ -391,5 +391,45 @@ describe('aborted-command outcome message honesty', () => {
       message:
         'The call was stopped after it was sent and before it was answered: whether it was applied is unknown.',
     });
+
+    // A fetcher AbortError that carried a real HTTP 503 wow.command.unknown response
+    // (preserving status on its sanitized cause and Retry-After) keeps the service answer
+    // even if the caller aborts afterwards.
+    const lateAbortAfterAbortNamedTransport = new AbortController();
+    const transportAbortAnswer = await writes.send({
+      kind: 'command',
+      identity: { cmd: 'UpdateCustomerTransportAbortCause' },
+      signal: lateAbortAfterAbortNamedTransport.signal,
+      command: 'crm.customer.UpdateCustomer',
+      call: () => {
+        const cause = Object.assign(new Error('HTTP 503'), {
+          name: 'AbortError',
+          status: 503,
+        });
+        const problem = new WowProblemError(
+          {
+            type: `urn:wow:error:${FrameworkErrorCodes.COMMAND_UNKNOWN}`,
+            title: 'Command outcome unknown',
+            status: 503,
+            code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+            detail: 'Gateway aborted upstream after forwarding command.',
+          },
+          { retryAfterMs: 6_000, cause },
+        );
+        lateAbortAfterAbortNamedTransport.abort(
+          new Error('caller cancelled late'),
+        );
+        return Promise.reject(problem);
+      },
+    });
+    expect(transportAbortAnswer).toMatchObject({
+      ok: false,
+      code: 'outcome_unknown',
+      retry: 'same-request',
+      retryAfterMs: 6_000,
+    });
+    expect(String(transportAbortAnswer.message)).toContain(
+      'Gateway aborted upstream after forwarding command.',
+    );
   });
 });

@@ -21,6 +21,7 @@ import {
   CommandClient,
   CommandFailedError,
   CommandRejectedError,
+  FrameworkErrorCodes,
   type Manifest,
   readProblem,
   WowProblemError,
@@ -2431,6 +2432,237 @@ describe('form_submit of a custom registered FormToolHandle', () => {
         ok: false,
         errorCode: 'failed',
         output: { ok: false, code: 'failed' },
+      });
+    } finally {
+      stub.fetchMock.mockRestore();
+    }
+  });
+
+  it('rejects normalized object extensions, unconfirmed transport causes, foreign attachments on action/canonical errors, and name-only spoofs', async () => {
+    const responseEnvelopeProblem = await readProblem(
+      new Response(
+        JSON.stringify({
+          status: 409,
+          response: { status: 409, data: derivedConflictProblem() },
+        }),
+        { status: 409 },
+      ),
+    );
+    const errorEnvelopeProblem = await readProblem(
+      new Response(
+        JSON.stringify({
+          status: 409,
+          error: derivedConflictProblem(),
+        }),
+        { status: 409 },
+      ),
+    );
+    const extractor = vi.fn(() => Promise.resolve({ status: 409 }));
+
+    const mustBeUnknown: Array<[string, () => Promise<never>]> = [
+      [
+        'readProblem-normalized 409 carrying nested response object extension',
+        () => Promise.reject(new WowProblemError(responseEnvelopeProblem)),
+      ],
+      [
+        'readProblem-normalized 409 carrying nested error object extension',
+        () => Promise.reject(new WowProblemError(errorEnvelopeProblem)),
+      ],
+      [
+        'WowProblemError 409 with TypeError network drop cause',
+        () =>
+          Promise.reject(
+            new WowProblemError(
+              { type: 'about:blank', title: 'Conflict', status: 409 },
+              { cause: new TypeError('Failed to fetch') },
+            ),
+          ),
+      ],
+      [
+        'WowProblemError 409 with status-less wow.command.unknown cause',
+        () =>
+          Promise.reject(
+            new WowProblemError(
+              { type: 'about:blank', title: 'Conflict', status: 409 },
+              {
+                cause: Object.assign(new Error('unknown'), {
+                  code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+                }),
+              },
+            ),
+          ),
+      ],
+      [
+        'WowProblemError 409 with matching-status wow.command.unknown cause',
+        () =>
+          Promise.reject(
+            new WowProblemError(
+              { type: 'about:blank', title: 'Conflict', status: 409 },
+              {
+                cause: Object.assign(new Error('unknown'), {
+                  status: 409,
+                  code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+                }),
+              },
+            ),
+          ),
+      ],
+      [
+        'WowProblemError 409 wrapping mismatched canonical WowProblemError 400 cause',
+        () =>
+          Promise.reject(
+            new WowProblemError(
+              { type: 'about:blank', title: 'Conflict', status: 409 },
+              {
+                cause: new WowProblemError({
+                  type: 'about:blank',
+                  title: 'Bad Request',
+                  status: 400,
+                }),
+              },
+            ),
+          ),
+      ],
+      [
+        'ActionInputError carrying a derived command result attachment',
+        () =>
+          Promise.reject(
+            Object.assign(new ActionInputError('Invalid input'), {
+              result: completeRefusedResult(),
+            }),
+          ),
+      ],
+      [
+        'ActionInputError carrying aggregate errors attachment',
+        () =>
+          Promise.reject(
+            Object.assign(new ActionInputError('Invalid input'), {
+              errors: [new Error('partial')],
+            }),
+          ),
+      ],
+      [
+        'ActionRefusedError carrying a derived command result attachment',
+        () =>
+          Promise.reject(
+            Object.assign(new Error('refused'), {
+              name: 'ActionRefusedError',
+              reason: 'Already refunded',
+              result: completeRefusedResult(),
+            }),
+          ),
+      ],
+      [
+        'non-structural ActionRefusedError missing string reason',
+        () =>
+          Promise.reject(
+            Object.assign(new Error('refused'), {
+              name: 'ActionRefusedError',
+            }),
+          ),
+      ],
+      [
+        'non-structural ViewStoreError missing valid ViewStoreErrorCode',
+        () =>
+          Promise.reject(
+            Object.assign(new Error('quota'), {
+              name: 'ViewStoreError',
+              storage: true,
+            }),
+          ),
+      ],
+      [
+        'name-only Error spoofed as WowRequestError',
+        () =>
+          Promise.reject(
+            Object.assign(new Error('Signed out.'), {
+              name: 'WowRequestError',
+            }),
+          ),
+      ],
+      [
+        'WowProblemError 409 carrying attached exchange with gateway 502',
+        () =>
+          Promise.reject(
+            Object.assign(
+              new WowProblemError({
+                type: 'about:blank',
+                title: 'Conflict',
+                status: 409,
+              }),
+              {
+                exchange: {
+                  response: { status: 502 },
+                  extractResult: extractor,
+                },
+              },
+            ),
+          ),
+      ],
+    ];
+
+    for (const [label, onSubmit] of mustBeUnknown) {
+      const { tool, tick } = registerCustomForm(() => onSubmit());
+      const run = await runWowToolWithApproval(
+        tool,
+        { formId: 'custom-order-form' },
+        { callId: 'custom-r6-unknown', signal: new AbortController().signal },
+        { mode: 'review', now: tick, requestApproval: () => 'confirmed' },
+      );
+      expect(run, label).toMatchObject({
+        status: 'executed',
+        ok: false,
+        errorCode: 'outcome_unknown',
+        output: { ok: false, code: 'outcome_unknown' },
+      });
+    }
+    expect(extractor).not.toHaveBeenCalled();
+
+    // Real ServiceRoutes.call post-204 observer throwing name-only WowRequestError stays outcome_unknown.
+    const stub = stubFetch(
+      () =>
+        new Response(null, {
+          status: 204,
+          headers: { 'Wow-Freshness': 'current' },
+        }),
+    );
+    try {
+      const routes = new ServiceRoutes(
+        { fetcher: testFetcher() },
+        { manifest: TEST_MANIFEST as unknown as Manifest },
+      );
+      const { tool: routeTool, tick: routeTick } = registerCustomForm(
+        async ({ signal }) => {
+          await routes.call(
+            'crm',
+            'syncWebhook',
+            { body: { target: 'x' } },
+            {
+              signal,
+              onFreshness: () => {
+                throw Object.assign(new Error('Signed out.'), {
+                  name: 'WowRequestError',
+                });
+              },
+            },
+          );
+          throw new Error('expected rejection');
+        },
+      );
+      const routeRun = await runWowToolWithApproval(
+        routeTool,
+        { formId: 'custom-order-form' },
+        {
+          callId: 'custom-r6-route-spoof',
+          signal: new AbortController().signal,
+        },
+        { mode: 'review', now: routeTick, requestApproval: () => 'confirmed' },
+      );
+      expect(routeRun).toMatchObject({
+        status: 'executed',
+        ok: false,
+        errorCode: 'outcome_unknown',
+        output: { ok: false, code: 'outcome_unknown' },
       });
     } finally {
       stub.fetchMock.mockRestore();

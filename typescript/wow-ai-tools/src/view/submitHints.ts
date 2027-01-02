@@ -18,11 +18,15 @@ import {
   isCommandFailedError,
   isCommandRejectedError,
   isWowProblemError,
+  isWowRequestError,
   mayHaveCommitted,
   readProblem,
   WowProblemError,
 } from '@ahoo-wang/wow-client/errors';
-import { isActionInputError } from '@ahoo-wang/wow-view-engine';
+import {
+  isActionInputError,
+  isViewStoreError,
+} from '@ahoo-wang/wow-view-engine';
 import { CHECK_UNKNOWN_HINT, isRecordObject } from './text.js';
 import type { FormSubmitResult } from './types.js';
 
@@ -64,14 +68,11 @@ const UNANSWERED_NAMES = new Set([
   'AbortError',
   'TimeoutError',
   'FetchTimeoutError',
+  'TypeError',
 ]);
-const FOREIGN_KEYS = [
-  'problem',
-  'result',
-  'response',
-  'exchange',
-  'errors',
-] as const;
+const CANONICAL_FOREIGN_KEYS = ['response', 'exchange', 'errors'] as const;
+const FOREIGN_KEYS = ['problem', 'result', ...CANONICAL_FOREIGN_KEYS] as const;
+const FOREIGN_ATTACHMENT_KEYS = ['cause', ...FOREIGN_KEYS] as const;
 const REFUSAL_CODES: Readonly<Record<number, FailedSubmitResult['code']>> = {
   400: 'validation_failed',
   401: 'forbidden',
@@ -151,11 +152,28 @@ function refusedResult(code: FailedSubmitResult['code']): FailedSubmitResult {
   };
 }
 
+function hasForeignAttachment(error: object): boolean {
+  const rec = error as Record<string, unknown>;
+  return FOREIGN_ATTACHMENT_KEYS.some(key => rec[key] !== undefined);
+}
+
+function hasForeignTransportAttachment(error: object): boolean {
+  const rec = error as Record<string, unknown>;
+  return CANONICAL_FOREIGN_KEYS.some(key => rec[key] !== undefined);
+}
+
+function isActionRefusedErrorShape(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === 'ActionRefusedError' &&
+    typeof (error as { reason?: unknown }).reason === 'string'
+  );
+}
+
 function isUnsentRequestError(value: unknown, signal: AbortSignal): boolean {
   return (
     value !== signal.reason &&
-    value instanceof Error &&
-    value.name === 'WowRequestError' &&
+    isWowRequestError(value) &&
     (value as { response?: unknown }).response == null &&
     (!isObjectLike((value as { exchange?: unknown }).exchange) ||
       (value as { exchange?: Record<string, unknown> }).exchange?.response ==
@@ -178,7 +196,7 @@ function isOpenWowError(error: WowError): boolean {
   const ext = error.problem?.extensions;
   return (
     statusOf(error) === 408 ||
-    ['problem', 'cause', 'exchange'].some(key => isRecordObject(ext?.[key]))
+    (ext !== undefined && Object.values(ext).some(isObjectLike))
   );
 }
 
@@ -226,19 +244,47 @@ async function causesAgree(
     }
     seen.add(cause);
     if (isWowError(cause)) {
-      if (isOpenWowError(cause) || (await hasUnreadableResult(cause))) {
+      if (
+        hasForeignTransportAttachment(cause) ||
+        isOpenWowError(cause) ||
+        (await hasUnreadableResult(cause))
+      ) {
         return false;
       }
-      status = statusOf(cause);
+      const causeStatus = statusOf(cause);
+      if (
+        status !== undefined &&
+        causeStatus !== undefined &&
+        causeStatus !== status
+      ) {
+        return false;
+      }
+      if (causeStatus !== undefined) status = causeStatus;
     } else {
       const own = (cause as { status?: unknown }).status;
       if (
         UNANSWERED_NAMES.has(cause.name) ||
-        FOREIGN_KEYS.some(key => key in cause)
+        FOREIGN_KEYS.some(key => key in cause) ||
+        !isHttpErrorStatus(own) ||
+        status === undefined ||
+        own !== status
       ) {
         return false;
       }
-      if (own !== undefined && own !== status) return false;
+      const causeCode = (cause as { code?: unknown }).code;
+      if (
+        typeof causeCode === 'string' &&
+        isOpenWowError(
+          new WowProblemError({
+            type: 'about:blank',
+            title: '',
+            status: own,
+            code: causeCode,
+          }),
+        )
+      ) {
+        return false;
+      }
     }
     next = (cause as { cause?: unknown }).cause;
   }
@@ -269,10 +315,10 @@ async function classifyThrownSubmit(
     // wrappers, because wow-client wraps post-send WowRequestError in Error).
     if (isUnsentRequestError(error, signal)) return UNSENT_RESULT;
     if (
+      isViewStoreError(error) &&
       error instanceof Error &&
-      error.name === 'ViewStoreError' &&
-      (error as { storage?: unknown }).storage === true &&
-      (error as { cause?: unknown }).cause === undefined
+      error.storage === true &&
+      !hasForeignAttachment(error)
     ) {
       return UNSENT_RESULT;
     }
@@ -285,17 +331,8 @@ async function classifyThrownSubmit(
     ) {
       return UNSENT_RESULT;
     }
-    if (
-      isActionInputError(error) ||
-      (error instanceof Error && error.name === 'ActionRefusedError')
-    ) {
-      const rec = error as unknown as Record<string, unknown>;
-      if (
-        rec.cause !== undefined ||
-        rec.response !== undefined ||
-        rec.exchange !== undefined ||
-        rec.problem !== undefined
-      ) {
+    if (isActionInputError(error) || isActionRefusedErrorShape(error)) {
+      if (hasForeignAttachment(error as object)) {
         return UNKNOWN_RESULT;
       }
       return refusedResult(
@@ -312,6 +349,7 @@ async function classifyThrownSubmit(
         return classifyDefinitiveWowError(error);
       }
       if (
+        hasForeignTransportAttachment(error) ||
         isOpenWowError(error) ||
         (await hasUnreadableResult(error)) ||
         !(await causesAgree(error, signal))

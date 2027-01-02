@@ -74,7 +74,8 @@ function isAbortCause(cause: unknown, signal: AbortSignal): boolean {
   return (
     typeof cause === 'object' &&
     cause !== null &&
-    (cause as { readonly name?: unknown }).name === 'AbortError'
+    (cause as { readonly name?: unknown }).name === 'AbortError' &&
+    typeof (cause as { readonly status?: unknown }).status !== 'number'
   );
 }
 
@@ -86,8 +87,8 @@ function isLocalAbort(error: unknown, signal: AbortSignal): boolean {
     isWowProblemError(error) &&
     error.code === FrameworkErrorCodes.COMMAND_UNKNOWN &&
     error.result === undefined &&
-    (isAbortCause(error.cause, signal) ||
-      error.problem.detail === CLIENT_ABORTED_DETAIL)
+    (error.problem.detail === CLIENT_ABORTED_DETAIL ||
+      isAbortCause(error.cause, signal))
   );
 }
 
