@@ -10,8 +10,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isCode, patrol, RAISED, results, RESULTS } from './patrol.mjs';
+import {
+  isCode,
+  isPublishedMain,
+  patrol,
+  RAISED,
+  results,
+  RESULTS,
+} from './patrol.mjs';
+import { ROOT } from './project-version.mjs';
 import { isFix, PATROL } from './release-admission.mjs';
+import { trackedFiles } from './repo-hygiene.mjs';
 
 const NOW = Date.parse('2027-01-20T06:30:00Z');
 
@@ -36,19 +45,6 @@ const DONE = {
   stateReason: 'COMPLETED',
 };
 const file = (path, additions = 1) => ({ path, additions, deletions: 0 });
-/** A file as GitHub's REST API gives it, one line of it changed. */
-const modified = (filename, was, now) => ({
-  filename,
-  status: 'modified',
-  additions: 1,
-  deletions: 1,
-  patch: `@@ -1 +1 @@\n-${was}\n+${now}`,
-});
-const PIN = modified(
-  '.github/workflows/ci.yml',
-  `      - uses: actions/checkout@${'a'.repeat(40)} # v7.0.0`,
-  `      - uses: actions/checkout@${'b'.repeat(40)} # v7.0.1`,
-);
 
 /** The issue that a patrol opens, or undefined; `asked` collects the questions. */
 function opened({
@@ -78,7 +74,7 @@ function opened({
     if (command === 'issue') issue = { title: args[5], body: args[7], args };
     return '';
   };
-  patrol({ gh, now: NOW, version: '10.0.0-rc.32', log: () => {} });
+  patrol({ gh, now: NOW, log: () => {} });
   return issue;
 }
 
@@ -170,19 +166,11 @@ test('a patrol is due 7 days and 100 fixes after the last one was closed as comp
 });
 
 test('the issue lists what the patrol reads, by number', () => {
-  const source = lines => [file('typescript/wow-react/src/a.ts', lines)];
   const asked = [];
   const { body } = opened({
     asked,
     pulls: [
       ...FIXES,
-      pull(1, {
-        files: [file('test/tck/src/test/kotlin/Log.kt')],
-        body: '<!-- x -->\nReview: none only a move',
-      }),
-      pull(2, { files: source(150), body: 'Review: quick abcdef1 0' }),
-      pull(3, { files: source(160), body: 'Review: quick abcdef1 0' }),
-      pull(4, { files: source(60) }),
       pull(5, { labels: [{ name: 'breaking-change' }] }),
       pull(6, {
         labels: [{ name: 'breaking-change' }],
@@ -197,19 +185,9 @@ test('the issue lists what the patrol reads, by number', () => {
         ],
       }),
       pull(8, { files: Array(100).fill(file('a/b.md')) }),
-      pull(9, {
-        headRefName: 'renovate/x',
-        files: [file('.github/workflows/ci.yml')],
-      }),
       pull(10, { files: [file('skills/wow-develop/SKILL.md')] }),
       pull(11, { files: [file('typescript/AGENTS.md')] }),
       pull(12, { files: [file('skills/wow-develop/references/reads.md')] }),
-      pull(13, {
-        files: source(400),
-        body: 'Review: deep abcdef1 2 https://github.com/a/b/pull/13#x',
-      }),
-      // Merged before the line had to carry the link: the largest all the same.
-      pull(16, { files: source(500), body: 'Review: deep abcdef1 1' }),
       pull(17, { files: [file('RELEASING.md')] }),
       pull(18, { files: [file('.github/RULES.md')] }),
       pull(14, {
@@ -234,18 +212,7 @@ test('the issue lists what the patrol reads, by number', () => {
       { number: 25, title: 'Rules of a page', open: true },
     ],
     files: {
-      // The list of `gh pr list` does not say that it came out of the SPI.
-      1: [
-        {
-          filename: 'test/tck/src/test/kotlin/Log.kt',
-          previous_filename:
-            'core/spi/src/main/kotlin/me/ahoo/wow/spi/log/Log.kt',
-          additions: 1,
-          deletions: 1,
-        },
-      ],
       8: [{ filename: 'codecov.yml', additions: 1, deletions: 1 }],
-      9: [PIN],
     },
   });
   const sections = body
@@ -254,7 +221,7 @@ test('the issue lists what the patrol reads, by number', () => {
     .map(text => [text.split('\n')[0], text]);
   const numbers = Object.fromEntries(
     sections
-      .slice(-7)
+      .slice(-4)
       .map(([heading, text]) => [heading, text.match(/#\d+/g) ?? []]),
   );
   assert.deepEqual(numbers, {
@@ -263,14 +230,7 @@ test('the issue lists what the patrol reads, by number', () => {
       '#22',
       '#23',
     ],
-    'Reviews that found something of medium or above': ['#13', '#16'],
     'New, changed or deleted rules and Skills': ['#10', '#11', '#17', '#18'],
-    'Lowered review levels': ['#1'],
-    'The largest that asked for a deep, a quick and no review': [
-      '#16',
-      '#3',
-      '#4',
-    ],
     'Breaking changes that touched no design page': ['#5'],
     'Changes of CI, a build, a limit or an exception list': [
       '#7',
@@ -282,7 +242,6 @@ test('the issue lists what the patrol reads, by number', () => {
       '#26',
     ],
   });
-  assert.match(body, /\n- #16: deep\n- #3: quick\n- #4: none\n/);
   // Each question waits for its answer, and nothing else says that it does:
   // an issue that holds the word does not count as a patrol.
   const asks = sections.filter(([heading]) => heading.endsWith('?'));
@@ -293,55 +252,60 @@ test('the issue lists what the patrol reads, by number', () => {
   for (const [heading, text] of asks)
     assert.ok(text.trimEnd().endsWith(`\n\n${PATROL.unanswered}`), heading);
   assert.equal(body.split(PATROL.unanswered).length - 1, asks.length);
-  assert.match(body, /^121 pull requests merged .* 100 of them are fixes/);
+  assert.match(body, /^114 pull requests merged .* 100 of them are fixes/);
   assert.ok(
     asked.some(question => question.includes('/pulls/8/files')),
     'gh gives 100 files of a pull request, and the rest is asked for',
   );
-  assert.ok(
-    asked.some(question => question.includes('/pulls/9/files')),
-    'gh gives no patch, which tells the pins of a bot',
-  );
 });
 
-test("a dependency bot's pull request is listed unless it only moves pins, a fork's of that name always", () => {
-  const lowered = 'Lowered review levels';
-  const largest = 'The largest that asked for a deep, a quick and no review';
+test('bot-branch changes to CI/limits/rules stay visible in patrol lists while excluded from results counts', () => {
   const checks = 'Changes of CI, a build, a limit or an exception list';
-  const command = modified(PIN.filename, '      - run: a', '      - run: b');
-  const limit = modified('renovate.json', '  "a": 1', '  "a": 2');
-  const lockfile = modified('pnpm-lock.yaml', '  a: 1.0.0', '  a: 1.0.1');
-  const comments = { body: 'Review: none only comments' };
-  const fork = { isCrossRepository: true };
-  for (const [what, files, about, expected] of [
-    ['a pin', [PIN], {}, []],
-    ['a command', [command], comments, [lowered, checks]],
-    ['a pin and a limit', [PIN, limit], {}, [largest, checks]],
-    ['a lockfile', [lockfile], {}, [largest]],
-    ["a fork's pin", [PIN], fork, [largest, checks]],
+  for (const [what, about] of [
+    ['same-repo bot', {}],
+    ["a fork's branch", { isCrossRepository: true }],
   ])
     for (const headRefName of ['renovate/x', 'dependabot/x']) {
       const { body } = opened({
         pulls: [
           pull(1, {
             headRefName,
-            files: files.map(({ filename }) => file(filename)),
+            files: [file('.github/workflows/ci.yml')],
             ...about,
           }),
           ...FIXES,
         ],
-        files: { 1: files },
       });
       assert.deepEqual(
         body
           .split('\n## ')
-          .slice(-7)
+          .slice(-4)
           .filter(text => /^- #1\b/m.test(text))
           .map(text => text.split('\n')[0]),
-        expected,
+        [checks],
         `${what} on ${headRefName}`,
       );
     }
+});
+
+test('published main code matches the AGENTS.md table', () => {
+  const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8');
+  const [, row] = /^\| Published main code: ([^;]+);/m.exec(agents);
+  const named = [...row.matchAll(/`([^`]+)`/g)].map(
+    ([, name]) => new RegExp(`^${name.replace('*', '[^/]*')}/`),
+  );
+  const sources = trackedFiles(ROOT).filter(
+    path =>
+      /\/src\/main\/kotlin\/|^typescript\/[^/]+\/src\//.test(path) &&
+      !path.includes('/generated/'),
+  );
+  assert.ok(sources.length > 1000);
+  for (const path of sources)
+    assert.equal(
+      isPublishedMain(path),
+      named.some(name => name.test(path)),
+      path,
+    );
 });
 
 // As GitHub answers: one row a run, with the conclusion of its last attempt.
@@ -355,9 +319,8 @@ const RUNS = [
 ];
 
 test('the results are counted over the changes of code, the lines over all', () => {
-  const code = (headRefName, findings, title = 'fix(kernel): x') => ({
+  const code = (headRefName, title = 'fix(kernel): x') => ({
     headRefName,
-    findings,
     title,
     grown: 0,
     pages: 0,
@@ -366,18 +329,18 @@ test('the results are counted over the changes of code, the lines over all', () 
     results(
       '2027-01-01T00:00:00Z',
       [
-        code('a', 3),
-        code('b', 0, 'refactor!: x'),
-        code('c', undefined, 'feat(api): x'),
+        code('a'),
+        code('b', 'refactor!: x'),
+        code('c', 'feat(api): x'),
         { ...code('d'), grown: 1300, pages: -8 },
         { ...code('e'), grown: -65 },
-        { ...code('docs', 97, 'docs: x'), grown: 0, pages: -3 },
+        { ...code('docs', 'docs: x'), grown: 0, pages: -3 },
       ],
       RUNS,
     ),
     // a was run again after a failure, and has two commits; d has no run. The
     // lines are those of every change, documents too.
-    '| 2027-01-01 | 5 | 40% | 1.50 | 25% | 50% | +1,235 | -11 |',
+    '| 2027-01-01 | 5 | - | - | 25% | 50% | +1,235 | -11 |',
   );
   // A row that a column more was not given breaks the table for good.
   for (const row of [...RESULTS.head, RESULTS.first])
@@ -401,12 +364,8 @@ test('each patrol puts its row under those of the patrols before', () => {
     runs: 'x\tabc\tsuccess\t2\nread\tdef\tsuccess\t1\n',
     pulls: [
       ...FIXES,
-      // PR Safety takes the review line in these forms, and the last one stands.
-      pull(1, {
-        ...read,
-        body: 'Review: none x\r\n- **Review: deep abcdef1 3**',
-      }),
-      pull(2, { ...read, body: '<!--\nReview: quick abcdef1 9\n-->' }),
+      pull(1, read),
+      pull(2, read),
       pull(4, {
         headRefName: 'grows',
         title: 'docs: x',
@@ -427,11 +386,10 @@ test('each patrol puts its row under those of the patrols before', () => {
       }),
       pull(3, { headRefName: 'renovate/x', title: 'feat: x' }),
     ],
-    files: { 3: [PIN] },
   });
   assert.deepEqual(rows(first), [
     RESULTS.first,
-    '| 2026-12-22 | 102 | 1% | 3.00 | 0% | 50% | +20 | +109 |',
+    '| 2026-12-22 | 102 | - | - | 0% | 50% | +20 | +109 |',
   ]);
   const days = asked.filter(question => question.includes('/runs?'));
   assert.equal(
@@ -470,7 +428,7 @@ test('each patrol puts its row under those of the patrols before', () => {
   assert.deepEqual(rows(second), [
     ...rows(first),
     // From the day the last one was opened: what merged until it was done counts.
-    '| 2027-01-04 | 100 | 0% | - | - | - | 0 | +100 |',
+    '| 2027-01-04 | 100 | - | - | - | - | 0 | +100 |',
   ]);
   assert.match(second.body, /the two patrols before this one #8 #9: /);
 });

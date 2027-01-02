@@ -4,7 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, extname, join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -237,6 +237,42 @@ const recordProblems = (file, text) =>
         `${file}: "${part.split('\n')[0]}" has more than 1,000 bytes; keep the reason and what was not taken`,
     );
 
+/** KiB a rule file or a design page may have; the first that matches counts. */
+const SIZE_LIMITS = [
+  // What is longer goes unread: one tool stops at 32 KiB from the root down to
+  // where it works (16 + 8 + 8), another at 24,000 bytes of a file.
+  [16, /^(AGENTS|CONTRIBUTING|(typescript\/)?RELEASING)\.md$/],
+  [16, /^test\/benchmarks\/README\.md$/],
+  [8, /\/AGENTS\.md$|^\.github\/RULES\.md$/],
+  // The table in documentation/designs/README.md.
+  [6, /^documentation\/designs\/constitution\.md$/],
+  [4, /^documentation\/designs\/exceptions\.md$/],
+  [26, /^documentation\/designs\/principles\.md$/],
+  [20, /^documentation\/designs\/00-[^/]+\.md$/],
+  [15, /^documentation\/designs\/\d\d-[^/]+\.md$/],
+];
+
+/** The bytes `path` may have; undefined when it has no limit. */
+export function limitOf(path) {
+  const limit = SIZE_LIMITS.find(([, pattern]) => pattern.test(path));
+  return limit && limit[0] * 1024;
+}
+
+/** Rule files and design pages whose byte size exceeds their limit. */
+function sizeProblems(files, root) {
+  const problems = [];
+  for (const file of files) {
+    const limit = limitOf(file);
+    if (limit === undefined) continue;
+    const size = statSync(join(root, file)).size;
+    if (size > limit)
+      problems.push(
+        `${file}: ${size} bytes exceeds its ${limit}-byte limit; take out what a check already holds or another page already says`,
+      );
+  }
+  return problems;
+}
+
 /** Every problem of the repository at `root`. */
 export function repositoryProblems(root = ROOT) {
   const files = trackedFiles(root);
@@ -260,6 +296,7 @@ export function repositoryProblems(root = ROOT) {
     ...layoutProblems(files),
     ...pageProblems(files, tree, read, grep),
     ...readFirstProblems(tree, read('AGENTS.md')),
+    ...sizeProblems(files, root),
     ...files
       .filter(file => DESIGN_PAGE.test(file))
       .flatMap(file => recordProblems(file, read(file))),

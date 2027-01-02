@@ -16,8 +16,11 @@
 name: PR Safety
 on:
   pull_request_target:
-    # `edited`, since the review line is in the body; the labels, since one lifts a rule.
-    types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
+    # Labels, since `allow-large-removal` lifts the 10% removal rule.
+    # `edited` is intentionally omitted: body/title edits do not govern safety,
+    # and a skipped job on `edited` would turn a failing required check green;
+    # a maintainer who retargets a pull request's base branch re-runs PR Safety.
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
 
 # No concurrency group: every event's run finishes. With one group a pull request and cancel-in-progress, two label
 # events a moment apart (a pull request given two labels) left a cancelled run as this required check's latest, and
@@ -45,6 +48,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          bash .github/scripts/pr-safety.sh --self-test
-          bash .github/scripts/pr-safety.sh
+        run: bash .github/scripts/pr-safety.sh

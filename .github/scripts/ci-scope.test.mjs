@@ -2609,13 +2609,13 @@ test('exempt non-JVM .github/scripts files skip JVM shards while critical script
   for (const path of [
     '.github/scripts/ci-scope.test.mjs',
     '.github/scripts/bench-calibration.test.mjs',
-    '.github/scripts/pr-rules.test.mjs',
+    '.github/scripts/pr-safety.test.mjs',
     '.github/scripts/bench.mjs',
     '.github/scripts/bench-compare.mjs',
     '.github/scripts/docs-reference.mjs',
     '.github/scripts/docs-consistency.mjs',
     '.github/scripts/repo-hygiene.mjs',
-    '.github/scripts/pr-rules.mjs',
+    '.github/scripts/pr-frozen-samples.mjs',
     '.github/scripts/nightly-issues.mjs',
     '.github/scripts/patrol.mjs',
   ]) {

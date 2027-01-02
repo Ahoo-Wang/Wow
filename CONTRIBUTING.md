@@ -38,21 +38,21 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 - `Fixes #N` for each issue this fixes, and for no other: GitHub closes any issue named after "closes", "fixes" or "resolves", whatever the sentence says. For the rest write "see #N";
 - whether the structure of REST or of stored data changes, and where the owner agreed to it;
 - what a new refusal would stop in real services, in numbers;
-- for each named duration or default of a Promised or Experimental key that changes, `Limit: <name> <old> -> <new>; guards <against what>; Owner: <link>`, or in place of the last two `guards nothing, <why>` or `tightens, <why>`, which the reader confirms; for a Tuning key whose default changes, `Default: <key> <old> -> <new>; <effect>` (no owner's word needed); for each new key, `Key: <key>; #<issue with its gain>`. PR Safety names what is missing;
+- for each changed duration, default or new configuration key, state what it guards against (or its release-note effect for a Tuning key) and the owner's decision or issue link;
 - `## Breaking`: who is affected, which signatures or formats changed and what to do, or `None.`, with why when a line of the public surface goes. What is visible but breaks nobody goes under `## Behaviour changes`.
 
 **Runs that CI does not make on a pull request.** Start them on your branch, link them in the body, and read the result before merging: auto-merge does not wait for them.
 - MongoDB collections, indexes or shard keys: `mongo-cluster.yml`. Otherwise only the nightly meets a sharded cluster.
 - A hot path (decide, append, a subscription's work per entry), or a new minor version of a driver under one: `bench.yml` against `main`, on the tier that runs the code ([how](test/benchmarks/README.md)).
 
-**Merging.** Open it ready, not as a draft: a draft costs the same CI and cannot auto-merge. `gh pr merge <n> --squash --auto --match-head-commit <sha>` merges the head that was reviewed. Turn auto-merge off before pushing again: a push leaves it on, and PR Safety does not see that a test changed after the review. Merging `main` in needs no new review when it touches none of your files. Never push to a Renovate pull request, which stops rebasing after someone else's commit: what the update needs is a pull request of its own.
+**Merging.** Open it ready, not as a draft: a draft costs the same CI and cannot auto-merge. `gh pr merge <n> --squash --auto --match-head-commit <sha>` merges the head that was reviewed. Turn auto-merge off before pushing again so unreviewed changes do not merge automatically. Merging `main` in needs no new review when it touches none of your files. Never push to a Renovate pull request, which stops rebasing after someone else's commit: what the update needs is a pull request of its own.
 
 ## Who reviews
 
 | Level | Change | Review |
 |---|---|---|
 | deep | more than 300 lines of published main code; a workflow that publishes or holds a secret | a session or person that did not write it does what a quick one asks and reads every line, each failure path and each order of steps |
-| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exceptions, check scripts, the constitution, the principles | one that did not write it reads the diff, searches the repository for the same pattern and answers four questions: is the rule right; which place was missed and what can go; would the tests turn red; what does it loosen, delay, cache or bound, which assertion that stood before does it change (PR Safety lists them), what mechanism, key or public name does it add, and where is the owner's word, or the issue with its measure? No answer, or a finding of medium or above, makes it a deep one |
+| quick | 101 to 300 lines; at any size, what cannot be taken back or goes wrong unseen; other CI, build and deployment changes; a ruler: limits, coverage exclusions, exceptions, check scripts, the constitution, the principles | one that did not write it reads the diff, searches the repository for the same pattern and answers four questions: is the rule right; which place was missed and what can go; would the tests turn red; what does it loosen, delay, cache or bound, which assertion that stood before does it change, what mechanism, key or public name does it add, and where is the owner's word, or the issue with its measure? No answer, or a finding of medium or above, makes it a deep one |
 | none | the rest | its author; the patrol samples |
 
 - *Cannot be taken back*: stored structures, message formats, REST; from 10.0.0 on also the SPI, the published API and configuration keys.
@@ -65,11 +65,10 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 - `medium`: wrong on an edge path, or a contract or a screen that misleads;
 - `low`: the rest, such as texts, diagnostics or a test's own defect.
 
-The body carries `Review: deep <commit> <findings of medium or above> <link>`, `Review: quick …` or `Review: none <why>`. PR Safety computes the level from lines and paths and refuses a lower one. Raise it yourself when you know what a path does not show; only a pure move, rename or comment may lower it: `Review: none only a move`, `only a rename` or `only comments`. The patrol reads each. Dependency bots are exempt for lines that only change a version, a digest or a commit pin.
+Dependency bots are exempt for updates that only change a version, a digest or a commit pin.
 
 - The reader gets the rule and the commit, never the author's conclusions or list of places. A session you start yourself counts.
-- Post the report on the pull request or in its body, with what was read and found sound, and a line for each finding: fixed, with a test that was red before; not a defect, and why; or outside this change, with its issue. The line of a deep review, or one that counts a finding, ends with the link to it, or "below".
-- `<commit>` is the one that was read. When later commits do more than fix its findings, have it read again. When they do not, the body says so, `Since: <head> <what they do>`. PR Safety asks for it when main code, a workflow or a build changed since the read commit; that tests and pages did is for the author to see.
+- Summarize what was read and how each finding was resolved (fixed with a test that was red before, not a defect and why, or filed as an issue). When later commits do more than fix review findings, have them read again.
 - A security finding goes into a private advisory. Its fix is an ordinary pull request that states the rule it restores and never the hole.
 
 ## What a review holds a change to

@@ -5,16 +5,12 @@
  */
 import { pathToFileURL } from 'node:url';
 import { cli } from './nightly-issues.mjs';
-import { LOWERED, review } from './pr-rules.mjs';
-import { readProjectVersion } from './project-version.mjs';
 import { isAnswered, isFix, PATROL } from './release-admission.mjs';
 
 // Opens the patrol's issue when one is due, with the pull requests it has to
-// read (.github/RULES.md). Which paths hold a check or a limit, and which
-// review a change asks for, only pr-rules.mjs says. The issue names pull
-// requests by number alone: their titles are text that others wrote. Its table
-// says what came of the changes since the last patrol, under the rows of the
-// patrols before.
+// read (.github/RULES.md). The issue names pull requests by number alone: their
+// titles are text that others wrote. Its table says what came of the changes
+// since the last patrol, under the rows of the patrols before.
 //
 //   [GH_REPO=<owner/repo>] node .github/scripts/patrol.mjs [--dry-run]
 //
@@ -35,6 +31,14 @@ export const RESULTS = {
   first: '| 2026-12-19 | 209 | - | - | 66% | 32% | +22,642 | -1,075 |',
 };
 
+/** Published main code, as AGENTS.md names it: its net lines count in the table. */
+const MAIN =
+  /^(api|core|backends|query|edge|compiler|host|extensions|migration|platform|typescript\/wow-[^/]+|test\/(matrix|tck[^/]*|test-[^/]+))\/(.+\/)?src\/(?!test\/|\w+Test\/|testFixtures\/)/;
+const SKIPPED = /\.(test|stories)\.tsx?$|\/generated\/|(?<!\.api)\.md$/;
+
+/** Whether `path` belongs to published main code (AGENTS.md). */
+export const isPublishedMain = path => !SKIPPED.test(path) && MAIN.test(path);
+
 /** The rules, and the part of a Skill that says what to do; its references follow the code. */
 const RULE =
   /(^|\/)(AGENTS|CONTRIBUTING|RELEASING|RULES|SKILL)\.md$|^documentation\/designs\/(constitution|principles|exceptions)\.md$/;
@@ -50,10 +54,10 @@ export const RAISED = ['Rule: ', '[Decision] ', '[Skill] '];
 const answering = (before, since) => [
   'Say why the rule or the Skill failed: missing, wrong, not worth its cost, never read, or read and broken. Each asks for another repair. When nobody raised a `Rule: ` issue since the last patrol, ask the owner what had to be said twice.',
   'Run the search that was written down for each.',
-  'Count the fixes and the reviews below by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it. What a text scan can hold, and what concerns stored formats, isolation, permissions or contracts of several backends, has had its check the first time.',
+  'Count the fixes by kind. Open a `Rule: <kind>` issue for each of the two, with the search that finds it. What a text scan can hold, and what concerns stored formats, isolation, permissions or contracts of several backends, has had its check the first time.',
   `Look at the two patrols before this one${before.map(({ number }) => ` #${number}`).join('') || ' (there is none yet)'}: what each change listed there promised, and whether the table shows it; for a Skill, its evals and the \`[Skill]\` issues. For a rule that went: did its mistake come back?`,
   `What users report: \`gh issue list --state all --search 'created:>=${since} -author:Ahoo-Wang -author:app/github-actions'\`. The copies of the real services on \`main\`, never their own checkouts, their tests with the outside network closed: built, failed, or not measured (ask the owner for access before you write that), and how much of their code is not business. If our own main code or pages grew: by what, and what can go?`,
-  'Was each level below right, and does the largest `deep` have its report? Was a limit loosened, and why? Is a decision missing?',
+  'Was a limit loosened, and why? Is a decision missing?',
 ];
 
 /** A change of code, by its title: what the results are counted over. */
@@ -62,19 +66,19 @@ export const isCode = title =>
 
 /**
  * The row of these changes in the table of results: of the changes of code, but
- * for the lines, which are the net of all but a dependency bot's that ask for no
- * review. `runs` are the runs of ci.yml for pull requests, each
- * `[branch, commit, conclusion, attempt]`. GitHub keeps the conclusion of the
- * last attempt alone, so a second attempt stands for a failure; a job that
- * failed in a run which the next push then cancelled is not seen.
+ * for the lines, which are the net of all non-bot changes. `runs` are the runs
+ * of ci.yml for pull requests, each `[branch, commit, conclusion, attempt]`.
+ * GitHub keeps the conclusion of the last attempt alone, so a second attempt
+ * stands for a failure; a job that failed in a run which the next push then
+ * cancelled is not seen.
  */
 export function results(since, changes, runs) {
+  const nonBot = changes.filter(({ bot }) => !bot);
   const lines = of => {
-    const sum = changes.reduce((all, change) => all + change[of], 0);
+    const sum = nonBot.reduce((all, change) => all + change[of], 0);
     return sum.toLocaleString('en', { signDisplay: 'exceptZero' });
   };
-  const code = changes.filter(({ title }) => isCode(title));
-  const read = code.filter(({ findings }) => findings !== undefined);
+  const code = nonBot.filter(({ title }) => isCode(title));
   const heads = new Map(
     code.map(({ headRefName }) => [headRefName, new Map()]),
   );
@@ -91,12 +95,8 @@ export function results(since, changes, runs) {
   return `| ${[
     since.slice(0, 10),
     code.length,
-    share(read, code),
-    read.length
-      ? (
-          read.reduce((sum, { findings }) => sum + findings, 0) / read.length
-        ).toFixed(2)
-      : '-',
+    '-',
+    '-',
     share(
       seen.filter(({ size }) => size > 1),
       seen,
@@ -109,9 +109,6 @@ export function results(since, changes, runs) {
     lines('pages'),
   ].join(' | ')} |`;
 }
-
-/** A line that lowers the review, as pr-rules.mjs takes it. */
-const MOVED = new RegExp(`Review:\\W*none,? (${LOWERED.join('|')})`, 'i');
 
 /** How a run ends that somebody has to look at; one that was cancelled made way for the next push. */
 const RED = new Set(['failure', 'timed_out', 'startup_failure']);
@@ -126,7 +123,6 @@ const rowsOf = body =>
 export function patrol({
   gh = cli,
   now = Date.now(),
-  version = readProjectVersion(),
   dryRun = false,
   log = console.log,
 } = {}) {
@@ -153,46 +149,41 @@ export function patrol({
   const merged = `merged:>=${since}`;
   const pulls = ask(
     `pr list --state merged --base main --search ${merged} --limit 1000 ` +
-      '--json number,title,body,labels,files,headRefName,isCrossRepository',
+      '--json number,title,labels,files,headRefName,isCrossRepository',
   );
   const fixes = pulls.filter(({ title }) => isFix(title)).length;
   log(`${fixes} fixes since then`);
   if (!dryRun && fixes < PATROL.fixes && days < PATROL.atMost) return;
 
-  const changes = pulls
-    .map(pull => {
-      const { number, title, body, labels, headRefName, files: some } = pull;
-      // pr-rules.mjs knows a dependency bot so; a fork may give its own branch
-      // the same name.
-      const bot =
-        !pull.isCrossRepository && /^(renovate|dependabot)\//.test(headRefName);
-      // That list stops at 100 files, and does not say where one came from,
-      // which a line such as "only a move" is judged by, nor what changed in
-      // it, which tells a bot's pins.
-      const files =
-        !bot &&
-        some.length < 100 &&
-        !MOVED.test(body.replace(/<!--[\s\S]*?-->/g, ''))
-          ? some.map(file => ({ ...file, filename: file.path }))
-          : ask(
-              `api --paginate --slurp repos/{owner}/{repo}/pulls/${number}/files?per_page=100`,
-            ).flat();
-      return {
-        number,
-        title,
-        headRefName,
-        bot,
-        ...review({ files, body, bot }, version),
-        pages: files
-          .filter(file => /(?<!\.api)\.mdx?$/.test(file.filename))
-          .reduce((sum, f) => sum + f.additions - f.deletions, 0),
-        breaking: labels.some(({ name }) => name === 'breaking-change'),
-        touches: pattern => files.some(file => pattern.test(file.filename)),
-      };
-    })
-    // Nobody reviews the pins a dependency bot moves (CONTRIBUTING.md, "Who
-    // reviews"); what else its branch changes is read as anyone's.
-    .filter(({ bot, level }) => !bot || level !== 'none');
+  const changes = pulls.map(pull => {
+    const { number, title, labels, headRefName, files: some } = pull;
+    // Dependency bot updates from this repository are excluded from results()
+    // counts, but stay visible to rule/limit/breaking patrol lists so a change
+    // on a bot-named branch never escapes audit; a fork may reuse the name.
+    const bot =
+      !pull.isCrossRepository && /^(renovate|dependabot)\//.test(headRefName);
+    // `gh pr list` stops at 100 files; fetch the rest via REST.
+    const files =
+      some.length < 100
+        ? some.map(file => ({ ...file, filename: file.path }))
+        : ask(
+            `api --paginate --slurp repos/{owner}/{repo}/pulls/${number}/files?per_page=100`,
+          ).flat();
+    return {
+      number,
+      title,
+      headRefName,
+      bot,
+      grown: files
+        .filter(({ filename }) => isPublishedMain(filename))
+        .reduce((sum, f) => sum + f.additions - f.deletions, 0),
+      pages: files
+        .filter(file => /(?<!\.api)\.mdx?$/.test(file.filename))
+        .reduce((sum, f) => sum + f.additions - f.deletions, 0),
+      breaking: labels.some(({ name }) => name === 'breaking-change'),
+      touches: pattern => files.some(file => pattern.test(file.filename)),
+    };
+  });
   const raised = [
     `--state open`,
     `--state closed --search closed:>=${since}`,
@@ -203,13 +194,6 @@ export function patrol({
   );
   const list = (heading, found) =>
     `\n## ${heading}\n\n${found.map(({ number, note = '' }) => `- #${number}${note}`).join('\n') || 'None.'}`;
-  const largest = ['deep', 'quick', 'none'].flatMap(asked =>
-    changes
-      .filter(({ level, verdict }) => level === asked && verdict !== 'lowered')
-      .sort((a, b) => b.lines - a.lines)
-      .slice(0, 1)
-      .map(change => ({ ...change, note: `: ${asked}` })),
-  );
 
   // GitHub gives at most 1,000 runs to one question, so each day is asked for.
   const runs = [];
@@ -250,18 +234,9 @@ export function patrol({
       raised,
     ),
     list(
-      'Reviews that found something of medium or above',
-      changes.filter(({ findings }) => findings),
-    ),
-    list(
       'New, changed or deleted rules and Skills',
       changes.filter(({ touches }) => touches(RULE)),
     ),
-    list(
-      'Lowered review levels',
-      changes.filter(({ verdict }) => verdict === 'lowered'),
-    ),
-    list('The largest that asked for a deep, a quick and no review', largest),
     list(
       'Breaking changes that touched no design page',
       changes.filter(

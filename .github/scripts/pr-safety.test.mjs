@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { frozenSampleErrors } from './pr-frozen-samples.mjs';
 import { ROOT } from './project-version.mjs';
 
 // The `allow-large-removal` label lifts PR Safety's 10% removal rule on a
@@ -37,19 +38,26 @@ test('pr-safety.sh passes its own self-test', () => {
   assert.match(output, /PR safety self-test passed\./);
 });
 
-test('PR Safety re-runs on a push, an edited body and a label', () => {
+test('PR Safety re-runs on a push and a label, not body edits', () => {
   const workflow = read('.github/workflows/pr-safety.yml');
   const types = /^ {4}types: \[(.*)\]$/m.exec(workflow);
   assert.ok(types, 'pull_request_target types');
-  for (const type of ['synchronize', 'edited', 'labeled', 'unlabeled'])
-    assert.ok(types[1].split(/,\s*/).includes(type), type);
+  const list = types[1].split(/,\s*/);
+  for (const type of [
+    'opened',
+    'reopened',
+    'synchronize',
+    'labeled',
+    'unlabeled',
+  ])
+    assert.ok(list.includes(type), type);
+  assert.ok(!list.includes('edited'), 'body edits must not trigger PR Safety');
 });
 
-test('PR Safety runs the script, from the base commit', () => {
-  // Without that line the step passes on its self-test alone, on every pull
-  // request.
+test('PR Safety runs the script from the base commit without redundant self-test', () => {
   const workflow = read('.github/workflows/pr-safety.yml');
-  assert.match(workflow, /^ {10}bash \.github\/scripts\/pr-safety\.sh$/m);
+  assert.match(workflow, /^ {8}run: bash \.github\/scripts\/pr-safety\.sh$/m);
+  assert.doesNotMatch(workflow, /--self-test/);
   assert.deepEqual(
     workflow.match(/^\s*ref: .*$/gm).map(line => line.trim()),
     ['ref: ${{ github.event.pull_request.base.sha }}'],
@@ -82,7 +90,7 @@ test(`no labeler, workflow or script applies ${LABEL}`, () => {
 
 const EMPTY_BLOB_SHA = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
 
-function runPrSafety(t, { pr, files, baseTreeCount = 100 }) {
+function runPrSafety(t, { pr, files, baseTreeCount = 100, baseVersion }) {
   const dir = mkdtempSync(join(tmpdir(), 'pr-safety-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const summaryPath = join(dir, 'summary.md');
@@ -115,6 +123,14 @@ function runPrSafety(t, { pr, files, baseTreeCount = 100 }) {
   writeFileSync(join(dir, 'pr.json'), JSON.stringify(prPayload));
   writeFileSync(join(dir, 'files.json'), JSON.stringify([files]));
   writeFileSync(join(dir, 'tree.json'), JSON.stringify(treePayload));
+  if (baseVersion !== undefined) {
+    writeFileSync(
+      join(dir, 'gradle-props.json'),
+      JSON.stringify({
+        content: Buffer.from(`version=${baseVersion}\n`).toString('base64'),
+      }),
+    );
+  }
 
   const stubGh = join(dir, 'gh');
   writeFileSync(
@@ -125,6 +141,14 @@ case "$*" in
   *"/pulls/42/files"*) cat "${join(dir, 'files.json')}" ;;
   *"/pulls/42"*) cat "${join(dir, 'pr.json')}" ;;
   *"/git/trees/base123"*) cat "${join(dir, 'tree.json')}" ;;
+  *"/contents/gradle.properties?ref="*)
+    if [[ -f "${join(dir, 'gradle-props.json')}" ]]; then
+      cat "${join(dir, 'gradle-props.json')}"
+    else
+      echo "simulated gh failure" >&2
+      exit 1
+    fi
+    ;;
   *) echo "unexpected gh invocation: $*" >&2; exit 2 ;;
 esac
 `,
@@ -314,4 +338,125 @@ test('non-dependency PRs fail on >= 10% truncated files unless allow-large-remov
   });
   assert.equal(refactored.status, 0, refactored.stdout + refactored.stderr);
   assert.match(refactored.stdout, /truncated=0, affected=0/);
+});
+
+test('frozen samples cannot be edited, renamed or removed once their release ships', t => {
+  const sample =
+    'core/runtime/src/test/resources/frozen/10.0.0/runtime-wire.json';
+  const flatGolden = 'core/runtime/src/test/resources/frozen/runtime-wire.json';
+  const nextSample =
+    'core/runtime/src/test/resources/frozen/10.1.0/runtime-wire.json';
+  const renamedOut = 'core/runtime/src/test/resources/runtime-wire.json';
+  const flatSub = 'edge/http/src/test/resources/frozen/routes/http.json';
+  const flatPatch = 'edge/http/src/test/resources/frozen/10.0.1/http.json';
+
+  for (const [file, version, expected] of [
+    [{ filename: sample, status: 'modified' }, '10.0.0-rc.32', 0],
+    [{ filename: sample, status: 'modified' }, '10.0.0', 1],
+    [{ filename: sample, status: 'modified' }, '10.1.0-alpha.1', 1],
+    [{ filename: sample, status: 'removed' }, '10.0.0', 1],
+    [
+      { filename: renamedOut, previous_filename: sample, status: 'renamed' },
+      '10.0.0',
+      1,
+    ],
+    [
+      { filename: sample, previous_filename: renamedOut, status: 'renamed' },
+      '10.0.0',
+      0,
+    ],
+    [{ filename: sample, status: 'added' }, '10.0.0', 0],
+    [{ filename: flatGolden, status: 'copied' }, '10.0.0', 0],
+    [{ filename: nextSample, status: 'modified' }, '10.1.0-alpha.1', 0],
+    [{ filename: nextSample, status: 'modified' }, '10.1.0', 1],
+    [{ filename: flatGolden, status: 'modified' }, '10.0.0-rc.32', 0],
+    [{ filename: flatGolden, status: 'modified' }, '10.0.0', 1],
+    [{ filename: flatSub, status: 'modified' }, '10.0.0', 1],
+    [{ filename: flatPatch, status: 'modified' }, '10.0.0', 1],
+    [{ filename: 'x/unfrozen/a.json', status: 'modified' }, '10.0.0', 0],
+    [{ filename: 'x/frozen.json', status: 'modified' }, '10.0.0', 0],
+  ]) {
+    const errors = frozenSampleErrors([file], version);
+    assert.equal(
+      errors.length,
+      expected,
+      `${file.status} ${file.filename} @ ${version}: ${errors}`,
+    );
+  }
+
+  // Every tracked file under frozen/ is guarded and lives under test resources/fixtures.
+  const tracked = execFileSync('git', ['ls-files'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(path => /(?:^|\/)frozen\//.test(path));
+  assert.ok(
+    tracked.includes('edge/http/src/test/resources/frozen/http-routes.json'),
+  );
+  for (const path of tracked) {
+    assert.match(
+      path,
+      /\/(?:src\/(?:test|\w+Test)\/resources|test\/fixtures)\/(?:.+\/)?frozen\//,
+      path,
+    );
+    assert.equal(
+      frozenSampleErrors([{ filename: path, status: 'modified' }], '99.0.0')
+        .length,
+      1,
+      path,
+    );
+  }
+
+  // Wired end-to-end through pr-safety.sh -> pr-frozen-samples.mjs (live base.ref & fail-closed).
+  for (const target of [sample, flatGolden]) {
+    const touched = {
+      filename: target,
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      changes: 2,
+      sha: '1111111111111111111111111111111111111111',
+    };
+    const prerelease = runPrSafety(t, {
+      pr: {},
+      files: [touched],
+      baseVersion: '10.0.0-rc.32',
+    });
+    assert.equal(prerelease.status, 0, prerelease.stdout + prerelease.stderr);
+
+    const released = runPrSafety(t, {
+      pr: {},
+      files: [touched],
+      baseVersion: '10.0.0',
+    });
+    assert.equal(released.status, 1, released.stdout + released.stderr);
+    assert.match(
+      released.stdout,
+      new RegExp(`^::error title=PR Safety::${target}: frozen sample`, 'm'),
+    );
+
+    const failedApi = runPrSafety(t, { pr: {}, files: [touched] });
+    assert.equal(failedApi.status, 1, failedApi.stdout + failedApi.stderr);
+    assert.match(
+      failedApi.stdout,
+      /^::error title=PR Safety::GitHub gave no base version/m,
+    );
+  }
+
+  // Adding a new frozen sample does not query gradle.properties or fail.
+  const added = runPrSafety(t, {
+    pr: {},
+    files: [
+      {
+        filename: nextSample,
+        status: 'added',
+        additions: 10,
+        deletions: 0,
+        changes: 10,
+        sha: '1111111111111111111111111111111111111111',
+      },
+    ],
+  });
+  assert.equal(added.status, 0, added.stdout + added.stderr);
 });

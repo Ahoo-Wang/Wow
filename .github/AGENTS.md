@@ -7,7 +7,7 @@ For whoever changes `.github`, `scripts`, `codecov.yml` or `renovate.json`. What
 Two required checks on `main`, and nothing else:
 
 - **`ci-gate`**, the last job of `ci.yml`: every gating job passed or was left out by the scope, and `patch-coverage` holds. A new job goes into its `needs`, or its failure stops nobody (`release-admission.test.mjs` allows only the informational `coverage` and `coverage-trend` jobs outside it).
-- **PR Safety** (`pr-safety.sh`): no >=10% deletion, rename or emptying, and none at all by a dependency PR; in `pr-rules.mjs`, the review line, that it names the merging code, rule/design file sizes, and no edit, rename or removal under `frozen/` once base >= `10.0.0` (`x.Y.0` for `frozen/<x.Y.0>/`); in `pr-guards.mjs`, what the body says of changed durations, defaults, keys and breaks. No concurrency group, since a cancelled required check blocks the PR.
+- **PR Safety** (`pr-safety.sh`, `pr-frozen-samples.mjs`): no >=10% deletion, rename or emptying, and none at all by a dependency PR; and no edit, rename or removal under `frozen/` once base >= `10.0.0` (`x.Y.0` for `frozen/<x.Y.0>/`). No concurrency group, since a cancelled required check blocks the PR. Rule/design file byte-size limits run locally and in `ci.yml` via `docs-layout.mjs`.
 
 Codecov (`coverage` and `coverage-trend`), the dependency graph and the stories in Firefox and WebKit only inform.
 
