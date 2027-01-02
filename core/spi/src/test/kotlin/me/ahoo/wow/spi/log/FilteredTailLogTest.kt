@@ -116,6 +116,8 @@ class FilteredTailLogTest {
             claim: CreationClaim,
         ): CreationClaim = claim
 
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
+
         override suspend fun voidRequest(ref: AggregateRef, requestId: String, sourceAppendId: String?): RequestLookup = RequestLookup.Voided.of(
             null
         )

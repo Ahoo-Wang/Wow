@@ -54,10 +54,13 @@ fun interface AggregateIdGenerator {
     /**
      * A new id of [type] whose aggregate in [tenantId], `type.ref(tenantId, id)`, falls in [partition] of a log of
      * [partitions] ([Partitioner.partitionOf]), or null when this generator cannot aim at a partition. Admission asks
-     * it for a creation that names no id, aimed at its request's partition ([Partitioner.partitionOfRequest]): every
-     * attempt of the request then meets the others at the log's request key, and nothing is claimed. Given null, it
-     * claims the id [next] gives for the request instead ([me.ahoo.wow.spi.log.EventLog.claimCreation]): a round trip
-     * more on a log whose request key is narrower than the type.
+     * it for a creation that names no id, aimed at its request's partition ([Partitioner.partitionOfRequest]): when
+     * the type has no prior creation claims ([me.ahoo.wow.spi.log.EventLog.hasCreationClaims]), every attempt of the
+     * request meets the others at the log's request key in that single partition, and nothing is claimed. Once a type
+     * holds creation claims, admission falls back to cross-partition lookup and claims (still claiming the aimed id
+     * when available). Given null, it claims the id [next] gives for the request instead
+     * ([me.ahoo.wow.spi.log.EventLog.claimCreation]): a round trip more on a log whose request key is narrower than
+     * the type.
      *
      * A generator aims on every call or on none: one that gave an id to one attempt of a request and null to another
      * would have the first aimed and the second claimed, and the two would not meet, so the request could commit

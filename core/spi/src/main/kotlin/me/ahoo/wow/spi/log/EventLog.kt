@@ -279,6 +279,17 @@ interface EventLog {
     ): CreationClaim
 
     /**
+     * Whether this log holds at least one creation claim ([claimCreation]) for aggregate type [type] (in any tenant).
+     *
+     * A log whose request key spans the aggregate type keeps no creation claims and answers `false`. A log whose
+     * request key is narrower than the aggregate type (such as MongoDB's, unique within a partition) reads its claims
+     * store with majority durability so admission knows whether prior creations of [type] used claims before switching
+     * to a partition-aiming generator. A log that wraps another forwards the call: it has no default, so that a wrapper
+     * written by hand cannot silently drop it.
+     */
+    suspend fun hasCreationClaims(type: AggregateType): Boolean
+
+    /**
      * The entries of [partition] after [after] (exclusive; null from the start), in sequence order, each with its
      * transport. The flow does not complete: after the committed entries it waits for new ones.
      *

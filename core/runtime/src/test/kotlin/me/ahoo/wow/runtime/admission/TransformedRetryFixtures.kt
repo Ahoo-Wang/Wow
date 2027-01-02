@@ -110,6 +110,9 @@ internal class PartitionKeyedLog(
         claim: CreationClaim,
     ): CreationClaim = claims.putIfAbsent(Triple(type, tenantId, requestId), claim) ?: claim
 
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean =
+        claims.keys.any { it.first == type }
+
     override suspend fun head(partition: Int): Long? = logs[partition].head(partition)
 }
 

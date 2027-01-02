@@ -37,7 +37,9 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The streams already committed for a request, and the claims of creations not committed yet: what admission reads
@@ -68,6 +70,11 @@ interface CommittedRequests {
      */
     suspend fun claim(type: AggregateType, tenantId: String, requestId: String, claim: CreationClaim): CreationClaim
 
+    /**
+     * Whether the log of [type] holds any creation claims ([EventLog.hasCreationClaims]).
+     */
+    suspend fun hasCreationClaims(type: AggregateType): Boolean
+
     /** The partitions of the log of [type]: 1 for a type without one. */
     fun partitions(type: AggregateType): Int
 
@@ -86,6 +93,8 @@ interface CommittedRequests {
                 requestId: String,
                 claim: CreationClaim,
             ): CreationClaim = claim
+
+            override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
 
             override fun partitions(type: AggregateType): Int = 1
         }
@@ -127,7 +136,21 @@ interface CommittedRequests {
                 tenantId: String,
                 requestId: String,
                 claim: CreationClaim,
-            ): CreationClaim = logOf(type)?.claimCreation(type, tenantId, requestId, claim) ?: claim
+            ): CreationClaim {
+                val log = logOf(type) ?: return claim
+                return withTimeoutOrNull(readTimeout) { log.claimCreation(type, tenantId, requestId, claim) }
+                    ?: throw StorageUnavailableException(
+                        "Timed out after $readTimeout while claiming creation for request $requestId on $type.",
+                    )
+            }
+
+            override suspend fun hasCreationClaims(type: AggregateType): Boolean {
+                val log = logOf(type) ?: return false
+                return withTimeoutOrNull(readTimeout) { log.hasCreationClaims(type) }
+                    ?: throw StorageUnavailableException(
+                        "Timed out after $readTimeout while checking creation claims on $type.",
+                    )
+            }
 
             override fun partitions(type: AggregateType): Int = logOf(type)?.partitions ?: 1
         }
@@ -144,18 +167,21 @@ interface CommittedRequests {
  *
  * - aimed at the request's full slot ([Partitioner.slotOfRequest] of [Partitioner.SLOTS], falling back to
  *   [Partitioner.partitionOfRequest] for a custom generator that only aims at smaller partition counts) when the
- *   generator can aim ([me.ahoo.wow.spi.id.AggregateIdGenerator.nextIn], as Wow's UUIDv7 ids do): admission checks
- *   idempotency in that single partition ([CommittedRequests.find] taking [AggregateRef]), nothing is claimed, an
- *   attempt that runs while an earlier one of its request is still deciding commits or is answered as its duplicate at
- *   the key;
- * - else looked up across the aggregate type ([CommittedRequests.find] taking [AggregateType]), drawn, and claimed for
- *   its request ([CommittedRequests.claim]): the request's first claim holds, so every attempt targets the earlier
- *   one's aggregate, one partition, on a log whose key is narrower than the aggregate type (MongoDB's, within a
- *   partition); a log whose key spans the type keeps no claims, and its key meets them.
+ *   generator can aim ([me.ahoo.wow.spi.id.AggregateIdGenerator.nextIn], as Wow's UUIDv7 ids do) and the type has no
+ *   creation claims in its log ([CommittedRequests.hasCreationClaims]): admission checks idempotency in that single
+ *   partition ([CommittedRequests.find] taking [AggregateRef]), nothing is claimed, an attempt that runs while an
+ *   earlier one of its request is still deciding commits or is answered as its duplicate at the key;
+ * - else looked up across the aggregate type ([CommittedRequests.find] taking [AggregateType]), drawn (still aimed at
+ *   the request's slot when the generator can aim, so nodes that temporarily disagree on claim presence still meet at
+ *   the same partition's request key), and claimed for its request ([CommittedRequests.claim]): the request's first
+ *   claim holds, so every attempt targets the earlier one's aggregate, one partition, on a log whose key is narrower
+ *   than the aggregate type (MongoDB's, within a partition); a log whose key spans the type keeps no claims, and its
+ *   key meets them.
  *
  * A generator aims on every call or on none, so the attempts of one request take one path. An id it gives that
  * admission refuses as an aggregate id ([AggregateIds.refused]) fails the command, the generator's defect, not the
- * sender's: no aggregate is created that no route by its id reaches. Committed ids never change. A retry still draws a number that is then not used: ids are stable, not gap-free.
+ * sender's: no aggregate is created that no route by its id reaches. Committed ids never change. A retry still draws
+ * a number that is then not used: ids are stable, not gap-free.
  *
  * The committed or claimed request is reused only within the scope that sent it. A caller outside it gets a new id of
  * its own, in the partition of the request's aggregate, so that every log's request key meets it: the kernel refuses
@@ -165,7 +191,17 @@ interface CommittedRequests {
 class CreationIds(
     private val ids: IdGenerators = IdGenerators.DEFAULT,
     private val committed: CommittedRequests,
+    private val noClaimsTtl: Duration = DEFAULT_NO_CLAIMS_TTL,
+    private val clock: () -> Long = System::nanoTime,
 ) {
+    /**
+     * Per-instance cache of whether each aggregate type has creation claims in its log: claims are never deleted, so a
+     * `true` observation holds permanently and forces cross-partition lookup + claims even after switching to an aiming
+     * generator; a `false` observation expires after [noClaimsTtl] so running nodes discover claims written during a
+     * rolling change or canary without a restart, while avoiding repeated checks on steady-state aimed creations.
+     */
+    private val claimChecks = ConcurrentHashMap<AggregateType, ClaimCheck>()
+
     /**
      * The id of the aggregate of [type] that a creation command of request [requestId] in [tenantId], in [scope],
      * targets: that of the stream its request committed, else a new one aimed at the request's partition, else that of
@@ -213,11 +249,12 @@ class CreationIds(
     ): Located {
         // A claim keeps the scope it was made in, a tenant type's owner included, which the rule then does not compare.
         val admits = { held: Scope -> ScopeAccess.allows(ScopeAccess.of(scope, ownership, wholeTenant), held) }
-        val aimed = aimedAt(type, tenantId, requestId)
+        val candidate = aimForRequest(type, tenantId, requestId)
+        val aimed = if (candidate != null && !hasCreationClaims(type)) candidate else null
         return when (val held = held(type, tenantId, requestId, aimed)) {
             is EventStreamRecord -> Located.Committed(held, admits(held.scope))
             is RequestLookup.Voided -> Located.Voided(held)
-            null -> Located.New(aimed ?: claimed(type, tenantId, requestId, scope, admits))
+            null -> Located.New(aimed ?: claimed(type, tenantId, requestId, scope, admits, candidate))
         }
     }
 
@@ -248,7 +285,9 @@ class CreationIds(
     internal suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? = if (ref.isAssigned) {
         committed.find(ref, requestId)
     } else {
-        held(ref.type, ref.tenantId, requestId, aimedAt(ref.type, ref.tenantId, requestId))
+        val candidate = aimForRequest(ref.type, ref.tenantId, requestId)
+        val aimed = if (candidate != null && !hasCreationClaims(ref.type)) candidate else null
+        held(ref.type, ref.tenantId, requestId, aimed)
     }
 
     /** What holds [requestId]'s key: in the partition of [aimed], the id aimed at it, or across [type] without one. */
@@ -260,8 +299,10 @@ class CreationIds(
         }
 
     /**
-     * A new id for [requestId]'s aggregate of [type] in [scope], drawn and claimed: the request's first claim holds, for
-     * a command its scope [admits].
+     * A new id for [requestId]'s aggregate of [type] in [scope], drawn and claimed: uses [candidate] when the
+     * generator can aim so fresh requests land in their request's partition even if another node has not yet observed
+     * [hasCreationClaims], and falls back to [ids] otherwise. The request's first claim holds, for a command its scope
+     * [admits].
      */
     private suspend fun claimed(
         type: AggregateType,
@@ -269,8 +310,9 @@ class CreationIds(
         requestId: String,
         scope: Scope,
         admits: (Scope) -> Boolean,
+        candidate: String?,
     ): String {
-        val drawn = generated(type, ids.aggregates.next(type))
+        val drawn = candidate ?: generated(type, ids.aggregates.next(type))
         val claim = committed.claim(type, tenantId, requestId, CreationClaim(drawn, scope))
         return when {
             claim.aggregateId == drawn -> drawn
@@ -279,9 +321,28 @@ class CreationIds(
         }
     }
 
-    /** An id aimed at [requestId]'s slot, and so in the partition its key is looked up in; null when none can be aimed. */
-    private fun aimedAt(type: AggregateType, tenantId: String, requestId: String): String? =
+    /** An id aimed at [requestId]'s slot, or null when the generator cannot aim. */
+    private fun aimForRequest(type: AggregateType, tenantId: String, requestId: String): String? =
         aim(type, tenantId, Partitioner.slotOfRequest(type, tenantId, requestId), committed.partitions(type))
+
+    private suspend fun hasCreationClaims(type: AggregateType): Boolean {
+        val now = clock()
+        claimChecks[type]?.let { cached ->
+            if (cached.hasClaims) return true
+            if (now - cached.checkedAtNanos < noClaimsTtl.inWholeNanoseconds) return false
+        }
+        val found = committed.hasCreationClaims(type)
+        val updated = if (found) ClaimCheck.PRESENT else ClaimCheck(hasClaims = false, checkedAtNanos = clock())
+        return claimChecks.merge(type, updated) { existing, current ->
+            if (existing.hasClaims || current.hasClaims) ClaimCheck.PRESENT else current
+        }!!.hasClaims
+    }
+
+    private class ClaimCheck(val hasClaims: Boolean, val checkedAtNanos: Long) {
+        companion object {
+            val PRESENT = ClaimCheck(hasClaims = true, checkedAtNanos = 0L)
+        }
+    }
 
     /**
      * An id of [type] in [tenantId] aimed at [slot] across [Partitioner.SLOTS], falling back to `slot % partitions` of
@@ -378,5 +439,8 @@ class CreationIds(
          * [Partitioner.SLOTS] partitions this often with a chance below e^-16.
          */
         private const val MAX_DRAWS = 16 * Partitioner.SLOTS
+
+        /** How long a `false` [CommittedRequests.hasCreationClaims] observation is cached before re-checking. */
+        private val DEFAULT_NO_CLAIMS_TTL: Duration = 30.seconds
     }
 }

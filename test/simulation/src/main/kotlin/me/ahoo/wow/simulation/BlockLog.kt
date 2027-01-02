@@ -409,6 +409,9 @@ internal class BlockLog(
         claim: CreationClaim,
     ): CreationClaim = if (store.claimsInNode) claims.getOrPut(Triple(type, tenantId, requestId)) { claim } else claim
 
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean =
+        store.claimsInNode && claims.keys.any { it.first == type }
+
     /** This node's creation claims, where it keeps them ([BlockStore.Rules.NODE_CLAIMS]). */
     private val claims = ConcurrentHashMap<Triple<AggregateType, String, String>, CreationClaim>()
 

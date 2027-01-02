@@ -175,6 +175,8 @@ internal class LogGroupRouter(
         claim: CreationClaim,
     ): CreationClaim = logOf(type).claimCreation(type, tenantId, requestId, claim)
 
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean = logOf(type).hasCreationClaims(type)
+
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> =
         throw UnsupportedOperationException("Each log group is tailed by its own log: its sequences are its own.")
 

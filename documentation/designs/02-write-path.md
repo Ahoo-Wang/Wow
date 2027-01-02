@@ -104,10 +104,10 @@
 
 ### 不带 ID 的创建：ID 落进请求的分区，瞄不准才占位
 
-重试与 Saga 派生的无 ID 创建都要落回同一聚合。MongoDB 请求唯一键只管单分区，两次各抽 ID 落入两分区便会双双提交。默认 UUIDv7 生成器让 ID 瞄准请求所在分区（`AggregateIdGenerator.nextIn`），只查该分区并在唯一键相遇；不瞄准的（如 `wow-cosid`）才跨分区查并按请求占位（`EventLog.claimCreation`）。两次取号不同不算请求 ID 复用（`Command.assigned`），答先提交的；异作用域复用同一请求 ID 在唯一键被拒，不露原聚合。
+无 ID 创建重试须落回同一聚合。MongoDB 请求键只管单分区，两次落入两分区会双提交。默认 UUIDv7 让 ID 瞄准请求分区（`nextIn`），只查单分区；不瞄准（如 `wow-cosid`）或该类型已有占位（`hasCreationClaims`，阴性按节点缓存 30 秒、阳性永久缓存）才跨分区查并受超时约束地占位（`claimCreation`，能瞄准时仍以瞄准 ID 占位）。两次取号不同不算复用（`Command.assigned`）；异作用域在唯一键被拒，不露原聚合。
 
-- 没取：一律占位，MongoDB 上灌这类数据约 22% 的时间花在它上面；反复抽到落进分区为止，抽不到再占位的那次，与别的尝试碰不上
-- 守住：`CreationIdsTest` `MongoCreationAimedRetryTest` `MongoCreationRetryTest`
+- 没取：一律占位（MongoDB 写耗时约多 22%）；反复抽到分区，抽不到再占位碰不上
+- 守住：`CreationIdsTest` `CreationReadTimeoutTest` `MongoCreationRetryTest` `MongoCreationGeneratorSwitchTest`
 - 来历：D191、D446、#6518、#6535
 
 ### 框架推导的请求 ID 都以 `wow:` 开头，调用方不得使用

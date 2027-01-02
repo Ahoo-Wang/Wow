@@ -82,6 +82,7 @@ class KernelLogReadTimeoutTest {
         var hangReadTail = false
         var hangFindByRef = false
         var hangFindByType = false
+        var hangHasCreationClaims = false
         var hangPositionOf = false
         var hangReadEntries = false
 
@@ -147,6 +148,17 @@ class KernelLogReadTimeoutTest {
         override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
             if (!hangFindByType) {
                 delegate.findByRequestId(type, tenantId, requestId)
+            } else {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled++
+                }
+            }
+
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean =
+            if (!hangHasCreationClaims) {
+                delegate.hasCreationClaims(type)
             } else {
                 try {
                     awaitCancellation()
@@ -271,22 +283,27 @@ class KernelLogReadTimeoutTest {
             val log = HungLog(backing)
             val bounded = BoundedEventLog(log, 1.seconds)
             bounded.findByRequestId(cartModel.type, "tenant", "missing").assert().isNull()
+            bounded.hasCreationClaims(cartModel.type).assert().isFalse()
             bounded.positionOf(ref, 1).assert().isNull()
 
             log.hangFindByType = true
             assertThrows<StorageUnavailableException> { bounded.findByRequestId(cartModel.type, "tenant", "r-1") }
             currentTime.assert().isEqualTo(1_000L)
 
+            log.hangHasCreationClaims = true
+            assertThrows<StorageUnavailableException> { bounded.hasCreationClaims(cartModel.type) }
+            currentTime.assert().isEqualTo(2_000L)
+
             log.hangPositionOf = true
             assertThrows<StorageUnavailableException> { bounded.positionOf(ref, 1) }
-            currentTime.assert().isEqualTo(2_000L)
+            currentTime.assert().isEqualTo(3_000L)
 
             // Caller cancellation propagates as TimeoutCancellationException, not StorageUnavailableException.
             log.hangReadTail = true
             assertThrows<TimeoutCancellationException> {
                 withTimeout(Duration.parse("500ms")) { bounded.readTail(ref, 1, 0) }
             }
-            currentTime.assert().isEqualTo(2_500L)
+            currentTime.assert().isEqualTo(3_500L)
         }
 
     @OptIn(ExperimentalCoroutinesApi::class)

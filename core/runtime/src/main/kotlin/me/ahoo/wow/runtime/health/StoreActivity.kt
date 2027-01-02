@@ -366,6 +366,9 @@ private class TrackedEventLog(
         claim: CreationClaim,
     ): CreationClaim = activity.call(::unavailable) { log.claimCreation(type, tenantId, requestId, claim) }
 
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean =
+        activity.call(::unavailable) { log.hasCreationClaims(type) }
+
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = log.tail(partition, after).tracked(activity)
 
     /** [log]'s own filtered tail when it has one, else derived from its [EventLog.tail] ([tailFiltered]). */

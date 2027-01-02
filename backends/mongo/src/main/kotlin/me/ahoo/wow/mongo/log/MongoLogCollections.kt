@@ -96,7 +96,7 @@ internal class AggregateCollection(
         database.getCollection(claimsName).withWriteConcern(WriteConcern.MAJORITY)
             .withTimeout(appendMillis, TimeUnit.MILLISECONDS)
 
-    private companion object {
+    internal companion object {
         const val CLAIMS_PREFIX = "wow_claim"
     }
 }
@@ -153,6 +153,25 @@ internal class MongoLogCollections(
         val collection = of(type)
         formats.check(collection.claimsName)
         return collection.claims
+    }
+
+    /**
+     * The claims collection of [type] as a majority has committed it, without creating or registering the log or claims
+     * collection: refuses colliding aggregate names registered under the same collection name, checks the claims
+     * collection's format when present, and returns a handle that reads empty when absent.
+     */
+    fun committedClaimsOf(type: AggregateType): MongoCollection<Document> {
+        require(type.context == context) { "$type is not in context $context." }
+        val logName = MongoNames.of(MongoEventLog.PREFIX, context, type.name)
+        holderOf(logName)?.let { holder ->
+            check(holder.getString(CONTEXT) == context && holder.getString(AGGREGATE) == type.name) {
+                "The aggregate ${type.name} of $context takes the log collection $logName, " +
+                    "which the aggregate ${holder.getString(AGGREGATE)} of ${holder.getString(CONTEXT)} has."
+            }
+        }
+        val name = MongoNames.of(AggregateCollection.CLAIMS_PREFIX, context, type.name)
+        formats.checkAll(listOf(name))
+        return committed(database.getCollection(name))
     }
 
     /**

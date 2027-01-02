@@ -252,6 +252,11 @@ internal class FakeStore(
             return storage.claims.getOrPut(Triple(type, tenantId, requestId)) { claim }
         }
 
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean {
+            made(type)
+            return storage.claims.keys.any { it.first == type }
+        }
+
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
             checkAcross()
             storage.entries.toList().forEach { emit(it) }

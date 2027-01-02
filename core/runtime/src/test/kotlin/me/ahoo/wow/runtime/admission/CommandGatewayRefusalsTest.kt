@@ -69,6 +69,8 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
             claim: CreationClaim,
         ): CreationClaim = claim.also { claims += requestId }
 
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
+
         override fun partitions(type: AggregateType): Int = log.partitions
     }
 

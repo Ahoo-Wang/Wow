@@ -262,6 +262,9 @@ class InMemoryEventLog(
         claim: CreationClaim,
     ): CreationClaim = claim
 
+    /** Keeps no creation claims: its request key spans the aggregate type. */
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
+
     override suspend fun head(partition: Int): Long? {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
         return lock.withLock { entries[partition].size.toLong().takeIf { it > 0 } }

@@ -169,6 +169,7 @@ class StoreActivityTest {
         val ref = AggregateType("bank", "account").ref("t", "a-1")
         tracked.voidRequest(ref, "r-1", "append-1").assert().isEqualTo(RequestLookup.Voided.of("append-1"))
         memory.findByRequestId(ref, "r-1").assert().isEqualTo(RequestLookup.Voided.of("append-1"))
+        tracked.hasCreationClaims(ref.type).assert().isFalse()
         activity.lastSuccess.assert().isNotEqualTo(StoreActivity.NONE)
     }
 

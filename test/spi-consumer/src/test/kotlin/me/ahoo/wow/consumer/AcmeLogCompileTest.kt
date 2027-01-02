@@ -89,6 +89,8 @@ class AcmeLogCompileTest {
             claim: CreationClaim,
         ): CreationClaim = claim
 
+        override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
+
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> = emptyFlow()
 
         override suspend fun head(partition: Int): Long? = null

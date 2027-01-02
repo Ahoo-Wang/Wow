@@ -331,6 +331,9 @@ class PostgresEventLog(
         claim: CreationClaim,
     ): CreationClaim = claim
 
+    /** Keeps no creation claims: its request key spans the aggregate type. */
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean = false
+
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
         readOn(partition, after, emptySet()) { batch, _ -> batch.entries.forEach { emit(it) } }
     }

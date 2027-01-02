@@ -201,7 +201,7 @@ The tail of partition 3 of shop waits at sequence 1041: the log of shop has lost
 - 连接所用的用户需要分片权限（除服务数据库上的 `readWrite` 之外）：`clusterManager` 角色，或一个自定义角色，授予服务数据库上的 `enableSharding`（授权 `shardCollection`）、`splitChunk` 和 `moveChunk`，`config` 数据库（`config.collections` 和 `config.chunks`）上的 `find`，以及集群资源上的 `listShards`。
 - `wow.mongo.sharding: none`（或某个存储的 `sharding: none`）不给集合分片，留给自行分片的运维；`wow.ddl: validate` 和 `none` 也不分片。在 `auto` 和 `validate` 下，若集合上已存在分片键的索引，会将其与 Wow 的定义（键、方向或 `hashed` 以及选项）比对。键和选项都一致就接受，不论叫什么名字，例如 Wow 的 `shard_key` 或 MongoDB 默认的 `tenant_id_1_key_digest_hashed`。名为 `shard_key` 而定义不一致的，或在旁边没有选项一致的索引时键相同而选项不同的，则拒绝。没有该索引的未分片集合放行。
 - **分区是迁移的最小单位。** 数据块只能在两个分区之间切分，不能在一个分区内切分，所以分区可能增长到超过块大小，此后均衡器不再移动它。增加分片时，用 `split` 切出分区，再用 `moveChunk`（带 `forceJumbo`）迁移，或打开均衡器的 `attemptToBalanceJumboChunks`。默认 64 个分区时，S 个分片各得约 64 / S 个；热点分区就是热点分片。
-- **非瞄准创建 ID 与 `CommandTransformer` 查找会向全部分片广播查询。** 使用 Wow 默认的 UUIDv7 生成器（或任何实现了 `AggregateIdGenerator.nextIn` 的生成器）时，不指定聚合 ID 的创建命令会先瞄准请求的 4,096 槽位分区，只在该单分片单分区内检查 `(tenant_id, request_id)`，且不写入认领。只有当该类型使用**瞄不准分区**的生成器（如 `wow-cosid` 或未实现 `nextIn` 的自定义生成器），或 `CommandTransformer` 跨分区按请求 ID 查找时，由于分区尚未确定，准入才会跨全部分区查找 `(tenant_id, request_id)`（`findByRequestId`，向持有 `wow_log__<context>__<aggregate>` 的每个分片广播，对各自分区做索引定位），并为非瞄准创建写入认领。在分片集群的高吞吐创建场景下，请保持使用能瞄准分区的生成器或在创建命令上显式提供聚合 ID，使准入直接路由到单分片单分区。
+- **非瞄准创建 ID、已有历史认领的类型与 `CommandTransformer` 查找会向全部分片广播查询。** 使用 Wow 默认的 UUIDv7 生成器（或任何实现了 `AggregateIdGenerator.nextIn` 的生成器）且该类型从未写入过创建认领时，不指定聚合 ID 的创建命令会先瞄准请求的 4,096 槽位分区，只在该单分片单分区内检查 `(tenant_id, request_id)`，且不写入认领。当该类型使用**瞄不准分区**的生成器（如 `wow-cosid` 或未实现 `nextIn` 的自定义生成器）、已在 `wow_claim__<context>__<aggregate>` 中留下过创建认领（即使后续切回能瞄准的生成器），或 `CommandTransformer` 跨分区按请求 ID 查找时，准入都会跨全部分区查找 `(tenant_id, request_id)`（`findByRequestId`，向持有 `wow_log__<context>__<aggregate>` 的每个分片广播，对各自分区做索引定位），并对走认领路径的创建写入认领（生成器支持 `nextIn` 时，新认领的 ID 仍瞄准请求的分区）。在分片集群的高吞吐单分片创建场景下，请从该类型启用之初就保持使用能瞄准分区的生成器，或在创建命令上显式提供聚合 ID。
 - 要让各服务使用各自的分片，在服务启动之前设定每个数据库的主分片（`enableSharding` 带 `primaryShard`）。
 
 后端的集成测试和 TCK 每晚也在两分片、每分片三成员的分片集群上运行（`test/mongo-cluster/cluster.sh test sharded`）。
@@ -221,7 +221,7 @@ The tail of partition 3 of shop waits at sequence 1041: the log of shop has lost
 | `wow_timer_aggregate` | 每个上下文有哪些定时器集合；到期读取在一次聚合中合并它们 |
 | `wow_checkpoint`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里（所读主题的每一代分开记），以及哪个节点拥有哪个分区 |
 | `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键，每个（租户、命名空间、`key_digest`）一个文档，其中的 `reservation` 是一段 JSON 文本：`conf` 是提交了这个键而持有它的聚合，`holds` 是待定持有它的各次尝试；[键的原文不保存](../guide/unique-keys#what-is-stored-of-a-key) |
-| `wow_claim__<context>__<aggregate>` | 一种聚合类型中不指定聚合 ID 的创建命令的认领，限于该类型的生成器瞄不准分区：每个（租户、请求 ID）一个文档，记着该请求每次尝试都取用的 ID |
+| `wow_claim__<context>__<aggregate>` | 一种聚合类型中不指定聚合 ID 的创建命令的认领，当该类型的生成器瞄不准分区或该类型已有历史创建认领时写入：每个（租户、请求 ID）一个文档，记着该请求每次尝试都取用的 ID |
 | `wow_failure_ledger` | 停放的聚合。`parked` 为 false 的文档什么也没停放：只留着操作者跳过的版本，或一次重试还在等的回执 |
 | `wow_format` | 每个结构的格式版本 |
 
@@ -239,7 +239,7 @@ db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true 
 
 **创建命令的 ID。** 日志的请求键以分区开头，所以一个请求只在分区内唯一。不指定聚合 ID 的创建命令在准入时取 ID，同一请求的两次尝试（第一次尝试还在决策时发出的重试）可能取到两个分区的 ID，并且都提交。因此这样的创建命令取请求所在分区（经 4,096 槽位哈希）的 ID；请求所在的分区只由聚合类型、租户和请求 ID 决定：该请求的每次尝试都在请求键上相遇，请求只提交一次。准入在分配新 ID 前会先在日志中查找该请求：
 
-- **能瞄准分区的生成器**：Wow 默认的 UUIDv7 生成器（没有 `wow.aggregates.[…].id-generator` 为该类型指定别的生成器，`GlobalIdGenerator` 与 `wowAggregateIdGenerator` 两个 Bean 也都没有被替换），或应用自己实现了 `AggregateIdGenerator.nextIn` 的生成器：准入先瞄准请求的 4,096 槽位分区，只在该单个分区内查找 `(tenant_id, request_id)`（分片集群上只访问单个分片；此前瞄准到该分区的 V10 提交会被直接找到，而 `migrate-data` 导入的 9.x 流位于其原 9.x ID 所在分区），且不写入任何认领。Wow 的生成器选定 ID 末尾的四个十六进制字符，使 ID 落进该槽位，除 ID 本身外不分配任何对象（仅在 65,536 个候选均未命中的极罕见情况下重抽前缀）；ID 仍是 UUIDv7，74 位随机位中有 58 位随机。
+- **能瞄准分区的生成器**：Wow 默认的 UUIDv7 生成器（没有 `wow.aggregates.[…].id-generator` 为该类型指定别的生成器，`GlobalIdGenerator` 与 `wowAggregateIdGenerator` 两个 Bean 也都没有被替换），或应用自己实现了 `AggregateIdGenerator.nextIn` 的生成器：在该类型的 `wow_claim__<context>__<aggregate>` 中没有任何历史认领时，准入先瞄准请求的 4,096 槽位分区，只在该单个分区内查找 `(tenant_id, request_id)`（分片集群上只访问单个分片；此前瞄准到该分区的 V10 提交会被直接找到，而 `migrate-data` 导入的 9.x 流位于其原 9.x ID 所在分区），且不写入任何认领。一旦该类型存在过认领，准入会探测到它（`hasCreationClaims`），并在任意生成器下永久保持跨分区查找与认领（新认领的 ID 仍瞄准请求的槽位），使从非瞄准生成器切到 UUIDv7 后仍能继续解析旧提交和未提交认领，代价是保留跨分片查找与每次创建一次认领写入。Wow 的生成器选定 ID 末尾的四个十六进制字符，使 ID 落进该槽位，除 ID 本身外不分配任何对象（仅在 65,536 个候选均未命中的极罕见情况下重抽前缀）；ID 仍是 UUIDv7，74 位随机位中有 58 位随机。
 - **瞄不准分区的生成器**（`id-generator` 指定的，例如 CosId 的，或替换后的生成器 Bean 没有实现 `nextIn`）：准入先跨该类型的全部分区查找该请求（分片集群上向所有分片广播，因此也能找到 `migrate-data` 导入的日志：[分片集群](#sharded-clusters)），再在路由命令之前为请求认领 ID。第一次尝试的认领生效，该请求之后的每次尝试都取用这个 ID，于是它们落到同一个聚合上。认领与追加一样，在追加超时内由多数节点确认写入：被故障切换回滚的认领会让重试重新抽取 ID。Wow 不删除任何认领，因为没有什么限制一次尝试能决策多久；每个约 120 字节。PostgreSQL 按表为请求建键，不保存认领。
 
 不指定 ID 的创建命令建出的聚合落在其请求所在的分区，因此它们的分布跟着请求 ID 走。Wow 自己生成的请求 ID 是 UUIDv7，而且分区哈希以 MurmurHash3 的 `fmix64` 为 64 位 FNV-1a 收尾，因此调用方自带的请求 ID 无论差异在哪一位，都会均匀分布到各分区，与聚合 ID 相同。
@@ -248,7 +248,7 @@ db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true 
 
 **认领只增不减**：每个为创建认领了 ID 的请求留下一个文档。全部留着：一个也不要删，也不要建会让它们过期的索引。尚未提交的请求只靠认领保持在一个聚合上，而它的某次尝试还可能在多久之后被发送或决策，没有上限：客户端会重试，队列里也可能还存着它的命令。认领没了，之后的尝试就会取用另一个 ID，同一请求可能提交出两个聚合。每个认领保存 `claimed_at`，即该请求第一次认领时节点的时间，是 BSON 日期，之后的尝试不会改它。
 
-从 10.0.0-beta.12 或更早的版本滚动升级时，旧版本的节点为每个创建命令认领 ID（beta.12 之前则不经认领就抽取），新版本的节点让默认生成器的 ID 瞄准请求所在的分区、不读认领：同一请求的两次尝试如果到了两个版本的节点上，仍可能提交两个聚合，直到所有节点都运行新版本。滚动重启期间改了某个类型的 `id-generator` 时也是如此。瞄不准分区的生成器的 ID 由两个版本都认领。
+`hasCreationClaims` 的阴性结果在节点内缓存 30 秒（阳性结果永久缓存，因为认领永不删除），且处于回退模式的瞄准生成器仍会把新认领的 ID 瞄准到请求所在分区，使对认领存在性暂时意见不一致的节点对新请求仍在同一分区的 `request_key` 相遇。从 10.0.0-beta.12 或更早版本滚动升级时，或在尚无认领的类型上滚动混跑瞄准与非瞄准生成器期间，落到非瞄准节点和仍持阴性缓存节点的同一请求两次尝试仍可能落入不同分区，直到阴性缓存过期（至多 30 秒）且所有节点运行同一生成器。停机切换场景下，从非瞄准生成器切到瞄准生成器后，新节点首次使用即探测到历史认领，继续解析旧提交与待定认领而不产生重复聚合。
 
 新聚合类型的集合在日志第一次用到它时创建；不需要重启。小数以 `Decimal128` 精确存储；载荷中有 MongoDB 无法精确存储的数字时，追加会被拒绝。
 

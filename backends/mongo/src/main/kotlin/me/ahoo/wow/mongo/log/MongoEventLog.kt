@@ -468,6 +468,8 @@ class MongoEventLog(
         claim: CreationClaim,
     ): CreationClaim = creationClaims.claim(type, tenantId, requestId, claim)
 
+    override suspend fun hasCreationClaims(type: AggregateType): Boolean = creationClaims.hasClaims(type)
+
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = tails.entries(partition, after)
 
     override fun tail(partition: Int, after: Long?, aggregates: Set<String>): Flow<TailSignal> =

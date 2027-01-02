@@ -172,8 +172,13 @@ abstract class EventLogSpec : EventLogVoidCases() {
             val alice = Scope("alice", "home")
             // The retry on another node where the backend opens one store per context: a claim is the store's.
             val retrying = writers(log).last()
+            log.hasCreationClaims(type).assert().isFalse()
+            log.hasCreationClaims(other).assert().isFalse()
             val claimed = log.claimCreation(type, "tenant", "request", CreationClaim.of(first, alice))
             claimed.assert().isEqualTo(CreationClaim.of(first, alice))
+            log.hasCreationClaims(type).assert().isEqualTo(!requestKeySpansType)
+            retrying.hasCreationClaims(type).assert().isEqualTo(!requestKeySpansType)
+            log.hasCreationClaims(other).assert().isFalse()
             val again = retrying.claimCreation(type, "tenant", "request", CreationClaim.of(elsewhere, Scope("bob")))
             // A log that claims hands every later attempt the first claim; one whose key spans the type, its own.
             again.assert().isIn(claimed, CreationClaim.of(elsewhere, Scope("bob")))

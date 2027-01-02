@@ -596,6 +596,7 @@ public abstract interface class me/ahoo/wow/spi/log/EventLog {
 	public fun getAppendsAcrossPartitions ()Z
 	public abstract fun getPartitions ()I
 	public abstract fun handedOff (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun hasCreationClaims (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun head (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun heads (Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun positionOf (Lme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
