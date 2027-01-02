@@ -16,6 +16,7 @@ package me.ahoo.wow.architecture
 import com.tngtech.archunit.core.domain.JavaClass
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.domain.JavaConstructor
+import com.tngtech.archunit.core.domain.JavaField
 import com.tngtech.archunit.core.domain.JavaModifier
 import com.tngtech.archunit.core.domain.JavaType
 import com.tngtech.archunit.core.importer.ClassFileImporter
@@ -178,17 +179,11 @@ object RuntimeStructureRules {
 
     private fun noBorrowedMonitorOrFriendSliceCondition(): ArchCondition<JavaClass> =
         object : ArchCondition<JavaClass>("accept no borrowed Object lock and no concrete owner that constructs them") {
-            private var monitors = MonitorFlows(emptyList())
-
-            override fun init(allObjectsToTest: Collection<JavaClass>) {
-                monitors = MonitorFlows(allObjectsToTest.mapNotNull { it.classFile() })
-            }
-
             override fun check(item: JavaClass, events: ConditionEvents) {
                 if (item.isAnonymousOrGenerated()) return
                 item.constructors.filterNot { it.isSyntheticTwin() }.forEach { ctor ->
                     val accepted = friendOwners(ctor).map { "its concrete owner <${it.name}>" } +
-                        listOf("a borrowed Object lock").filter { borrowsMonitor(ctor, monitors) }
+                        listOf("a borrowed Object lock").filter { borrowsMonitor(ctor) }
                     accepted.forEach {
                         events.add(SimpleConditionEvent.violated(item, "Constructor <${ctor.fullName}> accepts $it"))
                     }
@@ -203,30 +198,45 @@ object RuntimeStructureRules {
     private fun JavaClass.isAnonymousOrGenerated(): Boolean =
         isAnonymousClass || JavaModifier.SYNTHETIC in modifiers || "\$\$inlined\$" in name
 
-    private fun JavaClass.classFile(): ByteArray? = source.orElse(null)?.uri?.toURL()?.readBytes()
-
-    /** A type parameter's erasure to `Object` is no lock: only a parameter declared as `Any` counts. */
-    private fun borrowsMonitor(ctor: JavaConstructor, monitors: MonitorFlows): Boolean {
-        val owner = ctor.owner.name.replace('.', '/')
+    /**
+     * Whether [ctor] takes more `Any` parameters than its class shows as properties. An `Any` that a class neither types
+     * nor shows is of no use to it but for its identity, as a lock; data that is no lock gets a type or a getter.
+     */
+    private fun borrowsMonitor(ctor: JavaConstructor): Boolean {
         // The generic signature leaves out the parameters the compiler adds.
         val declared: List<JavaType> =
             if (ctor.parameterTypes.size == ctor.rawParameterTypes.size) ctor.parameterTypes else ctor.rawParameterTypes
-        return declared.withIndex().any { (index, type) ->
-            type is JavaClass && type.name == OBJECT && monitors.isMonitor(owner, ctor.descriptor, index)
+        return declared.count { it.isObject() } >
+            ctor.owner.fields.count { it.type.isObject() && ctor.owner.exposes(it) }
+    }
+
+    /** Declared as `Any`: a type parameter, which is only erased to `Object`, is no class. */
+    private fun JavaType.isObject(): Boolean = this is JavaClass && name == OBJECT
+
+    /** Whether [field] has a getter that is not private; an internal one's name ends in `$<module>`. */
+    private fun JavaClass.exposes(field: JavaField): Boolean {
+        val getter = "get" + field.name.replaceFirstChar { it.uppercaseChar() }
+        return methods.any {
+            it.name.substringBefore('$') == getter &&
+                it.rawParameterTypes.isEmpty() &&
+                JavaModifier.PRIVATE !in it.modifiers
         }
     }
 
     /** The concrete runtime classes [ctor] accepts from another source file which themselves call it. */
     private fun friendOwners(ctor: JavaConstructor): List<JavaClass> {
-        val callers = callersOf(ctor).flatMap { it.withEnclosingClasses() }.toSet()
+        val callers = callersOf(ctor).flatMap { it.withCapturedInstances() }.toSet()
         return ctor.rawParameterTypes.distinct().filter { owner ->
             owner.isConcreteRuntimeClass() && owner.sourceFile() != ctor.owner.sourceFile() && owner in callers
         }
     }
 
-    /** A call from a lambda's, an anonymous or a nested class is one of the class around it. */
-    private fun JavaClass.withEnclosingClasses(): Sequence<JavaClass> =
-        generateSequence(this) { it.enclosingClass.orElse(null) }
+    /**
+     * A call from a lambda's, an anonymous or an inner class is one of the instance around it, which it holds as
+     * `this$0`. A nested class that holds none has no owner to pass on but one it is given.
+     */
+    private fun JavaClass.withCapturedInstances(): Sequence<JavaClass> =
+        generateSequence(this) { type -> type.fields.firstOrNull { it.name.startsWith("this$") }?.rawType }
 
     /**
      * The classes that call [ctor], through its synthetic twins too: a call that leaves a default argument out, or that

@@ -19,11 +19,13 @@ import com.tngtech.archunit.lang.ArchRule
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.archfixture.BorrowedMonitorSlice
 import me.ahoo.wow.runtime.archfixture.CapturedMonitorSlice
+import me.ahoo.wow.runtime.archfixture.CapturedOwnerSlice
 import me.ahoo.wow.runtime.archfixture.CountedSlice
 import me.ahoo.wow.runtime.archfixture.DefaultedFriendSlice
 import me.ahoo.wow.runtime.archfixture.FriendSlice
 import me.ahoo.wow.runtime.archfixture.GenericLockSlice
 import me.ahoo.wow.runtime.archfixture.JavaNodeBridge
+import me.ahoo.wow.runtime.archfixture.MappedSlice
 import me.ahoo.wow.runtime.archfixture.NamedLockSlice
 import me.ahoo.wow.runtime.archfixture.NestedReaderSlice
 import me.ahoo.wow.runtime.archfixture.OverloadedSlice
@@ -31,11 +33,13 @@ import me.ahoo.wow.runtime.archfixture.OwnedMonitorSlice
 import me.ahoo.wow.runtime.archfixture.PassedOnLockSlice
 import me.ahoo.wow.runtime.archfixture.PortSlice
 import me.ahoo.wow.runtime.archfixture.SameFileSlice
+import me.ahoo.wow.runtime.archfixture.SharedHelperSlice
 import me.ahoo.wow.runtime.archfixture.SliceCount
 import me.ahoo.wow.runtime.archfixture.SliceOwner
 import me.ahoo.wow.runtime.archfixture.SlicePort
 import me.ahoo.wow.runtime.archfixture.TalliedSlice
 import me.ahoo.wow.runtime.archfixture.UnrelatedConsumer
+import me.ahoo.wow.runtime.archfixture.ValidatedLockSlice
 import me.ahoo.wow.runtime.archfixture.alpha.Alpha
 import me.ahoo.wow.runtime.archfixture.beta.Beta
 import me.ahoo.wow.runtime.archfixture.entry.Entry
@@ -66,24 +70,30 @@ class RuntimeStructureRulesTest {
         ClassFileImporter().importClasses(
             SliceOwner::class.java,
             SliceOwner.Tally::class.java,
+            SliceOwner.Mapper::class.java,
+            SliceOwner().slicingPort.javaClass,
             SlicePort::class.java,
             SliceCount::class.java,
             SameFileSlice::class.java,
             FriendSlice::class.java,
             DefaultedFriendSlice::class.java,
             OverloadedSlice::class.java,
+            CapturedOwnerSlice::class.java,
             BorrowedMonitorSlice::class.java,
             PassedOnLockSlice::class.java,
             CapturedMonitorSlice::class.java,
             NestedReaderSlice::class.java,
             NestedReaderSlice.Reader::class.java,
+            ValidatedLockSlice::class.java,
             localSlice,
             OwnedMonitorSlice::class.java,
+            SharedHelperSlice::class.java,
             NamedLockSlice::class.java,
             PortSlice::class.java,
             GenericLockSlice::class.java,
             CountedSlice::class.java,
             TalliedSlice::class.java,
+            MappedSlice::class.java,
             UnrelatedConsumer::class.java,
         )
     }
@@ -118,10 +128,12 @@ class RuntimeStructureRulesTest {
                 "FriendSlice",
                 "DefaultedFriendSlice",
                 "OverloadedSlice",
+                "CapturedOwnerSlice",
                 "BorrowedMonitorSlice",
                 "PassedOnLockSlice",
                 "CapturedMonitorSlice",
                 "NestedReaderSlice",
+                "ValidatedLockSlice",
                 localSlice.name.substringAfter("archfixture."),
             )
     }

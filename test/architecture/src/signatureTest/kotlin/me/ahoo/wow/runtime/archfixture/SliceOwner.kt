@@ -16,12 +16,20 @@ package me.ahoo.wow.runtime.archfixture
 /** What a slice may accept in place of its concrete owner. */
 interface SlicePort
 
-/** Constructs every slice of `Slices.kt` but [UnrelatedConsumer], with itself and with a lock only it owns. */
+/**
+ * Constructs every slice of `Slices.kt` but [MappedSlice] and [UnrelatedConsumer], with itself and with a lock only it
+ * owns.
+ */
 class SliceOwner : SlicePort {
     private val gateLock = Any()
 
     /** A collaborator, which constructs no slice. */
     class Tally
+
+    /** Nested here, yet it holds no owner: it constructs [MappedSlice] with the one it is given. */
+    class Mapper {
+        fun map(owner: SliceOwner): MappedSlice = MappedSlice(owner)
+    }
 
     val slices: List<Any> = listOf(
         FriendSlice(this),
@@ -31,8 +39,10 @@ class SliceOwner : SlicePort {
         PassedOnLockSlice(gateLock),
         CapturedMonitorSlice(gateLock),
         NestedReaderSlice(gateLock),
+        ValidatedLockSlice(gateLock),
         localMonitorSlice(gateLock),
         OwnedMonitorSlice(gateLock),
+        SharedHelperSlice(gateLock),
         NamedLockSlice(gateLock),
         PortSlice(this),
         GenericLockSlice(gateLock),
@@ -44,6 +54,11 @@ class SliceOwner : SlicePort {
     /** Allowed, as [inlinedPort] and [sliceCount] are: what captures the owner is no slice of it. */
     val anonymousPort: SlicePort = object : SlicePort {
         override fun toString(): String = slices.toString()
+    }
+
+    /** Allowed itself, but what it constructs is a slice of the owner it holds. */
+    val slicingPort: SlicePort = object : SlicePort {
+        override fun toString(): String = CapturedOwnerSlice(this@SliceOwner).toString()
     }
 
     val inlinedPort: SlicePort = portShowing { slices }

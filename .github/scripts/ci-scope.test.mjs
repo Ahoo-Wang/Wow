@@ -95,6 +95,17 @@ test('a Node script under scripts/ runs the static checks', () => {
   assert.equal(scopes(['scripts/validate_wow_skills.py']).skills, true);
 });
 
+test('the rule of the max-lines ceilings runs the lint of every workspace that uses it', () => {
+  const rule = 'scripts/eslint-max-lines.mjs';
+  // wow-generator's lint, and the eShop web app's, which sdk starts.
+  assert.deepEqual(on([rule]), ['typescript', 'sdk']);
+  assert.equal(scopes([rule]).opsConsole, true);
+  // Its test runs with the CI scripts' on every pull request.
+  const own = 'scripts/eslint-max-lines.test.mjs';
+  assert.deepEqual(on([own]), ['typescript']);
+  assert.equal(scopes([own]).opsConsole, false);
+});
+
 test('lint and format rules run only the static checks and the site build', () => {
   for (const path of ['eslint.config.js', '.prettierrc', '.prettierignore'])
     assert.deepEqual(on([path]), ['typescript', 'docs'], path);

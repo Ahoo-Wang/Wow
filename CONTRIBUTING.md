@@ -90,8 +90,8 @@ Checks already hold module boundaries, compatibility code and internal types on 
 Checks hold main code to 600 code lines, and what is over them only shrinks:
 
 - Detekt `LargeClass` refuses a larger Kotlin class (comments, blank lines and imports aside). `:architecture:test` requires a `// LargeClass: one-lock|one-grammar|one-table — <reason>` comment beside each `@Suppress("LargeClass")` in main code.
-- ESLint `max-lines` refuses a larger TypeScript or workspace script file. `pnpm test:ci-scripts`, once `pnpm install` ran, holds each higher ceiling in an `eslint.config.js` to what its file has.
-- `:architecture:check` freezes the cyclic package edges of `core/runtime`, its dependencies onto `me.ahoo.wow.runtime.node..`, and its constructors that accept a borrowed `Object` monitor or the concrete owner (`this`) that calls them.
+- ESLint `max-lines` refuses a larger TypeScript or workspace script file. Lint holds each higher ceiling in an `eslint.config.js` to what its file has, so it shrinks with the file.
+- `:architecture:check` freezes the cyclic package edges of `core/runtime`, its dependencies onto `me.ahoo.wow.runtime.node..`, and its constructors that take an `Any` their class does not expose, or the concrete owner (`this`) that calls them.
 
 Never split one monitor across files by passing a lock or a concrete owner into a helper slice. When a file has to be split:
 

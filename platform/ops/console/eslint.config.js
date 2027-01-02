@@ -4,6 +4,8 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 import { globalIgnores } from "eslint/config";
+import { builtinRules } from "eslint/use-at-your-own-risk";
+import { codeLineCeilings } from "../../../scripts/eslint-max-lines.mjs";
 
 // The view engine through its public entries only, as the compensation
 // dashboard reaches it: the root, /react, /ui, the router adapter and the CSS
@@ -15,10 +17,6 @@ const engineEntries = (extra) => ({
       message: "Import the view engine from its public entries.",
     },
   ],
-});
-
-const maxCodeLines = (max) => ({
-  "max-lines": ["error", { max, skipBlankLines: true, skipComments: true }],
 });
 
 // Sources over 600 code lines, each at the count it has: a ceiling only shrinks.
@@ -54,19 +52,26 @@ export default tseslint.config([
     rules: { "no-restricted-imports": ["error", engineEntries("|testing")] },
   },
   {
-    files: ["src/**/*.{ts,tsx}"],
+    // Whatever ESLint visits but the tests, and what is generated or vendored.
     ignores: [
+      "e2e/**",
       "src/generated/**",
       "src/components/ui/**",
       "src/**/*.{test,spec,stories}.{ts,tsx}",
       "src/**/testing.{ts,tsx}",
     ],
-    rules: maxCodeLines(600),
+    rules: {
+      "max-lines": [
+        "error",
+        { max: 600, skipBlankLines: true, skipComments: true },
+      ],
+    },
   },
-  ...Object.entries(grandfathered).map(([file, max]) => ({
-    files: [file],
-    rules: maxCodeLines(max),
-  })),
+  ...codeLineCeilings(
+    import.meta.url,
+    builtinRules.get("max-lines"),
+    grandfathered,
+  ),
   {
     files: ["*.config.ts", "e2e/**/*.ts"],
     languageOptions: { globals: globals.node },

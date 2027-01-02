@@ -50,6 +50,8 @@ class LargeClassSuppressionRulesTest {
             """@file:kotlin.Suppress("LargeClass") // $reason""" to true,
             """@Suppress("LargeClass") /* a // b */ // $reason""" to true,
             "// $reason\n\n@Suppress(\"LargeClass\")" to true,
+            "@Suppress(\n    // $reason\n    \"LargeClass\",\n)" to true,
+            "@Suppress(\n    \"LargeClass\",\n) // $reason" to false,
             """@kotlin.Suppress("LargeClass")""" to false,
             """@file:kotlin.Suppress("LargeClass")""" to false,
             """@Suppress("LargeClass") // LargeClass: one-lock -- one monitor""" to false,
@@ -132,8 +134,8 @@ class LargeClassSuppressionRulesTest {
             @Suppress("LargeClass")
             class NotItsOwn
             @Suppress(
-                "LargeClass",
-            ) // LargeClass: one-lock — the closing line counts
+                "LargeClass", // LargeClass: one-lock — the line of the literal counts
+            )
             class MultiLine
             // @Suppress("LargeClass")
             @Suppress("LongMethod")
@@ -142,9 +144,29 @@ class LargeClassSuppressionRulesTest {
         )
         val path = "sample/src/main/kotlin/me/ahoo/wow/sample/Sites.kt"
         LargeClassSuppressionRules.sites(root, listOf(sample)).assert()
-            .containsExactly("$path:1", "$path:3", "$path:4", "$path:6")
+            .containsExactly("$path:1", "$path:3", "$path:4", "$path:7")
         LargeClassSuppressionRules.violations(root, listOf(sample)).map { it.substringBefore(": ") }.assert()
             .containsExactly("$path:1", "$path:4")
+    }
+
+    @Test
+    fun `a grouped file annotation and a Kotlin source beside Java's should need a rationale`(@TempDir root: File) {
+        val sample = WowProject("sample", "sample")
+        root.writeSource(
+            sample.dir,
+            "me/ahoo/wow/sample/Grouped.kt",
+            "@file:[JvmName(\"Queries\") Suppress(\"LargeClass\")]\n\npackage me.ahoo.wow.sample\n",
+        )
+        File(root, "sample/src/main/java/me/ahoo/wow/sample/BesideJava.kt").apply {
+            parentFile.mkdirs()
+            writeText("package me.ahoo.wow.sample\n\n@Suppress(\"LargeClass\")\nclass BesideJava\n")
+        }
+        LargeClassSuppressionRules.scannedFileCount(root, listOf(sample)).assert().isEqualTo(2)
+        LargeClassSuppressionRules.violations(root, listOf(sample)).map { it.substringBefore(": ") }.assert()
+            .containsExactly(
+                "sample/src/main/java/me/ahoo/wow/sample/BesideJava.kt:3",
+                "sample/src/main/kotlin/me/ahoo/wow/sample/Grouped.kt:1",
+            )
     }
 
     private companion object {

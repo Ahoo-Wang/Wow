@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.archfixture
 
+import java.util.Objects
+
 /** Refused: its concrete owner constructs it with itself. */
 class FriendSlice(val owner: SliceOwner)
 
@@ -23,6 +25,9 @@ class DefaultedFriendSlice(val owner: SliceOwner, val limit: Int = 1)
 class OverloadedSlice(val owner: SliceOwner, val limit: Int = 1, val name: String = "") {
     constructor(owner: SliceOwner, limit: Int) : this(owner, limit, "overloaded")
 }
+
+/** Refused: an anonymous object of its owner constructs it with the owner it holds. */
+class CapturedOwnerSlice(val owner: SliceOwner)
 
 /** Refused: it locks on what another class owns, whatever it calls it. */
 class BorrowedMonitorSlice(private val guard: Any) {
@@ -52,6 +57,14 @@ class NestedReaderSlice(private val guard: Any) {
     }
 }
 
+/** Refused: it locks on what it borrows, which a method of another library hands back to it. */
+class ValidatedLockSlice(guard: Any) {
+    private val guard = Objects.requireNonNull(guard)
+    private var reads = 0
+
+    fun read(): Int = synchronized(guard) { ++reads }
+}
+
 /** Refused: a class declared in a function borrows a monitor as any other does. */
 fun localMonitorSlice(external: Any): Any {
     class LocalMonitorSlice(private val guard: Any) {
@@ -69,7 +82,17 @@ class OwnedMonitorSlice(val payload: Any) {
     fun read(): Any = synchronized(lock) { payload }
 }
 
-/** Allowed: a name makes no monitor, and nothing locks on it. */
+/** Allowed: the payload it shows and the lock of its own come from one helper. */
+class SharedHelperSlice(payload: Any?) {
+    val payload: Any = orNew(payload)
+    private val lock = orNew(null)
+
+    fun read(): Any = synchronized(lock) { payload }
+
+    private fun orNew(value: Any?): Any = value ?: Any()
+}
+
+/** Allowed: a name makes no monitor, and the class shows what it accepts. */
 class NamedLockSlice(val lock: Any)
 
 /** Allowed: an interface is a port, not a concrete owner. */
@@ -83,6 +106,9 @@ class CountedSlice(val count: SliceCount?)
 
 /** Allowed: [SliceOwner] constructs it, and not the tally, which only stands in the owner's file. */
 class TalliedSlice(val tally: SliceOwner.Tally)
+
+/** Allowed: [SliceOwner.Mapper], which holds no owner, constructs it with the one it is given. */
+class MappedSlice(val owner: SliceOwner)
 
 /** Allowed: nothing of the owner's file constructs it. */
 class UnrelatedConsumer(val owner: SliceOwner)

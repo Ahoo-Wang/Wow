@@ -17,13 +17,13 @@ import java.io.File
 
 /**
  * Requires every `@Suppress("LargeClass")` in production Kotlin sources to carry an adjacent
- * `// LargeClass: one-lock|one-grammar|one-table — <reason>` rationale comment: on a line the annotation starts or ends
- * on, or alone on the last non-blank line before it.
+ * `// LargeClass: one-lock|one-grammar|one-table — <reason>` rationale comment: on the line of its `"LargeClass"`, or
+ * alone on the last non-blank line before that. The literal is what it looks for, however the annotation is written.
  */
 object LargeClassSuppressionRules {
     val PROJECTS: List<WowProject> = ArchitectureRules.WOW_PROJECTS
 
-    private val SUPPRESS = Regex("""@(?:file:)?(?:kotlin\.)?Suppress\s*\(""")
+    private val LITERAL = Regex("\"LargeClass\"")
     private val RATIONALE = Regex("""^// LargeClass: (?:one-lock|one-grammar|one-table) — \S.*""")
 
     private class Site(val location: String, val explained: Boolean)
@@ -43,8 +43,9 @@ object LargeClassSuppressionRules {
     fun scannedFileCount(repositoryRoot: File, projects: List<WowProject> = PROJECTS): Int =
         sources(repositoryRoot, projects).size
 
+    /** Kotlin compiles the `.kt` files under `src/main/java` too. */
     private fun sources(repositoryRoot: File, projects: List<WowProject>): List<File> = projects
-        .flatMap { File(repositoryRoot, "${it.dir}/src/main/kotlin").walkTopDown() }
+        .flatMap { File(repositoryRoot, "${it.dir}/src/main").walkTopDown() }
         .filter { it.isFile && it.extension == "kt" }
 
     private fun suppressions(repositoryRoot: File, projects: List<WowProject>): List<Site> =
@@ -55,19 +56,15 @@ object LargeClassSuppressionRules {
             .flatMap { (path, raw) -> suppressionsIn(path, Source(raw)) }
 
     private fun suppressionsIn(path: String, source: Source): List<Site> =
-        SUPPRESS.findAll(source.code).mapNotNull { match ->
-            val close = SourceLexer.balanced(source.code, match.range.last, '(', ')')
-            if ("\"LargeClass\"" !in source.commentless.substring(match.range.last, close)) return@mapNotNull null
-            val first = SourceLexer.lineNumber(source.code, match.range.first)
-            val last = SourceLexer.lineNumber(source.code, close)
-            val adjacent = listOfNotNull(source.lines[first - 1], source.lines[last - 1], source.commentBefore(first))
-            Site("$path:$first", adjacent.any { RATIONALE.matches(source.lineComment(it)) })
+        LITERAL.findAll(source.commentless).map { match ->
+            val line = SourceLexer.lineNumber(source.commentless, match.range.first)
+            val adjacent = listOfNotNull(source.lines[line - 1], source.commentBefore(line))
+            Site("$path:$line", adjacent.any { RATIONALE.matches(source.lineComment(it)) })
         }.toList()
 
-    /** A source as written ([raw]), and with its comments, and with its literals too, blanked in place. */
+    /** A source as written ([raw]), and with its comments blanked in place. */
     private class Source(private val raw: String) {
         val commentless: String = SourceLexer.stripCommentsPreserveLines(raw)
-        val code: String = SourceLexer.blankCommentsAndStringsPreserveLines(raw)
 
         /** Where each line is in the text, its line break aside. */
         val lines: List<IntRange> = buildList {

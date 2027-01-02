@@ -42,8 +42,9 @@ export default tseslint.config([
     rules: { "no-restricted-imports": ["error", engineEntries("|testing")] },
   },
   {
-    files: ["src/**/*.{ts,tsx}"],
+    // Whatever ESLint visits but the tests, and what is generated or vendored.
     ignores: [
+      "e2e/**",
       "src/generated/**",
       "src/components/ui/**",
       "src/**/*.{test,spec,stories}.{ts,tsx}",

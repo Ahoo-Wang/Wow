@@ -205,9 +205,6 @@ dependencies {
     "signatureTestImplementation"(libs.archunit.junit5)
     // Reads a class file's Kotlin metadata without loading the class.
     "signatureTestImplementation"(libs.asm)
-    // Follows a monitor through the bytecode of the runtime's methods.
-    "signatureTestImplementation"(libs.asm.analysis)
-    "signatureTestImplementation"(libs.asm.tree)
     "signatureTestImplementation"(libs.kotlin.metadata.jvm)
 }
 
