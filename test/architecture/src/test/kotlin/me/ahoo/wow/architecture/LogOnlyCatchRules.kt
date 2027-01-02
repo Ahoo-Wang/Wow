@@ -186,8 +186,6 @@ object LogOnlyCatchRules {
             AllowedSite(1, RecordedIn.HEALTH, "TopicEntries throws ForeignTopicRecordException, a read outage of the partition"),
         ("$KERNEL_MAIN/Appends.kt" to "settleConflict") to
             AllowedSite(1, RecordedIn.REPLY, "returns null so caller receives CommandOutcome.Unknown"),
-        ("$KERNEL_MAIN/KernelBatch.kt" to "duplicateOf") to
-            AllowedSite(1, RecordedIn.REPLY, "returns null so BatchMember.failedWith answers BatchOutcome.Failed with command failure"),
         ("$KERNEL_MAIN/KernelBatch.kt" to "loadedFirst") to
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "Kernel.execute loads for the command alone and answers its caller"),
         ("$KERNEL_MAIN/KernelBatch.kt" to "isBatchAdmissible") to

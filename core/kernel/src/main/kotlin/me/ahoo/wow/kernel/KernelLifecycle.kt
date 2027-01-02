@@ -56,6 +56,11 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
  * as [FrameworkCodes.COMMAND_INVALID]; all when the schedule is set.
  * `wow.schedule.CancelSchedule` cancels it on a live or deleted aggregate, a no-op when the aggregate keeps no schedule
  * of that key.
+ *
+ * Neither returns its event: each records its change in the attempt's scope ([MetadataScope.set],
+ * [MetadataScope.cancelSchedule]), as `DecideScope.schedule` and `DecideScope.cancelSchedule` do. So an after hook of it
+ * that changes the same key replaces its change, and a stream holds at most one schedule event of a key, after its
+ * other events.
  */
 internal object KernelLifecycle {
     /** Every lifecycle command, enabled on a model unless it says otherwise. */
@@ -84,7 +89,7 @@ internal object KernelLifecycle {
             "${commandType.name} is not a lifecycle command."
         }
         return DecideFunction.Sync(Creation.NONE, onDeleted = commandType == CancelSchedule::class.java) { _, body ->
-            decide((this as MetadataScope).loaded, body, command.ref, classOf)
+            decide(this as MetadataScope, body, command.ref, classOf)
         }
     }
 
@@ -105,16 +110,29 @@ internal object KernelLifecycle {
             name in SYSTEM_EVENTS
 
     /**
-     * The schedule [body] sets on [ref], or why it is rejected ([ScheduledCommands.set]): the aggregate decides no command
-     * type of its name ([classOf]), its rule cannot run, or its command does not read as the class, cannot be written,
-     * or holds what its stored command would lose. Each is the sender's: nothing is stored.
+     * Records in [scope] the schedule [body] sets on [ref], or rejects it ([ScheduledCommands.set]): the aggregate
+     * decides no command type of its name ([classOf]), its rule cannot run, or its command does not read as the class,
+     * cannot be written, or holds what its stored command would lose. Each is the sender's: nothing is stored.
      */
-    private fun scheduled(body: SetSchedule, ref: AggregateRef, classOf: (String) -> Class<*>?): Decision =
+    private fun scheduled(
+        scope: MetadataScope,
+        body: SetSchedule,
+        ref: AggregateRef,
+        classOf: (String) -> Class<*>?,
+    ): Decision =
         when (val stored = ScheduledCommands.set(WowJson.mapper, ref.type, body) { _, name -> classOf(name) }) {
-            is ScheduledCommands.Stored ->
-                Decision.events(ScheduleSet(body.key, body.rule, ref, body.commandType, stored.body))
+            is ScheduledCommands.Stored -> {
+                scope.set(ScheduleSet(body.key, body.rule, ref, body.commandType, stored.body))
+                Decision.NoOp
+            }
             is ScheduledCommands.Refused -> Decision.Rejected(Rejection(stored.code, stored.message))
         }
+
+    /** Records in [scope] the cancellation of the schedule [body] names, when the aggregate keeps it. */
+    private fun cancelled(scope: MetadataScope, body: CancelSchedule): Decision {
+        if (body.key in scope.loaded.schedules) scope.cancelSchedule(body.key)
+        return Decision.NoOp
+    }
 
     /** The events of the groups of [SystemCommandGroups.DECIDED_BY_A_SYSTEM_MODEL], by their system names. */
     private val SYSTEM_EVENTS: Map<String, Class<*>> =
@@ -123,23 +141,26 @@ internal object KernelLifecycle {
     private val SYSTEM_EVENT_NAMES: Map<Class<*>, String> = SYSTEM_EVENTS.entries.associate { (name, type) -> type to name }
 
     /**
-     * Decides lifecycle or schedule command [body] on the metadata of [loaded]. A command that would change nothing is
-     * a no-op; one to a deleted aggregate never gets here unless it restores it or cancels a schedule
+     * Decides lifecycle or schedule command [body] on the metadata of the state [scope] loaded. A command that would
+     * change nothing is a no-op; one to a deleted aggregate never gets here unless it restores it or cancels a schedule
      * ([CancelSchedule]). A `SetSchedule` whose command type the aggregate does not decide ([classOf]), or whose
-     * command it cannot store, is rejected ([scheduled]).
+     * command it cannot store, is rejected ([scheduled]). A schedule command that changes a schedule is a [Decision.NoOp]
+     * too: its change is recorded in [scope], which the stream's schedule events come from.
      */
     fun decide(
-        loaded: CachedState,
+        scope: MetadataScope,
         body: Any,
         ref: AggregateRef,
         classOf: (String) -> Class<*>?,
     ): Decision = when (body) {
-        is SetSchedule -> scheduled(body, ref, classOf)
-        is CancelSchedule -> changeOrNoOp(body.key !in loaded.schedules) { ScheduleCancelled(body.key) }
+        is SetSchedule -> scheduled(scope, body, ref, classOf)
+        is CancelSchedule -> cancelled(scope, body)
         is DeleteAggregate -> Decision.events(AggregateDeleted())
-        is RestoreAggregate -> if (loaded.deleted) Decision.events(AggregateRestored()) else Decision.NoOp
-        is TransferOwner -> changeOrNoOp(loaded.scope.ownerId == body.ownerId) { OwnerTransferred(body.ownerId) }
-        is TransferSpace -> changeOrNoOp(loaded.scope.spaceId == body.spaceId) { SpaceTransferred(body.spaceId) }
+        is RestoreAggregate -> if (scope.loaded.deleted) Decision.events(AggregateRestored()) else Decision.NoOp
+        is TransferOwner ->
+            changeOrNoOp(scope.loaded.scope.ownerId == body.ownerId) { OwnerTransferred(body.ownerId) }
+        is TransferSpace ->
+            changeOrNoOp(scope.loaded.scope.spaceId == body.spaceId) { SpaceTransferred(body.spaceId) }
         else -> throw IllegalArgumentException("${body.javaClass.name} is not a lifecycle command.")
     }
 
@@ -172,9 +193,8 @@ internal object KernelLifecycle {
      * [events], a decision's, without the lifecycle events that change nothing, folded in the list's order over the
      * aggregate's metadata before them ([before]): `AggregateDeleted` on an aggregate already deleted,
      * `AggregateRestored` on one that is not, `OwnerTransferred` to the owner it has, `SpaceTransferred` to its space.
-     * A schedule event changes the metadata the events after it are judged on and is always kept: only the kernel
-     * commits one, and its `CancelSchedule` and the decide scope cancel only a key the aggregate keeps ([Decisions]
-     * refuses one built by hand). Each is judged on the metadata the events before it left,
+     * No schedule event is among them: [Decisions] refuses one a decision returns, and those the attempt's scope
+     * recorded are appended after what is kept here. Each is judged on the metadata the events before it left,
      * so `[AggregateDeleted, AggregateRestored]` on a live aggregate keeps both, and `[AggregateRestored,
      * AggregateDeleted]` keeps the deletion alone. An event that records no change is no event, whichever path produced
      * it: the answer the kernel's own lifecycle commands give (a NoOp), so a decision left with no event appends nothing
@@ -185,7 +205,7 @@ internal object KernelLifecycle {
      * changes anything ([refuseOwnerTransfer]): the event is a bug of the model, never left out in
      * silence.
      *
-     * The same list when nothing is left out. A decision with no lifecycle or schedule event pays one type test per
+     * The same list when nothing is left out. A decision with no lifecycle event pays one type test per
      * event and nothing else: [before] is read only at the first such event, and nothing is allocated or evolved.
      * Inlined so that [before] is no lambda object on the decide path.
      */
@@ -217,12 +237,15 @@ internal object KernelLifecycle {
         return kept ?: events
     }
 
-    /** Whether [event] is one of the events that change the aggregate's metadata ([evolve]). */
+    /**
+     * Whether [event], one a decision returned, changes the aggregate's metadata ([evolve]): a lifecycle event. The
+     * schedule events change it too, but no decision returns one ([changing]).
+     */
     fun isMetadataEvent(event: Any): Boolean =
         event is AggregateDeleted || event is AggregateRestored || event is OwnerTransferred ||
-            event is SpaceTransferred || event is ScheduleCancelled || event is ScheduleSet
+            event is SpaceTransferred
 
-    /** Whether the metadata event [event] would leave [metadata] as it is. A schedule set always changes it. */
+    /** Whether the lifecycle event [event] ([isMetadataEvent]) would leave [metadata] as it is. */
     fun changesNothing(metadata: Metadata, event: Any): Boolean = when (event) {
         is AggregateDeleted -> metadata.deleted
         is AggregateRestored -> !metadata.deleted
@@ -286,8 +309,17 @@ internal object KernelLifecycle {
         val schedules: Map<String, ScheduleRule> = emptyMap(),
     )
 
-    /** What the kernel's decide functions see beside the command: the committed state they decide on. */
+    /**
+     * What the kernel's decide functions see beside the command: the committed state they decide on, and where they
+     * record the schedules they change, the last change of each key being the one its stream commits.
+     */
     interface MetadataScope {
         val loaded: CachedState
+
+        /** Records [event], whose rule and stored command are checked already, as the last change of its key. */
+        fun set(event: ScheduleSet)
+
+        /** Cancels the schedule [key], as `DecideScope.cancelSchedule` does. */
+        fun cancelSchedule(key: String)
     }
 }

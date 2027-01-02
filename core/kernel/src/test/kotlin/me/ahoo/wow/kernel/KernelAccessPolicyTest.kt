@@ -14,10 +14,13 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
@@ -329,7 +332,7 @@ class KernelAccessPolicyTest {
     }
 
     @Test
-    fun `a replay that cannot run decides nothing, and a store's outage, a fatal error or a cancellation is thrown`():
+    fun `a replay that cannot run decides nothing, and a store's outage, a fatal error or the caller's cancellation is thrown`():
         Unit = runTest {
         val replays = ReplayLog(InMemoryEventLog())
         val kernel = Kernel(replays, EventCodec(), policies = { if (it == model.type) policy else null })
@@ -365,9 +368,32 @@ class KernelAccessPolicyTest {
         replays.failure = IllegalStateException("overflown", StackOverflowError("nested"))
         retry().assert().isInstanceOf(CommandOutcome.Unknown::class.java)
         replays.failure = CancellationException("stopped").apply { initCause(OutOfMemoryError("The parent's.")) }
-        runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        (retry() as CommandOutcome.Unknown).cause.assert()
+            .isInstanceOf(CancellationException::class.java).hasMessage("stopped")
         replays.failure = CancellationException("stopped")
-        runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        (retry() as CommandOutcome.Unknown).cause.assert()
+            .isInstanceOf(CancellationException::class.java).hasMessage("stopped")
+        lateinit var cancelledCaller: Job
+        val callerCancelling = object : EventLog by replays {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                if (fromVersion == 1 && toVersion in 2 until Int.MAX_VALUE) {
+                    flow {
+                        cancelledCaller.cancel(CancellationException("caller gone"))
+                        throw CancellationException("replay interrupted")
+                    }
+                } else {
+                    replays.read(ref, fromVersion, toVersion)
+                }
+        }
+        val cancellingKernel =
+            Kernel(callerCancelling, EventCodec(), policies = { if (it == model.type) policy else null })
+        var cancelledOutcome: CommandOutcome? = null
+        cancelledCaller = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            cancelledOutcome = cancellingKernel.execute(model, command(Relocate("b", "hr"), both, requestId = "move"))
+        }
+        cancelledCaller.join()
+        cancelledCaller.isCancelled.assert().isTrue()
+        cancelledOutcome.assert().isNull()
     }
 
     @Test

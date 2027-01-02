@@ -124,7 +124,8 @@ class HandBuiltScheduleEventsTest {
 
     @Test
     fun `an after hook's hand-built schedule event fails the kernel's own SetSchedule too`() = runTest {
-        // The kernel's own decide function of SetSchedule returns its ScheduleSet; a hook after it is the model's code.
+        // The kernel's own decide function of SetSchedule records its ScheduleSet in the scope and returns none; a hook
+        // after it is the model's code, held to the same rule.
         val (kernel, log) = opened()
         val body = JsonNodeFactory.instance.objectNode().put("how", "later")
         val schedule = SetSchedule.of("pong", ScheduleRule.after(1.minutes), "test.desk.Plan", body)

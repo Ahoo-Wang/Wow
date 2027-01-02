@@ -69,14 +69,10 @@ sealed interface BatchOutcome {
  * decided on the state the ones before it left ([membersOf]), and their streams appended together and settled in order
  * ([commitBatch]).
  *
- * Each command's execution is observed as a command alone's is, in its caller's trace ([executing]): from the start of
- * its decision in the batch to its outcome, its decision and its stream's append the execution's own stages. The batch
- * ends those observations for each command it settles. A command it hands back to its lane ([BatchOutcome.Again]) is
- * decided again, and observed by the run that settles it: the batch drops its observations without ending them, and
- * observes nothing of a decision it did not keep (one that appends nothing, or fails). A command handed back once its
- * stream was decided, behind a stream that did not commit, leaves that decision's observation ended and its
- * execution's dropped: a tracer exports that decision's span without its parent. The first command's execution is
- * [Kernel.executeBatch]'s, which goes on observing it when it runs the command again alone.
+ * Each command is observed in its caller's trace ([executing]) from its decision (or batch start for the first) to its
+ * outcome. Settled commands end their observations; commands handed back ([BatchOutcome.Again]) drop execution
+ * observations unended so the settling run observes them (an already-decided stream behind a failed prefix leaves only
+ * its decision span ended; [Kernel.executeBatch] keeps the first command's observation when running it alone).
  */
 internal class Batching(
     private val log: EventLog,
@@ -91,10 +87,8 @@ internal class Batching(
 ) {
     /**
      * The batch [queued] starts, into [members]: the stream of each command it takes, decided in order on the state the
-     * ones before it left. Empty when the first command cannot start one: its state, if loaded, is cached again
-     * unchanged; or when its state's load fails as [loadedFirst] says, so that it runs alone, whose load failure is
-     * answered after a lookup of its request, as [Kernel.execute] answers it (#9791). When it throws, [members] holds
-     * the members decided, which [abandon] compensates.
+     * ones before it left. Empty when the first command cannot start one (its state, if loaded, cached again unchanged)
+     * or its load fails as [loadedFirst] says (#9791, #10696). When it throws, [abandon] compensates [members].
      */
     internal suspend fun <S : Any> membersOf(
         model: AggregateModel<S>,
@@ -115,7 +109,7 @@ internal class Batching(
             val requests = checks.of(model, decider, command, commandType, lease)
             val reach = requests.reach
             if (!joins(requests, command)) break
-            val current = state ?: (loadedFirst(model, requests) ?: break).also {
+            val current = state ?: (loadedFirst(model, requests, leading, members) ?: break).also {
                 state = it
                 caching = requests.caching
             }
@@ -134,18 +128,27 @@ internal class Batching(
     }
 
     /**
-     * The first command's state, loaded for [requests]; null when the load fails, but for want of the store or of time
-     * ([DecideTimeoutException], #10696), thrown as [Kernel.execute] throws them, a cancellation or a fatal error.
+     * The first command's state, loaded for [requests]; null when the load fails, so that the command runs alone,
+     * except on [StorageUnavailableException], cancellation, fatal error, or [DecideTimeoutException] (#10696, settled
+     * via [RequestCheck.loadFailed] into [BatchMembers.leadingOutcome] with [leading] ended, or thrown without reload).
      */
     @Suppress("TooGenericExceptionCaught") // Answered by the command alone, after its request's lookup.
-    private suspend fun <S : Any> loadedFirst(model: AggregateModel<S>, requests: RequestCheck): CachedState? = try {
+    private suspend fun <S : Any> loadedFirst(
+        model: AggregateModel<S>,
+        requests: RequestCheck,
+        leading: Observation,
+        members: BatchMembers,
+    ): CachedState? = try {
         source.load(model, requests)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (unavailable: StorageUnavailableException) {
         throw unavailable
     } catch (slow: DecideTimeoutException) {
-        requests.loadFailed(slow) // Throws it, so the slow load is not made again alone, unless the request committed.
+        val outcome = leading.within { requests.loadFailed(slow) }
+        leading.outcome(outcome.observedName)
+        leading.end()
+        members.leadingOutcome = outcome
         null
     } catch (failure: Throwable) {
         Fatals.fatalIn(failure)?.let { throw it }
@@ -478,22 +481,21 @@ private suspend fun BatchMember.failedWith(
  * batch is appended and settled whatever its callers' cancellation, so once one lookup fails (the store does not
  * answer) none more is sent: each later command is answered [CommandOutcome.Unknown] with that lookup's failure (or
  * fails with it when it is a [StorageUnavailableException]), and a failed batch holds its aggregate for one lookup's
- * failure, not one per command. A lookup the backend cancels (no caller can cancel it here) is no answer: that command
- * and every later one fail with their own failure, as before, with no more lookups.
+ * failure, not one per command. A lookup the backend cancels (no caller can cancel it here) is such a failure: it says
+ * nothing of the request, so that command and every later one are answered [CommandOutcome.Unknown] with the
+ * cancellation, never failed as if they had committed nothing.
  *
  * The failure of a command that is not alone in its batch is not attached to a lookup's, which the later ones share: no
  * member's answer carries another member's cause (#8159).
  */
 private class FailedLookups {
     private var failed: Throwable? = null
-    private var cancelled = false
 
     /**
-     * [RequestCheck.failedDuplicate] of [requests] for [failure]; once a lookup failed, [CommandOutcome.Unknown] of
-     * that failure (or rethrown if [StorageUnavailableException]); once one was cancelled, null, with no lookup.
+     * [RequestCheck.failedDuplicate] of [requests] for [failure]; once a lookup failed, or its backend cancelled it,
+     * [CommandOutcome.Unknown] of that failure (or rethrown if [StorageUnavailableException]), with no lookup.
      */
     suspend fun duplicateOf(requests: RequestCheck, failure: Throwable, alone: Boolean): CommandOutcome? {
-        if (cancelled) return null
         failed?.let { cached ->
             if (cached is StorageUnavailableException) throw cached
             return CommandOutcome.Unknown(cached)
@@ -505,12 +507,6 @@ private class FailedLookups {
                     failed = outcome.cause
                 }
             }
-        } catch (backend: CancellationException) {
-            cancelled = true
-            logger.debug(FailureReasons.DEFAULT.forLog(backend)) {
-                "A lookup of ${requests.ref}'s failed batch was cancelled by its backend."
-            }
-            null
         } catch (
             @Suppress("TooGenericExceptionCaught") // Remembered (StorageUnavailableException), then thrown unchanged.
             lookupFailure: Throwable,
@@ -586,6 +582,9 @@ internal class BatchMembers {
 
     /** Whether a command failed deciding after the state was taken: it may have evolved it part way. */
     var tainted = false
+
+    /** Settled outcome of the leading command after a load timeout, its observation ended; null otherwise. */
+    var leadingOutcome: CommandOutcome? = null
 }
 
 /** One command of a batch, decided: its stream, the state after it, and the observation of its execution. */

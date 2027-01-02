@@ -48,6 +48,9 @@ class KernelBatchFailedRetryTest {
     /** A failure of a decision that is not a refusal (not exactly IllegalStateException/IllegalArgumentException). */
     class DecideFailure(message: String) : RuntimeException(message)
 
+    /** A backend's cancellation, not copyable: coroutines' stack-trace recovery keeps its identity as it leaves a lookup. */
+    private class BackendCancelled(val code: Int, message: String) : CancellationException(message)
+
     /** Runs as each Add is decided, with its amount: throws to fail the decision. */
     private var deciding: (Int) -> Unit = {}
 
@@ -270,15 +273,17 @@ class KernelBatchFailedRetryTest {
     }
 
     @Test
-    fun `a lookup its backend cancels is no answer, and every member fails with the append's failure, as before`() =
+    fun `a lookup its backend cancels sends no more lookups, and answers every member unknown`() =
         runTest {
             retried()
             val failure = IOException("unreachable")
+            val cancelled = BackendCancelled(1, "The backend cancelled the lookup.")
             log.appending = unwritten(failure)
-            log.lookupFailure = CancellationException("The backend cancelled the lookup.")
+            log.lookupFailure = cancelled
             val outcomes = batch(queued(Add(1), "retry"), queued(Add(2)), queued(Add(3)))
             outcomes.size.assert().isEqualTo(3)
-            outcomes.forEach { (it as BatchOutcome.Failed).failure.assert().isSameAs(failure) }
+            outcomes.forEach { (it.outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(cancelled) }
+            cancelled.suppressed.toList().assert().isEmpty()
             log.lookups.assert().isEqualTo(1)
             undone.assert().containsExactly(1, 2, 3)
         }

@@ -47,9 +47,11 @@ import kotlin.coroutines.CoroutineContext
  * before it, and the attempt's compensations run.
  *
  * None of them returns a schedule event (`wow.schedule.ScheduleSet`, `ScheduleCancelled`), in a decision or in a
- * rejection: only the kernel commits one, from [DecideScope.schedule] and [DecideScope.cancelSchedule], which check the
- * rule and the command it stores, or from its own decide function of `SetSchedule` and `CancelSchedule`. One built by
- * hand fails the command as the model's bug ([UndeclaredEventException]), naming the call to use (#7670).
+ * rejection: only the kernel commits one, the last change of each key the attempt's scope recorded
+ * ([AttemptScope.scheduleEvents]), from [DecideScope.schedule] and [DecideScope.cancelSchedule], which check the rule
+ * and the command it stores, or from the kernel's own decide function of `SetSchedule` and `CancelSchedule`, which
+ * records its change there too and returns none ([KernelLifecycle.decide]). One built by hand fails the command as the
+ * model's bug ([UndeclaredEventException]), naming the call to use (#7670).
  *
  * A function that ends with a cancellation of its own while its caller still waits, a call it bounded with
  * `withTimeout` that did not answer in time, a statement a store stopped at its time limit, or a query that ran out of
@@ -80,11 +82,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
             }
         }
         foreignLifecycle(model, body, decided)
-        // The kernel's own decide function of a schedule command returns one: a model decides neither `SetSchedule`
-        // nor `CancelSchedule` itself (AggregateModelBuilder). Its after hooks are held to the rule as any are.
-        if (body.javaClass !in KernelLifecycle.SCHEDULE_COMMANDS) {
-            scheduledByHand(model, body, decided, "decide function", rejected = false)
-        }
+        scheduledByHand(model, body, decided, "decide function", rejected = false)
         declared(model, body, decided, decider.produces, "decide function")
         val afters = model.afterFunctions(body.javaClass)
         if (afters.isEmpty()) {

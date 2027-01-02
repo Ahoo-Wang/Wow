@@ -253,10 +253,11 @@ class Kernel(
 
     /**
      * Executes [queued], commands of one aggregate in arrival order, deciding each on the state the ones before it left
-     * and appending their streams with one [EventLog.appendAll]: the aggregate's commands are
-     * committed together instead of one append each. Each command's outcome is what [execute] would have given it.
+     * and appending their streams with one [EventLog.appendAll]. Each command's outcome is what [execute] would have
+     * given it.
      *
-     * The first command always runs, alone through [execute] when it cannot start a batch. A batch takes the commands
+     * The first command runs alone through [execute] when it cannot start a batch, unless its state's load ran out of
+     * time (answered directly by its request lookup, later commands [BatchOutcome.Again]). A batch takes the commands
      * after it while each one is pure (its decide function and after hooks do no I/O, so deciding it again costs
      * nothing), is not sent for a schedule, is not among the aggregate's recent requests or the batch's own, and
      * appends a stream; it ends before the first that is not, which is [BatchOutcome.Again]: the lane runs it next,
@@ -293,18 +294,15 @@ class Kernel(
         val ref = first.command.ref
         require(queued.all { it.command.ref == ref }) { "A batch holds the commands of one aggregate." }
         requireExecutable(model, first.command)
-        // The first command's execution, observed from here to its outcome, whether the batch settles it or it runs
-        // alone.
+        // Observed from here to its outcome, whether settled by the batch or run alone.
         val leading = batching.executing(first, observedTypeOf(model, first.command))
         val members = BatchMembers()
         try {
-            // Without recent requests every request id is looked up first: each command runs alone.
             if (recentRequests > 0) batching.membersOf(model, queued, appending, leading, members)
         } catch (
             @Suppress("TooGenericExceptionCaught") // The first command fails with it, as execute fails it; rethrown.
             failure: Throwable,
         ) {
-            // Abandoned before its append: every command it decided is compensated first.
             try {
                 batching.abandon(members, failure)
             } finally {
@@ -312,13 +310,14 @@ class Kernel(
             }
             throw failure
         }
+        members.leadingOutcome?.let { settled ->
+            return listOf(BatchOutcome.Done(settled)) + List(queued.size - 1) { BatchOutcome.Again }
+        }
         if (members.streams.isEmpty()) {
             return listOf(alone(model, first, appending, leading, bound)) + List(queued.size - 1) { BatchOutcome.Again }
         }
         val outcomes = batching.commitBatch(members) + List(queued.size - members.streams.size) { BatchOutcome.Again }
-        // The first stream did not commit and is decided again: alone, within execute's attempts, so the lane always
-        // makes progress.
-        // A command that failed deciding may have evolved the state part way: it is dropped, and reloaded.
+        // If the first stream did not commit, run it alone within execute's attempts; drop any tainted partial state.
         if (members.tainted) states.take(ref)
         return if (outcomes.first() is BatchOutcome.Again) {
             listOf(alone(model, first, appending, leading, bound)) + outcomes.drop(1)

@@ -112,15 +112,27 @@ object ScheduleSlots {
     }
 
     /**
-     * Why [rule], the rule of the schedule [key], cannot run: a cron rule whose expression or time zone cannot be read,
-     * or that names no time that ever comes ([requireFires]); null when it can. The rule of a schedule that comes in
-     * new is checked by it where it is set, never a rule already stored.
+     * Why no schedule is kept under [key]: it is blank, or holds an unpaired UTF-16 surrogate; null when one may be. An
+     * unpaired surrogate is refused where the schedule is set, not once its commit is made: no timer is made of it
+     * ([Timer.key]), so its schedule would never fire.
+     */
+    @JvmStatic
+    fun keyProblemOf(key: String): String? = when {
+        key.isBlank() -> "A schedule needs a key."
+        AggregateIds.hasLoneSurrogate(key) ->
+            "A schedule's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
+
+        else -> null
+    }
+
+    /**
+     * Why the schedule [key] cannot be set to run by [rule]: its key names none ([keyProblemOf]), or its rule is a cron
+     * rule whose expression or time zone cannot be read, or that names no time that ever comes ([requireFires]); null
+     * when it can. A schedule that comes in new is checked by it where it is set, never one already stored.
      */
     @JvmStatic
     fun problemOf(key: String, rule: ScheduleRule): String? {
-        if (AggregateIds.hasLoneSurrogate(key)) {
-            return "A schedule's key holds an unpaired UTF-16 surrogate, which is not valid UTF-8."
-        }
+        keyProblemOf(key)?.let { return it }
         if (rule !is ScheduleRule.Cron) return null
         return try {
             requireFires(rule)

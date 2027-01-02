@@ -27,6 +27,7 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.lifecycle.AggregateDeleted
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -41,12 +42,14 @@ import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.Timers
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.JsonNodeFactory
@@ -414,6 +417,151 @@ class KernelScheduleTest {
         // A key the aggregate does not keep: nothing to cancel.
         send(CancelSchedule("ping")).assert().isInstanceOf(CommandOutcome.Unchanged::class.java)
         model.findCommandType(Schedules.SET_SCHEDULE)?.type.assert().isEqualTo(SetSchedule::class.java)
+    }
+
+    private fun hookedScheduleModel(afterAction: () -> String): AggregateModel<Order> =
+        aggregate<Order>("test", "order") {
+            initial { Order(it.id) }
+            decide<Place>(Creation.REQUIRED) { _, _ -> Decision.events(Placed(0)) }
+            decide<CancelOrder> { _, _ -> Decision.NoOp }
+            after(include = setOf(SetSchedule::class.java, CancelSchedule::class.java)) { _, body ->
+                when (afterAction()) {
+                    "reschedule" -> {
+                        schedule((body as SetSchedule).key, ScheduleRule.At(NOW + 90), CancelOrder("rescheduled"))
+                        emptyList()
+                    }
+                    "cancel-existing" -> {
+                        cancelSchedule((body as SetSchedule).key)
+                        emptyList()
+                    }
+                    "restore-cancelled" -> {
+                        schedule((body as CancelSchedule).key, ScheduleRule.At(NOW + 120), CancelOrder("restored"))
+                        emptyList()
+                    }
+                    "delete-and-keep" -> listOf(AggregateDeleted())
+                    else -> emptyList()
+                }
+            }
+            evolve<Placed> { }
+        }
+
+    private suspend fun applyStreamToTimers(timerStore: InMemoryTimerStore, stream: EventStreamRecord) {
+        if (stream.events.any { it.name == Lifecycle.AGGREGATE_DELETED }) {
+            timerStore.cancelAll(stream.ref, stream.version - 1)
+        }
+        stream.events.forEach { record ->
+            when (record.name) {
+                Schedules.SCHEDULE_SET -> {
+                    val decoded = WowJson.mapper.readValue(record.body, ScheduleSet::class.java)
+                    timerStore.put(ScheduleSlots.timerOf(stream, decoded, 1))
+                }
+                Schedules.SCHEDULE_CANCELLED -> {
+                    val decoded = WowJson.mapper.readValue(record.body, ScheduleCancelled::class.java)
+                    timerStore.cancel(stream.ref, decoded.key, stream.version)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an after hook rescheduling the key of a SetSchedule or CancelSchedule commits one event, matching TimerStore`():
+        Unit = runTest {
+        var afterAction = ""
+        val hooked = hookedScheduleModel { afterAction }
+        val hookedKernel = Kernel(InMemoryEventLog(partitions = 1), clock = { NOW })
+        val timerStore = InMemoryTimerStore()
+        val placed = hookedKernel.execute(hooked, Command("c-0", "r-0", ref, Place())) as CommandOutcome.Committed
+        applyStreamToTimers(timerStore, placed.stream)
+
+        afterAction = "reschedule"
+        val setPing = SetSchedule(
+            "ping",
+            ScheduleRule.At(NOW + 10),
+            "test.order.CancelOrder",
+            commandOf("reason" to "initial"),
+        )
+        val rescheduled = hookedKernel.execute(hooked, Command("c-1", "r-1", ref, setPing)) as CommandOutcome.Committed
+        applyStreamToTimers(timerStore, rescheduled.stream)
+        val expectedRescheduled = ScheduleSet(
+            "ping",
+            ScheduleRule.At(NOW + 90),
+            ref,
+            "test.order.CancelOrder",
+            commandOf("reason" to "rescheduled"),
+        )
+        rescheduled.stream.events.map { codec.decode(hooked, it) }.assert().containsExactly(expectedRescheduled)
+        rescheduled.schedules["ping"].assert().isEqualTo(ScheduleRule.At(NOW + 90))
+        timerStore.find(ref, "ping")?.rule.assert().isEqualTo(rescheduled.schedules["ping"])
+
+        afterAction = "restore-cancelled"
+        val restored = hookedKernel.execute(
+            hooked,
+            Command("c-2", "r-2", ref, CancelSchedule("ping")),
+        ) as CommandOutcome.Committed
+        applyStreamToTimers(timerStore, restored.stream)
+        val expectedRestored = ScheduleSet(
+            "ping",
+            ScheduleRule.At(NOW + 120),
+            ref,
+            "test.order.CancelOrder",
+            commandOf("reason" to "restored"),
+        )
+        restored.stream.events.map { codec.decode(hooked, it) }.assert().containsExactly(expectedRestored)
+        timerStore.find(ref, "ping")?.rule.assert().isEqualTo(restored.schedules["ping"])
+
+        afterAction = "cancel-existing"
+        val cancelledExisting = hookedKernel.execute(
+            hooked,
+            Command("c-3", "r-3", ref, setPing),
+        ) as CommandOutcome.Committed
+        applyStreamToTimers(timerStore, cancelledExisting.stream)
+        cancelledExisting.stream.events.map { codec.decode(hooked, it) }.assert()
+            .containsExactly(ScheduleCancelled("ping"))
+        cancelledExisting.schedules.assert().isEmpty()
+        timerStore.find(ref, "ping")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
+    }
+
+    @Test
+    fun `an after hook deleting the aggregate on a SetSchedule precedes ScheduleSet and keeps the schedule`(): Unit =
+        runTest {
+            val hooked = hookedScheduleModel { "delete-and-keep" }
+            val hookedKernel = Kernel(InMemoryEventLog(partitions = 1), clock = { NOW })
+            val timerStore = InMemoryTimerStore()
+            val placed = hookedKernel.execute(hooked, Command("c-0", "r-0", ref, Place())) as CommandOutcome.Committed
+            applyStreamToTimers(timerStore, placed.stream)
+            val cleanupSet = SetSchedule(
+                "cleanup",
+                ScheduleRule.At(NOW + 500),
+                "test.order.CancelOrder",
+                commandOf("reason" to "purge"),
+            )
+            val deletedWithCleanup = hookedKernel.execute(
+                hooked,
+                Command("c-1", "r-1", ref, cleanupSet),
+            ) as CommandOutcome.Committed
+            applyStreamToTimers(timerStore, deletedWithCleanup.stream)
+            deletedWithCleanup.stream.events.map { it.name }.assert()
+                .containsExactly(Lifecycle.AGGREGATE_DELETED, Schedules.SCHEDULE_SET)
+            deletedWithCleanup.schedules.assert().isEqualTo(mapOf("cleanup" to ScheduleRule.At(NOW + 500)))
+            timerStore.find(ref, "cleanup")?.status.assert().isEqualTo(TimerStatus.PENDING)
+            timerStore.find(ref, "cleanup")?.rule.assert().isEqualTo(deletedWithCleanup.schedules["cleanup"])
+        }
+
+    @Test
+    fun `a SetSchedule whose newly set key an after hook cancels leaves the aggregate unchanged`(): Unit = runTest {
+        val hooked = hookedScheduleModel { "cancel-existing" }
+        val hookedLog = InMemoryEventLog(partitions = 1)
+        val hookedKernel = Kernel(hookedLog, clock = { NOW })
+        hookedKernel.execute(hooked, Command("c-0", "r-0", ref, Place())) as CommandOutcome.Committed
+        val set = SetSchedule(
+            "ephemeral",
+            ScheduleRule.At(NOW + 10),
+            "test.order.CancelOrder",
+            commandOf("reason" to "noop"),
+        )
+        val outcome = hookedKernel.execute(hooked, Command("c-1", "r-1", ref, set))
+        outcome.assert().isEqualTo(CommandOutcome.Unchanged(1))
+        hookedLog.read(ref).toList().size.assert().isEqualTo(1)
     }
 
     @Test
