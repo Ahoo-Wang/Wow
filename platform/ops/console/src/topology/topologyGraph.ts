@@ -11,6 +11,14 @@
  * limitations under the License.
  */
 
+import {
+  Graph,
+  layout as dagreLayout,
+  type EdgeLabel,
+  type GraphLabel,
+  type NodeLabel,
+  type Point as DagrePoint,
+} from "@dagrejs/dagre";
 import type { TopologyContext, TopologyState } from "@/generated/index.ts";
 import {
   parseFullRef,
@@ -567,202 +575,133 @@ export function estimateL1CardHeight(rec: TopologyRecord, dense = false): number
   return headerH + (dense ? 14 : 20) + aggHeaderH + aggRowsH + 8 + procH + 12;
 }
 
-function splitBalancedColumns(
-  items: readonly TopologyRecord[],
-  maxPerCol: number,
-): TopologyRecord[][] {
-  if (items.length === 0) return [];
-  if (items.length <= maxPerCol) return [[...items]];
-  const colCount = Math.ceil(items.length / maxPerCol);
-  const cols: TopologyRecord[][] = Array.from({ length: colCount }, () => []);
-  const perCol = Math.ceil(items.length / colCount);
-  items.forEach((item, idx) => {
-    cols[Math.min(colCount - 1, Math.floor(idx / perCol))].push(item);
-  });
-  return cols.filter((c) => c.length > 0);
+export interface L1Layout {
+  positions: Record<string, L1Position>;
+  edges: Record<string, L1EdgeGeometry>;
+  width: number;
+  height: number;
 }
 
-/** Computes a balanced widescreen multi-column left-to-right layout for small and large bounded context graphs. */
+/** Converts Dagre's routed polyline waypoints into a smooth SVG curve and label anchor. */
+function routeEdgePoints(
+  points: readonly DagrePoint[],
+  labelX?: number,
+  labelY?: number,
+): L1EdgeGeometry {
+  if (points.length === 0) return { d: "", mx: 0, my: 0 };
+  if (points.length === 1) {
+    return {
+      d: `M ${points[0].x} ${points[0].y}`,
+      mx: points[0].x,
+      my: points[0].y,
+    };
+  }
+  const parts = [`M ${points[0].x} ${points[0].y}`];
+  if (points.length === 2) {
+    parts.push(`L ${points[1].x} ${points[1].y}`);
+  } else {
+    for (let i = 1; i < points.length - 2; i++) {
+      const curr = points[i];
+      const next = points[i + 1];
+      parts.push(
+        `Q ${curr.x} ${curr.y}, ${(curr.x + next.x) / 2} ${(curr.y + next.y) / 2}`,
+      );
+    }
+    const ctrl = points[points.length - 2];
+    const end = points[points.length - 1];
+    parts.push(`Q ${ctrl.x} ${ctrl.y}, ${end.x} ${end.y}`);
+  }
+  const mid = points[Math.floor(points.length / 2)];
+  return {
+    d: parts.join(" "),
+    mx: labelX !== undefined && Number.isFinite(labelX) ? labelX : mid.x,
+    my: labelY !== undefined && Number.isFinite(labelY) ? labelY : mid.y,
+  };
+}
+
+/** Computes a left-to-right layered graph layout and routed edge paths via Dagre. */
 export function layoutL1(
   records: readonly TopologyRecord[],
   grouped: readonly GroupedCrossLink[],
   measuredHeights?: Readonly<Record<string, number>>,
-): { positions: Record<string, L1Position>; width: number; height: number } {
-  const inDegree = new Map<string, number>();
-  const outDegree = new Map<string, number>();
-  const adj = new Map<string, Set<string>>();
+): L1Layout {
+  if (records.length === 0) {
+    return { positions: {}, edges: {}, width: 720, height: 420 };
+  }
 
-  for (const r of records) {
-    inDegree.set(r.name, 0);
-    outDegree.set(r.name, 0);
-    adj.set(r.name, new Set());
+  const dense = records.length > 6;
+  const colWidth = dense ? 264 : 300;
+  const graph = new Graph<GraphLabel, NodeLabel, EdgeLabel>({
+    multigraph: true,
+  });
+  graph.setGraph({
+    rankdir: "LR",
+    acyclicer: "greedy",
+    ranksep: dense ? 96 : 140,
+    nodesep: dense ? 20 : 28,
+    edgesep: dense ? 20 : 28,
+    marginx: dense ? 24 : 36,
+    marginy: dense ? 18 : 32,
+  });
+  graph.setDefaultEdgeLabel(() => ({}));
+
+  const known = new Set<string>();
+  for (const rec of records) {
+    known.add(rec.name);
+    const measured = measuredHeights?.[rec.name];
+    const h =
+      measured && measured > 0 ? measured : estimateL1CardHeight(rec, dense);
+    graph.setNode(rec.name, { width: colWidth, height: h });
   }
 
   for (const g of grouped) {
-    if (g.protocol === "receipt") continue;
     if (g.fromContext === g.toContext) continue;
-    if (!adj.get(g.fromContext)?.has(g.toContext)) {
-      adj.get(g.fromContext)?.add(g.toContext);
-      outDegree.set(g.fromContext, (outDegree.get(g.fromContext) ?? 0) + 1);
-      inDegree.set(g.toContext, (inDegree.get(g.toContext) ?? 0) + 1);
-    }
+    if (!known.has(g.fromContext) || !known.has(g.toContext)) continue;
+    graph.setEdge(
+      g.fromContext,
+      g.toContext,
+      {
+        width: 110,
+        height: 24,
+        labelpos: "c",
+        weight: g.protocol === "receipt" ? 1 : 2,
+      },
+      g.id,
+    );
   }
 
-  // Assign directional tiers: pure sources/isolated left, hubs middle, sinks right
-  const sources: TopologyRecord[] = [];
-  const hubs: TopologyRecord[] = [];
-  const sinks: TopologyRecord[] = [];
-  for (const r of records) {
-    const incoming = inDegree.get(r.name) ?? 0;
-    const outgoing = outDegree.get(r.name) ?? 0;
-    if (incoming === 0 && outgoing > 0) {
-      sources.push(r);
-    } else if (incoming > 0 && outgoing > 0) {
-      hubs.push(r);
-    } else if (incoming > 0 && outgoing === 0) {
-      sinks.push(r);
-    } else {
-      sources.push(r);
-    }
-  }
-
-  // Order hubs by net outbound flow so upstream-heavy hubs sit further left than downstream-heavy hubs.
-  hubs.sort((a, b) => {
-    const netA = (outDegree.get(a.name) ?? 0) - (inDegree.get(a.name) ?? 0);
-    const netB = (outDegree.get(b.name) ?? 0) - (inDegree.get(b.name) ?? 0);
-    if (netA !== netB) return netB - netA;
-    const degA = (outDegree.get(a.name) ?? 0) + (inDegree.get(a.name) ?? 0);
-    const degB = (outDegree.get(b.name) ?? 0) + (inDegree.get(b.name) ?? 0);
-    if (degA !== degB) return degB - degA;
-    return a.name.localeCompare(b.name);
-  });
-
-  // Prefer a widescreen 3-to-4-row layout for large graphs so everything fits in a single screen with minimal vertical scroll.
-  const dense = records.length > 6;
-  const maxPerCol = !dense ? 6 : records.length <= 12 ? 3 : 4;
-  const nonEmpty: TopologyRecord[][] = [
-    ...splitBalancedColumns(sources, maxPerCol),
-    ...splitBalancedColumns(hubs, maxPerCol),
-    ...splitBalancedColumns(sinks, maxPerCol),
-  ];
-
-  const colWidth = dense ? 264 : 300;
-  const colGap = dense ? 110 : 170;
-  const rowGap = dense ? 16 : 24;
-  const padX = dense ? 24 : 36;
-  const padY = dense ? 18 : 32;
-
-  const colIndexOf = new Map<string, number>();
-  const cardHeightOf = new Map<string, number>();
-  const colHeights = nonEmpty.map((col, colIdx) => {
-    let sum = 0;
-    col.forEach((rec, rowIdx) => {
-      colIndexOf.set(rec.name, colIdx);
-      const measured = measuredHeights?.[rec.name];
-      const h = measured && measured > 0 ? measured : estimateL1CardHeight(rec, dense);
-      cardHeightOf.set(rec.name, h);
-      sum += h + (rowIdx > 0 ? rowGap : 0);
-    });
-    return sum;
-  });
-
-  const maxColHeight = colHeights.reduce((m, h) => Math.max(m, h), 0);
-  const totalHeight = Math.max(420, padY * 2 + maxColHeight);
+  dagreLayout(graph);
 
   const positions: Record<string, L1Position> = {};
-  nonEmpty.forEach((col, colIdx) => {
-    const x = padX + colIdx * (colWidth + colGap);
-    const colH = colHeights[colIdx];
-    const centeredOffset = Math.min(80, Math.max(0, Math.round((totalHeight - colH) / 2) - padY));
-    let curY = padY + centeredOffset;
-    col.forEach((rec) => {
-      const h = cardHeightOf.get(rec.name) ?? estimateL1CardHeight(rec, dense);
-      positions[rec.name] = { x, y: curY, w: colWidth, h };
-      curY += h + rowGap;
-    });
-  });
-
-  const lastColIdx = nonEmpty.length - 1;
-  const hasSameColInLast =
-    lastColIdx >= 0 &&
-    grouped.some(
-      (g) =>
-        g.fromContext !== g.toContext &&
-        colIndexOf.get(g.fromContext) === lastColIdx &&
-        colIndexOf.get(g.toContext) === lastColIdx,
-    );
-  const padRight = hasSameColInLast ? (dense ? 140 : 200) : padX;
-
-  const width = Math.max(
-    720,
-    padX +
-      padRight +
-      nonEmpty.length * colWidth +
-      Math.max(0, nonEmpty.length - 1) * colGap,
-  );
-  return { positions, width, height: totalHeight };
-}
-
-type Point = readonly [x: number, y: number];
-
-/** The cubic curve through its two ends and two controls, and the point halfway along it, where the edge's pill sits. */
-function cubicEdge(
-  [x1, y1]: Point,
-  [cx1, cy1]: Point,
-  [cx2, cy2]: Point,
-  [x2, y2]: Point,
-): L1EdgeGeometry {
-  return {
-    d: `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`,
-    mx: 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2,
-    my: 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2,
-  };
-}
-
-/** Routes an L1 cross-context edge; same-column edges loop on the right side with staggered lanes instead of cutting across cards. */
-export function computeL1EdgePath(
-  from: L1Position,
-  to: L1Position,
-  idx: number,
-  bucketLength: number,
-  sameColLane: number = idx,
-): L1EdgeGeometry {
-  const centerOffset = idx - (bucketLength - 1) / 2;
-
-  if (Math.abs(from.x - to.x) < 1) {
-    const x1 = from.x + from.w;
-    const x2 = to.x + to.w;
-    const clampY = (box: L1Position, y: number) =>
-      Math.min(box.y + box.h - 14, Math.max(box.y + 14, y));
-    const laneSlot = sameColLane % 7;
-    const y1 = clampY(from, from.y + from.h * 0.5 + centerOffset * 14);
-    const y2 = clampY(to, to.y + to.h * 0.5 + centerOffset * 14);
-    const bulge = 46 + laneSlot * 18;
-    const yShift = centerOffset * 28;
-    return cubicEdge(
-      [x1, y1],
-      [x1 + bulge, y1 + yShift],
-      [x2 + bulge, y2 + yShift],
-      [x2, y2],
-    );
+  for (const rec of records) {
+    const node = graph.node(rec.name);
+    if (!node || node.x === undefined || node.y === undefined) continue;
+    positions[rec.name] = {
+      x: Math.round(node.x - node.width / 2),
+      y: Math.round(node.y - node.height / 2),
+      w: node.width,
+      h: node.height,
+    };
   }
 
-  const goingRight = to.x + to.w / 2 >= from.x + from.w / 2;
-  const spread = centerOffset * 38;
+  const edges: Record<string, L1EdgeGeometry> = {};
+  for (const g of grouped) {
+    if (g.fromContext === g.toContext) continue;
+    if (!known.has(g.fromContext) || !known.has(g.toContext)) continue;
+    const edge = graph.edge(g.fromContext, g.toContext, g.id);
+    if (edge?.points && edge.points.length >= 2) {
+      edges[g.id] = routeEdgePoints(edge.points, edge.x, edge.y);
+    }
+  }
 
-  const x1 = goingRight ? from.x + from.w : from.x;
-  const y1 = from.y + from.h * 0.5 + spread * 0.4;
-  const x2 = goingRight ? to.x : to.x + to.w;
-  const y2 = to.y + to.h * 0.5 + spread * 0.4;
-
-  const dx = Math.abs(x2 - x1);
-  const ctrl = Math.max(56, Math.min(220, dx * 0.42));
-  return cubicEdge(
-    [x1, y1],
-    [goingRight ? x1 + ctrl : x1 - ctrl, y1 + spread * 0.85],
-    [goingRight ? x2 - ctrl : x2 + ctrl, y2 + spread * 0.85],
-    [x2, y2],
-  );
+  const rawWidth = graph.graph().width;
+  const rawHeight = graph.graph().height;
+  return {
+    positions,
+    edges,
+    width: Math.max(720, rawWidth && Number.isFinite(rawWidth) ? Math.ceil(rawWidth) : 0),
+    height: Math.max(420, rawHeight && Number.isFinite(rawHeight) ? Math.ceil(rawHeight) : 0),
+  };
 }
 
 export interface L2CommandNode {
