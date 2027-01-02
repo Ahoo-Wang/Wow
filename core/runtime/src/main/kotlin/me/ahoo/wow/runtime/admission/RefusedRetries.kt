@@ -18,6 +18,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.spi.log.EventStreamRecord
 
 /**
  * What admission finds of an external command its validators refuse, before it answers the refusal (#10852): a request
@@ -29,12 +30,15 @@ import me.ahoo.wow.runtime.wait.WaitCoordinator
 internal class RefusedRetries(private val resolver: RefusalResolver) {
     /**
      * What [command], of [model], which the validators refuse, is a retry of, [coordinator]'s kernel the one that would
-     * answer it; null when the refusal stands.
+     * answer it; null when the refusal stands. [allowVoidConflict] and [allowCommitted] gate disclosure when a lookup
+     * may discover a record on an aggregate or void not yet authorized by the caller.
      */
     suspend fun <C : Any> of(
         model: AggregateModel<*>,
         command: Command<C>,
         coordinator: WaitCoordinator,
+        allowVoidConflict: Boolean = true,
+        allowCommitted: suspend (EventStreamRecord) -> Boolean = { true },
     ): RefusedRetry<C>? {
         if (AdmissionIdentity.unaddressed(model, command) != null) {
             return null
@@ -42,8 +46,16 @@ internal class RefusedRetries(private val resolver: RefusalResolver) {
         val owned = !command.ref.isAssigned && model.idSource == AggregateIdSource.OWNER
         val sent = (if (owned) AdmissionIdentity.toItsOwners(command) else command) ?: return null
         val answer = resolver.lookup(sent.ref, sent.requestId, sent.sourceAppendId)
-        return when (val resolved = resolver.resolve(sent.ref, sent.requestId, answer)) {
-            RefusalResolver.Resolution.Unresolved -> null
+        val resolved = resolver.resolve(
+            ref = sent.ref,
+            requestId = sent.requestId,
+            answer = answer,
+            allowVoid = true,
+            allowVoidConflict = allowVoidConflict,
+            allowCommitted = allowCommitted,
+        )
+        return when (resolved) {
+            RefusalResolver.Resolution.Free, RefusalResolver.Resolution.Withheld -> null
             RefusalResolver.Resolution.Voided -> RefusedRetry.Voided(CreationIds.voided(sent.requestId))
             is RefusalResolver.Resolution.Committed -> {
                 val stream = resolved.stream

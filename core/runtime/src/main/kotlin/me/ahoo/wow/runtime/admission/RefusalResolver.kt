@@ -27,16 +27,23 @@ import me.ahoo.wow.spi.log.RequestLookup
  * Unified post-refusal request resolver across admission's retry and refusal-proof paths
  * ([RefusedRetries], [RefusalProofs], [CallRetries], [TransformedRetries]).
  *
- * Every post-refusal lookup goes through [findOrUnknown] and receives a [RequestAnswer] whose
- * [RequestAnswer.OtherSource] is gated by the caller's authorization check ([resolve]) before throwing
- * [me.ahoo.wow.kernel.SourceCommitConflictException], so unauthorized callers never learn that another source committed
- * or voided a request id.
+ * Every post-refusal lookup goes through [findOrUnknown] and returns a [RequestAnswer] resolved with explicit
+ * disclosure permissions ([resolve]):
+ * - Paths that run without an authorizer or on an aggregate already authorized at step 3/5 ([RefusalProofs],
+ *   [ServiceCommandAdmission]'s [RefusedRetries]) pass permissive defaults.
+ * - Paths that look up before target authorization or across another aggregate ([CallRetries.ofUnread],
+ *   [TransformedRetries], and [CommandGateway]'s post-transformation [RefusedRetries]) pass [allowCommitted] and
+ *   [allowVoidConflict] so foreign source-commit details never leak to unauthorized callers, while [Resolution.Withheld]
+ *   distinguishes a held-but-undisclosable request from [Resolution.Free] so withheld requests never commit elsewhere.
  */
 internal class RefusalResolver(private val creations: CreationIds) {
     /** How a post-refusal lookup resolves once authorization and source-commit checks are applied. */
     sealed interface Resolution {
-        /** Nothing holds the request, or the caller is not authorized to learn of what holds it. */
-        data object Unresolved : Resolution
+        /** Nothing holds the request key. */
+        data object Free : Resolution
+
+        /** Something holds the request key (a commit or void), but the caller may not learn of it. */
+        data object Withheld : Resolution
 
         /** The request was voided under a matching source, and the caller is allowed to learn of it. */
         data object Voided : Resolution
@@ -72,32 +79,33 @@ internal class RefusalResolver(private val creations: CreationIds) {
 
     /**
      * Resolves [answer] for a refusal on [ref] / [requestId]:
-     * - [RequestAnswer.Free] -> [Resolution.Unresolved].
-     * - [RequestAnswer.Voided] -> [Resolution.Voided] when [allowVoid] is true, else [Resolution.Unresolved].
+     * - [RequestAnswer.Free] -> [Resolution.Free].
+     * - [RequestAnswer.Voided] -> [Resolution.Voided] when [allowVoid] is true, else [Resolution.Withheld].
      * - [RequestAnswer.Committed] -> [Resolution.Committed] when [allowCommitted] accepts the stream, else
-     *   [Resolution.Unresolved].
+     *   [Resolution.Withheld].
      * - [RequestAnswer.OtherSource] -> throws [RequestAnswer.OtherSource.conflictFor] only when the caller is allowed
-     *   to learn of the holding record ([allowCommitted] for a stream, [allowVoid] for a void); otherwise returns
-     *   [Resolution.Unresolved] so no foreign source commit leaks to an unauthorized caller.
+     *   to learn of the holding record ([allowCommitted] for a stream, [allowVoidConflict] for a void); otherwise
+     *   returns [Resolution.Withheld] so no foreign source commit leaks to an unauthorized caller.
      */
     suspend fun resolve(
         ref: AggregateRef,
         requestId: String,
         answer: RequestAnswer,
         allowVoid: Boolean = true,
+        allowVoidConflict: Boolean = allowVoid,
         allowCommitted: suspend (EventStreamRecord) -> Boolean = { true },
     ): Resolution = when (answer) {
-        RequestAnswer.Free -> Resolution.Unresolved
-        is RequestAnswer.Voided -> if (allowVoid) Resolution.Voided else Resolution.Unresolved
+        RequestAnswer.Free -> Resolution.Free
+        is RequestAnswer.Voided -> if (allowVoid) Resolution.Voided else Resolution.Withheld
         is RequestAnswer.Committed ->
-            if (allowCommitted(answer.stream)) Resolution.Committed(answer.stream) else Resolution.Unresolved
+            if (allowCommitted(answer.stream)) Resolution.Committed(answer.stream) else Resolution.Withheld
 
         is RequestAnswer.OtherSource -> {
             val allowed = when (val held = answer.held) {
                 is EventStreamRecord -> allowCommitted(held)
-                is RequestLookup.Voided -> allowVoid
+                is RequestLookup.Voided -> allowVoidConflict
             }
-            if (allowed) throw answer.conflictFor(ref, requestId) else Resolution.Unresolved
+            if (allowed) throw answer.conflictFor(ref, requestId) else Resolution.Withheld
         }
     }
 }

@@ -15,15 +15,20 @@ package me.ahoo.wow.runtime.admission
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.kernel.AggregateModel
@@ -33,30 +38,27 @@ import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Verifies unified post-refusal request resolution across admission's 4 retry/refusal paths
  * ([CallRetries], [RefusalProofs], [RefusedRetries], [TransformedRetries]):
- * 1. An unauthorized caller never learns source-conflict details (neither from a foreign commit nor a foreign void).
- * 2. All 4 paths agree on the answer for the same committed, authorized-conflict, and unauthorized-conflict inputs.
+ * 1. Unauthorized callers never learn foreign source-commit details (including interleaved validation lookups).
+ * 2. All 4 paths genuinely exercise [RefusalResolver] and agree on committed, authorized-conflict, and withheld inputs.
  */
 class RefusalResolutionUnificationTest : CommandGatewayFixtures() {
     data class Stock(val shelf: String, val sku: String)
     data class Stocked(val sku: String)
 
     private val service = Caller(subject = "service:checkout", service = true)
+    private val causation = Causation("root-1", "checkout/$TENANT/alice@1")
     private val reads = AdmissionReads(log)
-    private val denyTarget = CommandAuthorizer { _, action ->
-        if (action.ref.id == "cart-1" || action.ref.id == "s-1") {
-            Authorization.Denied("Denied.", "shop.denied")
-        } else {
-            Authorization.Allowed
-        }
-    }
-
-    private fun shelfModel(): AggregateModel<Cart> = aggregate(CONTEXT, "cart") {
+    private val cartModel: AggregateModel<Cart> = aggregate(CONTEXT, "cart") {
         initial { Cart() }
         decide<AddItem>(Creation.ALLOWED) { _, body ->
             decided += command.id
@@ -71,6 +73,13 @@ class RefusalResolutionUnificationTest : CommandGatewayFixtures() {
         evolve<ItemAdded> { }
         evolve<Stocked> { }
     }
+    private val denyPrior = CommandAuthorizer { _, action ->
+        if (action.ref.id == "cart-1" || action.ref.id == "s-1") {
+            Authorization.Denied("Denied.", "shop.denied")
+        } else {
+            Authorization.Allowed
+        }
+    }
 
     private fun sourced(
         requestId: String,
@@ -83,7 +92,7 @@ class RefusalResolutionUnificationTest : CommandGatewayFixtures() {
             commandId = requestId,
             tenantId = TENANT,
             scope = Scope("alice"),
-            causation = Causation("root-1", "checkout/$TENANT/alice@1"),
+            causation = causation,
             operator = Operator("alice", TENANT),
             actingTenant = TENANT,
             sourceAppendId = source,
@@ -94,171 +103,152 @@ class RefusalResolutionUnificationTest : CommandGatewayFixtures() {
     private fun CommandResult.withoutRequestIds() =
         copyWith(commandId = "c", requestId = "r", correlationId = "c", signalTime = 0L)
 
+    private fun toCart(id: String) = object : CommandTransformer {
+        override val input = cartModel.commandType(Checkout::class.java)
+        override suspend fun transform(input: CommandInput): CommandTarget =
+            CommandTarget(cartModel.commandType(AddItem::class.java), AddItem("apple"), id, input.headers)
+    }
+
+    private fun rejectingTransformer() = object : CommandTransformer {
+        override val input = cartModel.commandType(Checkout::class.java)
+        override suspend fun transform(input: CommandInput): CommandTarget =
+            throw RejectedException(Rejection("closed", "Closed."))
+    }
+
+    private fun gatewayOf(
+        coord: me.ahoo.wow.runtime.wait.WaitCoordinator,
+        tx: CommandTransformer,
+        authorizer: CommandAuthorizer? = null,
+        validators: List<CommandValidator> = emptyList(),
+        committedLog: EventLog = reads,
+    ) = CommandGateway(
+        ModelRegistry(listOf(cartModel)),
+        mapOf(CONTEXT to coord),
+        authorizer = authorizer,
+        transformers = listOf(tx),
+        validators = validators,
+        committed = CommittedRequests.of(committedLog),
+        policies = WritePolicies.NONE,
+    )
+
     @Test
-    fun `unauthorized caller does not see source-conflict details on transformed or unread call paths`(): Unit =
+    fun `unauthorized caller sees no source conflict on voided, interleaved validation, or unread paths`(): Unit =
         runBlocking {
-            val cartModel = shelfModel()
-            val coordinator = coordinator(executor = Executor(Kernel(reads)))
-            var finding: (CommandInput) -> CommandTarget = {
-                CommandTarget(cartModel.commandType(AddItem::class.java), AddItem("apple"), "cart-1", it.headers)
-            }
-            val transformer = object : CommandTransformer {
-                override val input = cartModel.commandType(Checkout::class.java)
-                override suspend fun transform(input: CommandInput): CommandTarget = finding(input)
-            }
-            fun gw(authorizer: CommandAuthorizer? = null) = CommandGateway(
-                ModelRegistry(listOf(cartModel)),
-                mapOf(CONTEXT to coordinator),
-                authorizer = authorizer,
-                transformers = listOf(transformer),
-                committed = CommittedRequests.of(reads),
-                policies = WritePolicies.NONE,
-            )
+            val coord = coordinator(executor = Executor(Kernel(reads)))
+            val invalid = listOf(CommandValidator { listOf(Violation.of("sku", "Rule", "refused")) })
 
-            log.voidRequest(cartModel.type.ref(TENANT, "cart-1"), "wow:void-auth", STORED)
-            val secured = gw(denyTarget)
-            val modes: List<(CommandInput) -> CommandTarget> = listOf(
-                { CommandTarget(cartModel.commandType(AddItem::class.java), AddItem("apple"), "cart-1", it.headers) },
-                { CommandTarget(cartModel.commandType(Checkout::class.java), Checkout(), null, it.headers) },
-                { throw RejectedException(Rejection("no-cart", "Missing.")) },
-            )
-            for (mode in modes) {
-                finding = mode
-                val actual = secured.execute(sourced("wow:void-auth", SENT, "Checkout", "{}", null))
-                val unused = secured.execute(sourced("wow:void-unused", SENT, "Checkout", "{}", null))
-                actual.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-                actual.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
-                actual.withoutRequestIds().assert().isEqualTo(unused.withoutRequestIds())
-                actual.error!!.message.assert().doesNotContain(STORED)
-            }
+            // 1. Foreign-source void on denied cart-1; transformer selects allowed cart-2 + validator refuses -> withheld.
+            log.voidRequest(cartModel.type.ref(TENANT, "cart-1"), "wow:void-val", STORED)
+            val voidVal = gatewayOf(coord, toCart("cart-2"), denyPrior, invalid)
+                .execute(sourced("wow:void-val", SENT, "Checkout", "{}", null))
+            voidVal.assertRefused(FrameworkCodes.COMMAND_INVALID)
+            voidVal.error!!.message.assert().doesNotContain(STORED)
 
-            finding = {
-                CommandTarget(cartModel.commandType(AddItem::class.java), AddItem("apple"), "cart-1", it.headers)
-            }
-            gw().execute(sourced("wow:tx-commit", STORED, "Checkout", "{}", null))
+            // 2. Interleaved foreign-source commit on denied cart-1 between transform and validation -> no leak!
+            gatewayOf(coord, toCart("cart-1")).execute(sourced("wow:interleaved", STORED, "Checkout", "{}", null))
                 .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            finding = { throw RejectedException(Rejection("no-cart", "Missing.")) }
-            val txDenied = secured.execute(sourced("wow:tx-commit", SENT, "Checkout", "{}", null))
-            val txUnused = secured.execute(sourced("wow:tx-unused", SENT, "Checkout", "{}", null))
-            txDenied.withoutRequestIds().assert().isEqualTo(txUnused.withoutRequestIds())
+            val calls = AtomicInteger()
+            val interleaved = object : EventLog by log {
+                override suspend fun findByRequestId(
+                    type: AggregateType,
+                    tenantId: String,
+                    requestId: String,
+                ): RequestLookup? = if (calls.incrementAndGet() == 1) {
+                    null
+                } else {
+                    log.findByRequestId(type, tenantId, requestId)
+                }
+
+                override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
+                    log.findByRequestId(ref.type, ref.tenantId, requestId)
+            }
+            val interRes = gatewayOf(coord, toCart("cart-2"), denyPrior, invalid, interleaved)
+                .execute(sourced("wow:interleaved", SENT, "Checkout", "{}", null))
+            interRes.assertRefused(FrameworkCodes.COMMAND_INVALID)
+            interRes.error!!.message.assert().doesNotContain(STORED)
+            calls.get().assert().isEqualTo(1)
+
+            // 3. Unread body-id call with foreign-source commit on denied s-1 -> exact same refusal as unused.
+            val open = gatewayOf(coord, toCart("cart-1"))
+            open.execute(sourced("wow:unread-commit", STORED, "Stock", """{"shelf":"s-1","sku":"apple"}""", null))
+                .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            val secured = gatewayOf(coord, toCart("cart-1"), denyPrior)
+            val unread = secured.execute(sourced("wow:unread-commit", SENT, "Stock", """{"shelf":"s-1"}""", null))
+            val unused = secured.execute(sourced("wow:unread-unused", SENT, "Stock", """{"shelf":"s-1"}""", null))
+            unread.withoutRequestIds().assert().isEqualTo(unused.withoutRequestIds())
+            unread.error!!.message.assert().doesNotContain(STORED)
+        }
+
+    private fun addItemCmd(id: String, requestId: String, aggregateId: String?, source: String) = Command(
+        id = id,
+        requestId = requestId,
+        ref = if (aggregateId == null) cartModel.type.unassigned(TENANT) else cartModel.type.ref(TENANT, aggregateId),
+        body = AddItem("apple"),
+        causation = causation,
+        sourceAppendId = source,
+    )
+
+    @Test
+    fun `all four paths exercise RefusalResolver directly and agree on committed and conflict inputs`(): Unit =
+        runBlocking {
+            val coord = coordinator(executor = Executor(Kernel(reads)))
+            val creations = CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(reads))
+            val resolver = RefusalResolver(creations)
+            val proofs = RefusalProofs(creations, resolver)
+            val refusedRetries = RefusedRetries(resolver)
+            val open = gatewayOf(coord, toCart("cart-1"))
+            val pProof = open.execute(sourced("wow:u-proof", STORED, "AddItem", """{"sku":"apple"}""", null))
+            val pRetry = open.execute(sourced("wow:u-retry", STORED, "AddItem", """{"sku":"apple"}""", "cart-1"))
+            val pCall = open.execute(sourced("wow:u-call", STORED, "Stock", """{"shelf":"s-1","sku":"apple"}""", null))
+            val pTx = open.execute(sourced("wow:u-tx", STORED, "Checkout", "{}", null))
+
+            reads.inPartition.clear()
+            reads.acrossType.clear()
+            val err = ErrorInfo(FrameworkCodes.COMMAND_INVALID, "bad")
+            val addItemName = "${cartModel.type}.AddItem"
+            val proofCmd = addItemCmd("c-p", "wow:u-proof", null, STORED)
+            val retryCmd = addItemCmd("c-r", "wow:u-retry", "cart-1", STORED)
+            val txGateway = gatewayOf(coord, rejectingTransformer())
+
+            // A. Matching source -> all 4 hit RefusalResolver and resolve to their committed aggregate.
+            (proofs.prove(cartModel, addItemName, proofCmd, err, Creation.ALLOWED) as RefusalProof.Routed)
+                .command.ref.assert().isEqualTo(pProof.ref)
+            (refusedRetries.of(cartModel, retryCmd, coord) as RefusedRetry.Admitted)
+                .command.ref.assert().isEqualTo(pRetry.ref)
+            val callDup = open.execute(sourced("wow:u-call", STORED, "Stock", """{"shelf":"s-1"}""", null))
+            callDup.duplicate.assert().isTrue()
+            callDup.ref.assert().isEqualTo(pCall.ref)
+            val txDup = txGateway.execute(sourced("wow:u-tx", STORED, "Checkout", "{}", null))
+            txDup.duplicate.assert().isTrue()
+            txDup.ref.assert().isEqualTo(pTx.ref)
+            reads.lookups.assert().contains("wow:u-proof", "wow:u-retry", "wow:u-call", "wow:u-tx")
+
+            // B. Authorized foreign source -> all 4 throw SourceCommitConflictException(SENT, STORED).
+            assertThrows<SourceCommitConflictException> {
+                proofs.prove(cartModel, addItemName, proofCmd.copyWith(sourceAppendId = SENT), err, Creation.ALLOWED)
+            }.stored.assert().isEqualTo(STORED)
+            assertThrows<SourceCommitConflictException> {
+                refusedRetries.of(cartModel, retryCmd.copyWith(sourceAppendId = SENT), coord)
+            }.stored.assert().isEqualTo(STORED)
+            assertThrows<SourceCommitConflictException> {
+                open.execute(sourced("wow:u-call", SENT, "Stock", """{"shelf":"s-1"}""", null))
+            }.stored.assert().isEqualTo(STORED)
+            assertThrows<SourceCommitConflictException> {
+                txGateway.execute(sourced("wow:u-tx", SENT, "Checkout", "{}", null))
+            }.stored.assert().isEqualTo(STORED)
+
+            // C. Unauthorized on holding stream -> withheld without leaking STORED.
+            refusedRetries.of(cartModel, retryCmd.copyWith(sourceAppendId = SENT), coord, allowCommitted = { false })
+                .assert().isNull()
+            val txDenied = gatewayOf(coord, rejectingTransformer(), denyPrior)
+                .execute(sourced("wow:u-tx", SENT, "Checkout", "{}", null))
+            txDenied.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
             txDenied.error!!.message.assert().doesNotContain(STORED)
-
-            gw().execute(sourced("wow:unread-commit", STORED, "Stock", """{"shelf":"s-1","sku":"apple"}""", null))
-                .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            val unreadDenied = secured.execute(sourced("wow:unread-commit", SENT, "Stock", """{"shelf":"s-1"}""", null))
-            val unreadUnused = secured.execute(sourced("wow:unread-unused", SENT, "Stock", """{"shelf":"s-1"}""", null))
-            unreadDenied.withoutRequestIds().assert().isEqualTo(unreadUnused.withoutRequestIds())
-            unreadDenied.error!!.message.assert().doesNotContain(STORED)
+            val callDenied = gatewayOf(coord, toCart("cart-1"), denyPrior)
+                .execute(sourced("wow:u-call", SENT, "Stock", """{"shelf":"s-1"}""", null))
+            callDenied.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+            callDenied.error!!.message.assert().doesNotContain(STORED)
         }
-
-    private inner class FourPathHarness {
-        val cartModel = shelfModel()
-        val coordinator = coordinator(executor = Executor(Kernel(reads)))
-        var rejectTransform = false
-        var refuseValidation = false
-        private val transformer = object : CommandTransformer {
-            override val input = cartModel.commandType(Checkout::class.java)
-            override suspend fun transform(input: CommandInput): CommandTarget {
-                if (rejectTransform) throw RejectedException(Rejection("closed", "Closed."))
-                return CommandTarget(
-                    cartModel.commandType(AddItem::class.java),
-                    AddItem("apple"),
-                    "cart-1",
-                    input.headers,
-                )
-            }
-        }
-        private val validator = CommandValidator {
-            if (refuseValidation) listOf(Violation.of("sku", "Rule", "refused")) else emptyList()
-        }
-
-        fun gateway(authorizer: CommandAuthorizer? = null) = CommandGateway(
-            ModelRegistry(listOf(cartModel)),
-            mapOf(CONTEXT to coordinator),
-            authorizer = authorizer,
-            transformers = listOf(transformer),
-            validators = listOf(validator),
-            committed = CommittedRequests.of(reads),
-            policies = WritePolicies.NONE,
-        )
-
-        /** Runs (1) RefusalProofs, (2) RefusedRetries, (3) CallRetries, (4) TransformedRetries against [ids]. */
-        suspend fun runAll(gateway: CommandGateway, ids: List<String>, source: String): List<Result<CommandResult>> {
-            refuseValidation = true
-            rejectTransform = false
-            val rProof = runCatching {
-                gateway.execute(sourced(ids[0], source, "AddItem", """{"sku":"apple"}""", "cart-1"))
-            }
-            val rRetry = runCatching { gateway.execute(sourced(ids[1], source, "Checkout", "{}", null)) }
-            refuseValidation = false
-            val rCall = runCatching { gateway.execute(sourced(ids[2], source, "Stock", """{"shelf":"s-1"}""", null)) }
-            rejectTransform = true
-            val rTx = runCatching { gateway.execute(sourced(ids[3], source, "Checkout", "{}", null)) }
-            rejectTransform = false
-            return listOf(rProof, rRetry, rCall, rTx)
-        }
-    }
-
-    @Test
-    fun `all four retry and refusal paths return the same answer for committed and conflict inputs`(): Unit =
-        runBlocking {
-            val h = FourPathHarness()
-            val open = h.gateway()
-            val secured = h.gateway(denyTarget)
-            val ids = listOf("wow:p-proof", "wow:p-retry", "wow:p-call", "wow:p-tx")
-            val originals = listOf(
-                open.execute(sourced(ids[0], STORED, "AddItem", """{"sku":"apple"}""", "cart-1")),
-                open.execute(sourced(ids[1], STORED, "Checkout", "{}", null)),
-                open.execute(sourced(ids[2], STORED, "Stock", """{"shelf":"s-1","sku":"apple"}""", null)),
-                open.execute(sourced(ids[3], STORED, "Checkout", "{}", null)),
-            )
-
-            // Matching source -> all 4 answer SUCCEEDED duplicate matching their original commit.
-            h.runAll(open, ids, STORED).zip(originals).forEach { (res, first) ->
-                val ans = res.getOrThrow()
-                ans.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-                ans.duplicate.assert().isTrue()
-                ans.ref.assert().isEqualTo(first.ref)
-                ans.version.assert().isEqualTo(first.version)
-            }
-
-            // Foreign source (ALLOW_ALL) -> all 4 throw SourceCommitConflictException(SENT, STORED).
-            h.runAll(open, ids, SENT).zip(ids).forEach { (res, id) ->
-                val conflict = res.exceptionOrNull() as SourceCommitConflictException
-                listOf(conflict.requestId, conflict.sent, conflict.stored).assert().isEqualTo(listOf(id, SENT, STORED))
-            }
-
-            // Foreign source (unauthorized) -> all 4 refuse at ACCEPTED without leaking STORED.
-            h.runAll(secured, ids, SENT).forEach { res ->
-                val ans = res.getOrThrow()
-                ans.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-                ans.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
-                ans.error!!.message.assert().doesNotContain(STORED)
-            }
-        }
-
-    @Test
-    fun `all four retry and refusal paths agree on foreign-source voided requests`(): Unit = runBlocking {
-        val h = FourPathHarness()
-        val open = h.gateway()
-        val secured = h.gateway(denyTarget)
-        val voidIds = listOf("wow:v-proof", "wow:v-retry", "wow:v-call", "wow:v-tx")
-        voidIds.forEach { log.voidRequest(h.cartModel.type.ref(TENANT, "cart-1"), it, STORED) }
-
-        // Unauthorized -> all 4 refuse at ACCEPTED without leaking STORED.
-        h.runAll(secured, voidIds, SENT).forEach { res ->
-            val ans = res.getOrThrow()
-            ans.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            ans.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
-            ans.error!!.message.assert().doesNotContain(STORED)
-        }
-
-        // ALLOW_ALL -> all 4 throw SourceCommitConflictException(SENT, STORED).
-        h.runAll(open, voidIds, SENT).zip(voidIds).forEach { (res, id) ->
-            val conflict = assertThrows<SourceCommitConflictException> { res.getOrThrow() }
-            listOf(conflict.requestId, conflict.sent, conflict.stored).assert().isEqualTo(listOf(id, SENT, STORED))
-        }
-    }
 
     private companion object {
         const val SENT = "019a00d8-cc18-7c5e-9b3a-4f1d2e6a8c07"

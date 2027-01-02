@@ -120,7 +120,8 @@ internal class RefusalProofs(
         return when (val resolved = resolver.resolve(command.ref, command.requestId, answer)) {
             is RefusalResolver.Resolution.Committed -> RefusalProof.Routed(command.asRefused(resolved.stream.ref, body))
             RefusalResolver.Resolution.Voided -> knownRefusal(command, ref, body, function)
-            RefusalResolver.Resolution.Unresolved -> throw UnprovenRefusalException(refusal.code)
+            RefusalResolver.Resolution.Free, RefusalResolver.Resolution.Withheld ->
+                throw UnprovenRefusalException(refusal.code)
         }
     }
 
@@ -137,8 +138,10 @@ internal class RefusalProofs(
                 is RefusalResolver.Resolution.Committed ->
                     RefusalProof.Routed(command.asRefused(resolved.stream.ref, body))
 
-                RefusalResolver.Resolution.Voided, RefusalResolver.Resolution.Unresolved ->
-                    knownRefusal(command, ref, body, function)
+                RefusalResolver.Resolution.Voided,
+                RefusalResolver.Resolution.Free,
+                RefusalResolver.Resolution.Withheld,
+                -> knownRefusal(command, ref, body, function)
             }
         }
         val located = findOrUnknown {

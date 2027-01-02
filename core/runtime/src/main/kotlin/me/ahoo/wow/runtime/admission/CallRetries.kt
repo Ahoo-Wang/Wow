@@ -71,7 +71,7 @@ internal class CallRetries(
         if (refusal !is Admission.Refused || !refusal.form) return null
         val error = refusal.result.error ?: return null
         val asked = askedOf(request, facts) ?: return null
-        if (fanOut.fansOut(asked.model.type, asked.ref.id, asked.type?.name)) return null
+        if (fanOut.fansOut(asked.model.type, asked.ref.id)) return null
         val type = asked.type
         if (type == null && authorizer !== CommandAuthorizer.ALLOW_ALL) return null
         if (type != null && !asked.unread && !allows(asked, type, asked.ref)) return null
@@ -141,7 +141,7 @@ internal class CallRetries(
             asked.type == null || allows(asked, asked.type, stream.ref)
         }
         return when (resolved) {
-            RefusalResolver.Resolution.Unresolved -> null
+            RefusalResolver.Resolution.Free, RefusalResolver.Resolution.Withheld -> null
             RefusalResolver.Resolution.Voided ->
                 CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
 

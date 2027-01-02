@@ -198,18 +198,18 @@ class HopProvenRefusalsCoverageTest {
             ownShard.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             ownShard.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
 
-            // N8: form refusals (unreadable body & unknown command) on sharded job also stay at ACCEPTED.
-            val unreadableBody = ownCall(id = sweep.name, requestId = "r-sh-committed")
-                .copyWith(body = CommandBody.Bytes("""{"unknown":1}""".toByteArray()))
-            val badBody = gateway.execute(unreadableBody)
-            badBody.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            badBody.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
-
-            val unknownCmd = gateway.execute(
+            // N8: form refusals (unreadable body, unknown command, malformed TickJob) on sharded job stay ACCEPTED.
+            listOf(
+                ownCall(id = sweep.name, requestId = "r-sh-committed")
+                    .copyWith(body = CommandBody.Bytes("""{"unknown":1}""".toByteArray())),
                 ownCall(id = sweep.name, requestId = "r-sh-committed", command = "UnknownJobCommand"),
-            )
-            unknownCmd.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            unknownCmd.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+                ownCall(id = sweep.name, requestId = "r-sh-tick", command = ScheduleJobs.TICK_JOB)
+                    .copyWith(body = CommandBody.Bytes("""{"unknown":1}""".toByteArray())),
+            ).forEach { req ->
+                val refused = gateway.execute(req)
+                refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+                refused.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+            }
         } finally {
             coordinator.join()
             coordinator.close()

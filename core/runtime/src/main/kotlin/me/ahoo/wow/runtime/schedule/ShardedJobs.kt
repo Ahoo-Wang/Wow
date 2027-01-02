@@ -67,7 +67,9 @@ class ShardedJobs private constructor(
     override fun jobScopeOf(context: String, job: String): JobScope? = scopes[context to job]
 
     override fun fansOut(type: AggregateType, id: String, commandName: String?): Boolean =
-        isJobCommand(type, commandName) && find(type.context, id) != null
+        type.name == ScheduleJobs.AGGREGATE &&
+            (commandName == null || commandName != ScheduleJobs.TICK_JOB) &&
+            find(type.context, id) != null
 
     override fun validate(
         ref: AggregateRef,
